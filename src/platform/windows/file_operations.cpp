@@ -9,7 +9,10 @@
 #include <wrl/client.h>
 
 #include <atomic>
+#include <memory>
 #include <new>
+#include <system_error>
+#include <thread>
 #include <utility>
 
 namespace uf::platform {
@@ -17,10 +20,13 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
+struct OperationState {
+    HRESULT result = S_OK;
+};
+
 class OperationSink final : public IFileOperationProgressSink {
 public:
-    OperationSink(HWND owner, UINT_PTR operation_id)
-        : owner_(owner), operation_id_(operation_id) {}
+    explicit OperationSink(std::shared_ptr<OperationState> state) : state_(std::move(state)) {}
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override {
         if (object == nullptr) {
@@ -52,9 +58,7 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE FinishOperations(HRESULT result) override {
-        const HRESULT reported = FAILED(result) ? result : first_error_;
-        PostMessageW(owner_, kFileOperationFinishedMessage,
-                     static_cast<WPARAM>(operation_id_), static_cast<LPARAM>(reported));
+        state_->result = FAILED(result) ? result : first_error_;
         return S_OK;
     }
 
@@ -117,50 +121,41 @@ private:
     }
 
     std::atomic<ULONG> references_{ 1 };
-    HWND owner_ = nullptr;
-    UINT_PTR operation_id_ = 0;
+    std::shared_ptr<OperationState> state_;
     HRESULT first_error_ = S_OK;
 };
 
-bool create_operation(HWND owner, UINT_PTR operation_id, DWORD flags,
-                      ComPtr<IFileOperation>& operation, std::wstring& error) {
-    const HRESULT created =
+HRESULT create_operation(HWND owner, DWORD flags, const std::shared_ptr<OperationState>& state,
+                         ComPtr<IFileOperation>& operation) {
+    HRESULT result =
         CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL,
                          IID_PPV_ARGS(operation.GetAddressOf()));
-    if (FAILED(created)) {
-        error = format_hresult(created);
-        return false;
+    if (SUCCEEDED(result)) {
+        result = operation->SetOwnerWindow(owner);
     }
-    if (FAILED(operation->SetOwnerWindow(owner)) ||
-        FAILED(operation->SetOperationFlags(flags))) {
-        error = L"The file operation could not be prepared.";
-        return false;
+    if (SUCCEEDED(result)) {
+        result = operation->SetOperationFlags(flags);
     }
-
-    auto* sink = new (std::nothrow) OperationSink(owner, operation_id);
-    if (sink == nullptr) {
-        error = L"There is not enough memory to start the operation.";
-        return false;
+    if (SUCCEEDED(result)) {
+        auto* sink = new (std::nothrow) OperationSink(state);
+        if (sink == nullptr) {
+            return E_OUTOFMEMORY;
+        }
+        DWORD cookie = 0;
+        result = operation->Advise(sink, &cookie);
+        sink->Release(); // the operation holds its own reference
     }
-    DWORD cookie = 0;
-    const HRESULT advised = operation->Advise(sink, &cookie);
-    sink->Release(); // the operation holds its own reference
-    if (FAILED(advised)) {
-        error = format_hresult(advised);
-        return false;
-    }
-    return true;
+    return result;
 }
 
-bool add_items(IFileOperation* operation, const std::vector<std::wstring>& paths,
-               const std::wstring* destination, FileOperationKind kind, std::wstring& error) {
+HRESULT add_items(IFileOperation* operation, const std::vector<std::wstring>& paths,
+                  const std::wstring* destination, FileOperationKind kind) {
     ComPtr<IShellItem> destination_item;
     if (destination != nullptr) {
         const HRESULT created = SHCreateItemFromParsingName(
             destination->c_str(), nullptr, IID_PPV_ARGS(destination_item.GetAddressOf()));
         if (FAILED(created)) {
-            error = format_hresult(created);
-            return false;
+            return created;
         }
     }
 
@@ -204,9 +199,7 @@ bool add_items(IFileOperation* operation, const std::vector<std::wstring>& paths
         const HRESULT created =
             SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(item.GetAddressOf()));
         if (FAILED(created)) {
-            error = L"\"" + core::file_name(path) + L"\" could not be opened. " +
-                    format_hresult(created);
-            return false;
+            return created;
         }
 
         LPCWSTR new_name = nullptr;
@@ -235,11 +228,47 @@ bool add_items(IFileOperation* operation, const std::vector<std::wstring>& paths
             break;
         }
         if (FAILED(queued)) {
-            error = format_hresult(queued);
-            return false;
+            return queued;
         }
     }
-    return true;
+    return S_OK;
+}
+
+struct OperationRequest {
+    HWND owner = nullptr;
+    std::vector<std::wstring> paths;
+    std::wstring destination;
+    FileOperationKind kind = FileOperationKind::Copy;
+    DWORD flags = 0;
+    UINT_PTR operation_id = 0;
+};
+
+HRESULT run_operation(OperationRequest request) {
+    const HRESULT initialized =
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(initialized)) {
+        return initialized;
+    }
+
+    auto state = std::make_shared<OperationState>();
+    ComPtr<IFileOperation> operation;
+    HRESULT result = create_operation(request.owner, request.flags, state, operation);
+    if (SUCCEEDED(result)) {
+        const std::wstring* destination =
+            request.kind == FileOperationKind::Delete ? nullptr : &request.destination;
+        result = add_items(operation.Get(), request.paths, destination, request.kind);
+    }
+    if (SUCCEEDED(result)) {
+        result = operation->PerformOperations();
+    }
+    if (SUCCEEDED(result) && FAILED(state->result)) {
+        result = state->result;
+    }
+
+    PostMessageW(request.owner, kFileOperationFinishedMessage,
+                 static_cast<WPARAM>(request.operation_id), static_cast<LPARAM>(result));
+    CoUninitialize();
+    return result;
 }
 
 bool start_operation(HWND owner, const std::vector<std::wstring>& paths,
@@ -250,18 +279,19 @@ bool start_operation(HWND owner, const std::vector<std::wstring>& paths,
         return false;
     }
 
-    ComPtr<IFileOperation> operation;
-    if (!create_operation(owner, operation_id, flags, operation, error)) {
-        return false;
-    }
-    if (!add_items(operation.Get(), paths, kind == FileOperationKind::Delete ? nullptr : &destination,
-                   kind, error)) {
-        return false;
-    }
-
-    const HRESULT started = operation->PerformOperations();
-    if (FAILED(started)) {
-        error = format_hresult(started);
+    OperationRequest request;
+    request.owner = owner;
+    request.paths = paths;
+    request.destination = destination;
+    request.kind = kind;
+    request.flags = flags;
+    request.operation_id = operation_id;
+    try {
+        std::thread([request = std::move(request)]() mutable {
+            run_operation(std::move(request));
+        }).detach();
+    } catch (const std::system_error&) {
+        error = L"The background operation could not be started.";
         return false;
     }
     return true;
