@@ -146,6 +146,8 @@ private:
     [[nodiscard]] D2D1_RECT_F RetryRect() const;
     [[nodiscard]] D2D1_RECT_F ScrollTrack() const;
     [[nodiscard]] D2D1_RECT_F ScrollThumb() const;
+    [[nodiscard]] D2D1_RECT_F MarqueeRect() const;
+    void UpdateMarqueeSelection();
     [[nodiscard]] bool EntrySelected(std::uint32_t entry_index) const;
 
     D2D1_RECT_F bounds_{};
@@ -187,6 +189,10 @@ private:
     bool caret_visible_ = true;
     std::wstring type_ahead_;
     std::chrono::steady_clock::time_point type_ahead_time_{};
+    bool marquee_active_ = false;
+    D2D1_POINT_2F marquee_start_{};
+    D2D1_POINT_2F marquee_current_{};
+    std::unordered_set<std::uint32_t> marquee_base_selection_;
     float scroll_ = 0.0f;
     int hovered_row_ = -1;
     int hovered_header_ = -1;

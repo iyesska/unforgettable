@@ -462,6 +462,18 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
         }
     }
 
+    if (marquee_active_) {
+        const D2D1_RECT_F marquee = MarqueeRect();
+        if (ID2D1SolidColorBrush* fill =
+                renderer.brush(D2D1::ColorF(theme.accent.r, theme.accent.g, theme.accent.b,
+                                            0.14f))) {
+            target->FillRectangle(marquee, fill);
+        }
+        if (ID2D1SolidColorBrush* border = renderer.brush(theme.accent)) {
+            target->DrawRectangle(marquee, border, 1.0f);
+        }
+    }
+
     renderer.pop_clip();
     PaintScrollbar(renderer, theme);
 }
@@ -650,6 +662,14 @@ bool FileListView::OnMouseMove(float x, float y) {
         ClampScroll();
         return true;
     }
+    if (marquee_active_) {
+        marquee_current_ =
+            D2D1::Point2F(std::clamp(x, list_rect_.left, list_rect_.right),
+                          std::clamp(y, list_rect_.top, list_rect_.bottom));
+        UpdateMarqueeSelection();
+        NotifySelectionChanged();
+        return true;
+    }
 
     int header = HeaderAt(x, y);
     int row = RowAt(x, y);
@@ -747,17 +767,47 @@ bool FileListView::OnMouseDown(float x, float y, Modifiers modifiers) {
         return true;
     }
 
-    if (y >= list_rect_.top && !selected_.empty()) {
-        ClearSelectionInternal();
-        focus_entry_.reset();
-        anchor_entry_.reset();
-        NotifySelectionChanged();
-        return true;
+    if (y >= list_rect_.top) {
+        const bool over_scrollbar =
+            MaxScroll() > 0.0f && x >= bounds_.right - kScrollbarHitWidth;
+        if (listing_ && !visible_entries_.empty() && error_message_.empty() &&
+            !over_scrollbar) {
+            marquee_active_ = true;
+            marquee_start_ =
+                D2D1::Point2F(std::clamp(x, list_rect_.left, list_rect_.right),
+                              std::clamp(y, list_rect_.top, list_rect_.bottom));
+            marquee_current_ = marquee_start_;
+            if (!modifiers.ctrl) {
+                ClearSelectionInternal();
+                focus_entry_.reset();
+                anchor_entry_.reset();
+            }
+            marquee_base_selection_ = selected_;
+            cache_dirty_ = true;
+            NotifySelectionChanged();
+            return true;
+        }
+        if (!selected_.empty()) {
+            ClearSelectionInternal();
+            focus_entry_.reset();
+            anchor_entry_.reset();
+            NotifySelectionChanged();
+            return true;
+        }
     }
     return false;
 }
 
 bool FileListView::OnMouseUp(float x, float y) {
+    if (marquee_active_) {
+        marquee_current_ =
+            D2D1::Point2F(std::clamp(x, list_rect_.left, list_rect_.right),
+                          std::clamp(y, list_rect_.top, list_rect_.bottom));
+        UpdateMarqueeSelection();
+        marquee_active_ = false;
+        NotifySelectionChanged();
+        return true;
+    }
     if (resizing_column_ >= 0) {
         UpdateColumnResize(x);
         resizing_column_ = -1;
@@ -1747,6 +1797,48 @@ D2D1_RECT_F FileListView::ScrollThumb() const {
 
 bool FileListView::EntrySelected(std::uint32_t entry_index) const {
     return selected_.contains(entry_index);
+}
+
+D2D1_RECT_F FileListView::MarqueeRect() const {
+    return D2D1::RectF(std::min(marquee_start_.x, marquee_current_.x),
+                       std::min(marquee_start_.y, marquee_current_.y),
+                       std::max(marquee_start_.x, marquee_current_.x),
+                       std::max(marquee_start_.y, marquee_current_.y));
+}
+
+void FileListView::UpdateMarqueeSelection() {
+    if (!listing_) {
+        return;
+    }
+    selected_ = marquee_base_selection_;
+    const D2D1_RECT_F marquee = MarqueeRect();
+    if (rect_width(marquee) < 1.0f && rect_height(marquee) < 1.0f) {
+        return;
+    }
+
+    const std::size_t first_row =
+        static_cast<std::size_t>(std::max(0, static_cast<int>((marquee.top - list_rect_.top + scroll_) / kRowHeight)));
+    const std::size_t last_row =
+        static_cast<std::size_t>(std::max(0, static_cast<int>((marquee.bottom - list_rect_.top + scroll_) / kRowHeight)));
+    std::optional<std::uint32_t> first_entry;
+    std::optional<std::uint32_t> last_entry;
+    for (std::size_t row = first_row; row <= last_row && row < visible_entries_.size(); ++row) {
+        const float top = list_rect_.top + static_cast<float>(row) * kRowHeight - scroll_;
+        if (top + kRowHeight <= marquee.top || top >= marquee.bottom) {
+            continue;
+        }
+        const std::uint32_t entry_index = visible_entries_[row];
+        selected_.insert(entry_index);
+        if (!first_entry) {
+            first_entry = entry_index;
+        }
+        last_entry = entry_index;
+    }
+    if (first_entry) {
+        anchor_entry_ = *first_entry;
+        focus_entry_ = last_entry;
+    }
+    cache_dirty_ = true;
 }
 
 } // namespace uf::ui

@@ -30,6 +30,7 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 - **Context menus** drawn inside the window: open, open in a new tab or split view, open with, show in Windows Explorer, cut, copy, rename, delete (including permanent), create shortcut, add to favorites, copy path(s), new folder, new text file, paste and the standard Windows Properties sheet.
 - **Status bar** with real data only: item and folder counts, selected size, drive free space, process working set and CPU usage.
 - **Keyboard-first operation**, with range and multi-selection plus direct path editing.
+- **Marquee selection**: drag a rectangle over empty list space to select every row it touches, or hold `Ctrl` to add those rows to the current selection.
 - **Local settings** in `%LOCALAPPDATA%\Unforgettable\settings.ini`. Theme, sorting, last folder, open tabs, favorites, per-folder column widths and window geometry persist across restarts.
 - **No telemetry, no background services, no indexing, no elevation.** The app links only against Windows system libraries and the embedded Manrope font.
 
@@ -176,7 +177,7 @@ or directly:
 .\build\release\bin\unforgettable-tests.exe
 ```
 
-The suite currently has **63 cases** and passes. UI behavior — window chrome, themes, menus, path editing, keyboard navigation, inline rename, new folder, copy/cut/paste, Recycle Bin, permanent deletion, drag and drop in both directions with Explorer, per-folder column widths, favorites, tab creation, switching, session restoration and closing, and split view — was verified manually on a disposable folder. There is no automated UI test harness yet.
+The suite currently has **63 cases** and passes. UI behavior — window chrome, themes, menus, path editing, keyboard navigation, inline rename, new folder, copy/cut/paste, Recycle Bin, permanent deletion, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, tab creation, switching, session restoration and closing, and split view — was verified manually on a disposable folder. There is no automated UI test harness yet.
 
 ## Scope and limitations
 
