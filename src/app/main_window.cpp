@@ -34,11 +34,15 @@ constexpr UINT kMetricsTimerId = 2;
 constexpr UINT kStatusTimerId = 3;
 constexpr UINT kDropRefreshTimerId = 4;
 constexpr UINT kWatchTimerId = 5;
+constexpr UINT kSecondaryWatchTimerId = 6;
 constexpr UINT kCaretIntervalMs = 530;
 constexpr UINT kMetricsIntervalMs = 2000;
 constexpr UINT kStatusMessageMs = 3200;
 constexpr UINT kDropRefreshDelayMs = 700;
 constexpr UINT kWatchDebounceMs = 350;
+constexpr float kPaneHeaderHeight = 34.0f;
+constexpr float kPaneMinWidth = 260.0f;
+constexpr float kPaneGutter = 8.0f;
 
 constexpr int kCommandThemeSystem = 1001;
 constexpr int kCommandThemeLight = 1002;
@@ -62,6 +66,7 @@ constexpr int kCommandContextOpenTab = 2011;
 constexpr int kCommandContextOpenWith = 2012;
 constexpr int kCommandContextShortcut = 2013;
 constexpr int kCommandContextDeletePermanent = 2014;
+constexpr int kCommandContextOpenSplit = 2015;
 
 constexpr int kCommandBackgroundRefresh = 2101;
 constexpr int kCommandBackgroundReveal = 2102;
@@ -72,6 +77,7 @@ constexpr int kCommandBackgroundFavorite = 2106;
 constexpr int kCommandBackgroundUnfavorite = 2107;
 constexpr int kCommandBackgroundNewTextFile = 2108;
 constexpr int kCommandBackgroundOpenTab = 2109;
+constexpr int kCommandBackgroundSplit = 2110;
 
 constexpr int kCommandSidebarOpenTab = 2201;
 constexpr int kCommandSidebarFavorite = 2202;
@@ -311,6 +317,8 @@ bool MainWindow::initialize(std::wstring& error) {
     }
 
     watcher_ = std::make_unique<services::DirectoryWatcher>(window_, kDirectoryChangedMessage);
+    secondary_watcher_ =
+        std::make_unique<services::DirectoryWatcher>(window_, kSecondaryDirectoryChangedMessage);
     active_tab_ = 0;
     const std::size_t restored_active =
         std::min(static_cast<std::size_t>(std::max(0, settings_.active_tab)),
@@ -346,9 +354,10 @@ void MainWindow::initialize_callbacks() {
     toolbar_callbacks.refresh = [this] { refresh(); };
     toolbar_callbacks.navigate = [this](const std::wstring& path) { navigate_to(path, true); };
     toolbar_callbacks.settings = [this] { show_settings_menu(); };
+    toolbar_callbacks.toggle_split = [this] { toggle_split(); };
     toolbar_callbacks.editing_changed = [this](bool editing) { handle_editing_changed(editing); };
     toolbar_callbacks.filter_changed = [this](const std::wstring& filter) {
-        apply_filter(filter);
+        apply_filter(focused_pane(), filter);
     };
     toolbar_.SetCallbacks(std::move(toolbar_callbacks));
 
@@ -360,33 +369,43 @@ void MainWindow::initialize_callbacks() {
         };
     sidebar_.SetCallbacks(std::move(sidebar_callbacks));
 
-    ui::FileListView::Callbacks list_callbacks;
-    list_callbacks.open_entry = [this](const core::FileEntry& entry) { open_entry(entry); };
-    list_callbacks.context_menu =
-        [this](const std::vector<const core::FileEntry*>& entries) {
-            context_entries_ = entries;
-            show_context_menu(context_anchor_);
-        };
-    list_callbacks.sort_requested = [this](core::SortKey key) { sort_by(key); };
-    list_callbacks.retry = [this] { refresh(); };
-    list_callbacks.selection_changed = [this] { invalidate_all(); };
-    list_callbacks.rename_committed =
-        [this](const core::FileEntry& entry, const std::wstring& new_name) {
-            rename_entry(entry, new_name);
-        };
-    list_callbacks.column_widths_changed =
-        [this](const ui::FileListView::ColumnWidths& widths) {
-            remember_folder_view(widths);
-        };
-    file_list_.SetCallbacks(std::move(list_callbacks));
+    configure_list_callbacks(file_list_, Pane::Primary);
+    configure_list_callbacks(secondary_list_, Pane::Secondary);
 
     ui::PopupMenu::Callbacks popup_callbacks;
     popup_callbacks.command = [this](int command) { handle_command(command); };
     popup_callbacks.dismissed = [this] {
         context_entries_.clear();
+        context_base_path_.clear();
         invalidate_all();
     };
     popup_.SetCallbacks(std::move(popup_callbacks));
+}
+
+void MainWindow::configure_list_callbacks(ui::FileListView& list, Pane pane) {
+    ui::FileListView::Callbacks list_callbacks;
+    list_callbacks.open_entry = [this, pane](const core::FileEntry& entry) {
+        open_entry(pane, entry);
+    };
+    list_callbacks.context_menu =
+        [this, pane](const std::vector<const core::FileEntry*>& entries) {
+            context_entries_ = entries;
+            context_pane_ = pane;
+            context_base_path_ = path_for(pane);
+            show_context_menu(context_anchor_);
+        };
+    list_callbacks.sort_requested = [this, pane](core::SortKey key) { sort_by(pane, key); };
+    list_callbacks.retry = [this, pane] { refresh_pane(pane); };
+    list_callbacks.selection_changed = [this] { invalidate_all(); };
+    list_callbacks.rename_committed =
+        [this, pane](const core::FileEntry& entry, const std::wstring& new_name) {
+            rename_entry(pane, entry, new_name);
+        };
+    list_callbacks.column_widths_changed =
+        [this, pane](const ui::FileListView::ColumnWidths& widths) {
+            remember_folder_view(path_for(pane), widths);
+        };
+    list.SetCallbacks(std::move(list_callbacks));
 }
 
 void MainWindow::initialize_drag_drop() {
@@ -427,6 +446,9 @@ std::wstring MainWindow::drop_target_at(POINT screen) const {
     if (ui::contains(file_list_.bounds(), point.x, point.y)) {
         return file_list_.DropDestinationAt(point.x, point.y);
     }
+    if (split_visible_ && ui::contains(secondary_list_.bounds(), point.x, point.y)) {
+        return secondary_list_.DropDestinationAt(point.x, point.y);
+    }
     return {};
 }
 
@@ -437,6 +459,7 @@ void MainWindow::on_drop_hover(const std::wstring& destination) {
     drop_destination_ = destination;
     sidebar_.SetDropPath(drop_destination_);
     file_list_.SetDropDestination(drop_destination_);
+    secondary_list_.SetDropDestination(drop_destination_);
     invalidate_all();
 }
 
@@ -445,6 +468,7 @@ void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
     drop_destination_.clear();
     sidebar_.SetDropPath({});
     file_list_.SetDropDestination({});
+    secondary_list_.SetDropDestination({});
     invalidate_all();
 
     const std::vector<std::wstring> accepted =
@@ -491,8 +515,7 @@ void MainWindow::cancel_drag_candidate() {
     drag_paths_.clear();
 }
 
-void MainWindow::initialize_sidebar() {
-    std::vector<ui::SidebarItem> items;
+void MainWindow::initialize_sidebar() {    std::vector<ui::SidebarItem> items;
     items.reserve(places_.size() + drives_.size());
 
     for (const platform::UserPlace& place : places_) {
@@ -562,6 +585,47 @@ std::wstring MainWindow::resolve_initial_path() const {
     return L"C:\\";
 }
 
+MainWindow::Pane MainWindow::focused_pane() const {
+    return split_visible_ ? active_pane_ : Pane::Primary;
+}
+
+ui::FileListView& MainWindow::list_for(Pane pane) {
+    return pane == Pane::Secondary ? secondary_list_ : file_list_;
+}
+
+const ui::FileListView& MainWindow::list_for(Pane pane) const {
+    return pane == Pane::Secondary ? secondary_list_ : file_list_;
+}
+
+std::wstring& MainWindow::path_for(Pane pane) {
+    return pane == Pane::Secondary ? secondary_path_ : current_path_;
+}
+
+const std::wstring& MainWindow::path_for(Pane pane) const {
+    return pane == Pane::Secondary ? secondary_path_ : current_path_;
+}
+
+core::NavigationHistory& MainWindow::history_for(Pane pane) {
+    return pane == Pane::Secondary ? secondary_history_ : history_;
+}
+
+bool MainWindow::loading_for(Pane pane) const {
+    return pane == Pane::Secondary ? secondary_loading_ : loading_;
+}
+
+void MainWindow::set_focused_pane(Pane pane) {
+    if (!split_visible_) {
+        pane = Pane::Primary;
+    }
+    if (active_pane_ == pane) {
+        return;
+    }
+    active_pane_ = pane;
+    sidebar_.SetCurrentPath(path_for(pane));
+    update_toolbar();
+    invalidate_all();
+}
+
 void MainWindow::layout() {
     if (window_ == nullptr) {
         return;
@@ -585,12 +649,94 @@ void MainWindow::layout() {
     const float content_bottom = std::max(content_top, height - ui::kStatusBarHeight);
     const float sidebar_width = std::min(ui::kSidebarWidth, std::max(190.0f, width * 0.30f));
     sidebar_.Layout(D2D1::RectF(0.0f, content_top, sidebar_width, content_bottom));
-    file_list_.Layout(D2D1::RectF(sidebar_width, content_top, width, content_bottom));
+
+    if (split_visible_) {
+        const float content_width = std::max(1.0f, width - sidebar_width);
+        const float min_side =
+            std::min(kPaneMinWidth, std::max(140.0f, content_width * 0.5f - kPaneGutter));
+        const float split_x =
+            std::clamp(sidebar_width + content_width * split_ratio_,
+                       sidebar_width + min_side, width - min_side);
+        const float left_edge = split_x - kPaneGutter * 0.5f;
+        const float right_edge = split_x + kPaneGutter * 0.5f;
+
+        primary_pane_bar_ =
+            D2D1::RectF(sidebar_width, content_top, left_edge, content_top + kPaneHeaderHeight);
+        secondary_pane_bar_ =
+            D2D1::RectF(right_edge, content_top, width, content_top + kPaneHeaderHeight);
+        split_divider_rect_ =
+            D2D1::RectF(split_x - 5.0f, content_top, split_x + 5.0f, content_bottom);
+
+        file_list_.Layout(D2D1::RectF(sidebar_width, content_top + kPaneHeaderHeight,
+                                      left_edge, content_bottom));
+        secondary_list_.Layout(D2D1::RectF(right_edge, content_top + kPaneHeaderHeight,
+                                           width, content_bottom));
+    } else {
+        primary_pane_bar_ = {};
+        secondary_pane_bar_ = {};
+        split_divider_rect_ = {};
+        file_list_.Layout(D2D1::RectF(sidebar_width, content_top, width, content_bottom));
+        secondary_list_.Layout(D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f));
+    }
+
     status_bar_.Layout(
         D2D1::RectF(0.0f, height - ui::kStatusBarHeight, width, height));
 
     if (popup_.visible()) {
         popup_.Hide();
+    }
+}
+
+void MainWindow::paint_pane_header(Pane pane) {
+    ID2D1HwndRenderTarget* target = renderer_.target();
+    if (target == nullptr) {
+        return;
+    }
+    const D2D1_RECT_F bar =
+        pane == Pane::Primary ? primary_pane_bar_ : secondary_pane_bar_;
+    if (bar.right <= bar.left) {
+        return;
+    }
+
+    const bool active = active_pane_ == pane;
+    if (ID2D1SolidColorBrush* brush =
+            renderer_.brush(active ? theme_.raised : theme_.content)) {
+        target->FillRectangle(bar, brush);
+    }
+    if (ID2D1SolidColorBrush* border = renderer_.brush(theme_.border)) {
+        target->DrawLine(D2D1::Point2F(bar.left, bar.bottom - 0.5f),
+                         D2D1::Point2F(bar.right, bar.bottom - 0.5f), border, 1.0f);
+    }
+    if (active) {
+        if (ID2D1SolidColorBrush* accent = renderer_.brush(theme_.accent)) {
+            target->FillRectangle(D2D1::RectF(bar.left + 14.0f, bar.bottom - 2.5f,
+                                              bar.left + 46.0f, bar.bottom - 0.5f),
+                                  accent);
+        }
+    }
+
+    const D2D1_RECT_F icon_rect = D2D1::RectF(
+        bar.left + 14.0f, bar.top + (kPaneHeaderHeight - 14.0f) * 0.5f,
+        bar.left + 28.0f, bar.top + (kPaneHeaderHeight + 14.0f) * 0.5f);
+    draw_icon(renderer_, ui::Icon::Folder, icon_rect,
+              active ? theme_.accent : theme_.text_muted, 1.2f);
+
+    const std::wstring path = path_for(pane);
+    const std::wstring title = tab_title(path);
+    const float title_x = icon_rect.right + 8.0f;
+    const float title_width =
+        renderer_.measure_text(title, 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    const float title_right = std::min(bar.right - 12.0f, title_x + title_width + 2.0f);
+    renderer_.draw_text(title, D2D1::RectF(title_x, bar.top, title_right, bar.bottom), 12.0f,
+                        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                        active ? theme_.text : theme_.text_secondary);
+
+    const float path_x = title_right + 10.0f;
+    if (path_x < bar.right - 24.0f) {
+        renderer_.push_clip(D2D1::RectF(path_x, bar.top, bar.right - 12.0f, bar.bottom));
+        renderer_.draw_text(path, D2D1::RectF(path_x, bar.top, bar.right - 12.0f, bar.bottom),
+                            11.0f, DWRITE_FONT_WEIGHT_NORMAL, theme_.text_muted);
+        renderer_.pop_clip();
     }
 }
 
@@ -604,7 +750,21 @@ void MainWindow::paint() {
     tab_strip_.Paint(renderer_, theme_);
     toolbar_.Paint(renderer_, theme_);
     sidebar_.Paint(renderer_, theme_);
+    if (split_visible_) {
+        paint_pane_header(Pane::Primary);
+        paint_pane_header(Pane::Secondary);
+        if (ID2D1SolidColorBrush* divider = renderer_.brush(
+                split_dragging_ || split_hovered_ ? theme_.border_strong : theme_.border)) {
+            const float x = (split_divider_rect_.left + split_divider_rect_.right) * 0.5f;
+            renderer_.target()->DrawLine(
+                D2D1::Point2F(x, split_divider_rect_.top),
+                D2D1::Point2F(x, split_divider_rect_.bottom), divider, 1.0f);
+        }
+    }
     file_list_.Paint(renderer_, theme_);
+    if (split_visible_) {
+        secondary_list_.Paint(renderer_, theme_);
+    }
     status_bar_.Paint(renderer_, theme_, build_status_info());
     popup_.Paint(renderer_, theme_);
 
@@ -615,23 +775,31 @@ void MainWindow::paint() {
 
 ui::StatusInfo MainWindow::build_status_info() const {
     ui::StatusInfo info;
-    if (const core::DirectoryListing* listing = file_list_.listing()) {
+    const Pane pane = focused_pane();
+    const ui::FileListView& list = list_for(pane);
+    if (const core::DirectoryListing* listing = list.listing()) {
         info.item_count = listing->size();
         info.folder_count = listing->folder_count;
         info.file_count = listing->file_count;
     }
-    info.selected_count = file_list_.selected_count();
-    info.selected_bytes = file_list_.selected_bytes();
-    info.free_bytes = free_bytes_;
-    info.total_bytes = total_bytes_;
-    info.has_free_space = has_free_space_;
+    info.selected_count = list.selected_count();
+    info.selected_bytes = list.selected_bytes();
+    if (pane == Pane::Secondary) {
+        info.free_bytes = secondary_free_bytes_;
+        info.total_bytes = secondary_total_bytes_;
+        info.has_free_space = secondary_has_free_space_;
+    } else {
+        info.free_bytes = free_bytes_;
+        info.total_bytes = total_bytes_;
+        info.has_free_space = has_free_space_;
+    }
     info.working_set_bytes = metrics_.working_set_bytes();
     info.cpu_percent = metrics_.cpu_percent();
-    info.loading = loading_;
+    info.loading = loading_for(pane);
     info.message = status_message_;
-    if (info.message.empty() && !file_list_.filter().empty()) {
-        const std::size_t total = file_list_.listing() ? file_list_.listing()->size() : 0;
-        const std::size_t shown = file_list_.visible_count();
+    if (info.message.empty() && !list.filter().empty()) {
+        const std::size_t total = list.listing() ? list.listing()->size() : 0;
+        const std::size_t shown = list.visible_count();
         info.message = L"Filtered: " + std::to_wstring(shown) + L" of " +
                        std::to_wstring(total) + (total == 1 ? L" item" : L" items");
     }
@@ -639,13 +807,15 @@ ui::StatusInfo MainWindow::build_status_info() const {
 }
 
 void MainWindow::update_toolbar() {
+    const Pane pane = focused_pane();
     ui::ToolbarState state;
-    state.can_back = history_.CanGoBack();
-    state.can_forward = history_.CanGoForward();
-    state.can_up = !current_path_.empty() && !core::is_root_path(current_path_);
-    state.loading = loading_;
-    state.path = current_path_;
-    state.filter = std::wstring(file_list_.filter());
+    state.can_back = history_for(pane).CanGoBack();
+    state.can_forward = history_for(pane).CanGoForward();
+    state.can_up = !path_for(pane).empty() && !core::is_root_path(path_for(pane));
+    state.loading = loading_for(pane);
+    state.split = split_visible_;
+    state.path = path_for(pane);
+    state.filter = std::wstring(list_for(pane).filter());
     toolbar_.SetState(std::move(state));
     if (initialized_) {
         toolbar_.RefreshLayout(renderer_);
@@ -691,6 +861,14 @@ void MainWindow::apply_theme() {
 }
 
 void MainWindow::navigate_to(std::wstring path, bool add_history) {
+    if (focused_pane() == Pane::Secondary) {
+        navigate_secondary_to(std::move(path), add_history);
+    } else {
+        navigate_primary_to(std::move(path), add_history);
+    }
+}
+
+void MainWindow::navigate_primary_to(std::wstring path, bool add_history) {
     std::wstring normalized = core::normalize_path(path);
     if (normalized.empty()) {
         show_status_message(L"That path is not valid.");
@@ -699,7 +877,7 @@ void MainWindow::navigate_to(std::wstring path, bool add_history) {
 
     const bool same = !current_path_.empty() && core::paths_equal(current_path_, normalized);
     if (same) {
-        refresh();
+        refresh_pane(Pane::Primary);
         return;
     }
 
@@ -717,15 +895,88 @@ void MainWindow::navigate_to(std::wstring path, bool add_history) {
     if (!file_list_.filter().empty()) {
         file_list_.SetFilter({});
     }
-    apply_folder_view(current_path_);
-    sidebar_.SetCurrentPath(current_path_);
+    apply_folder_view(file_list_, current_path_);
+    sidebar_.SetCurrentPath(path_for(focused_pane()));
     update_window_title();
     update_tab_strip();
     update_toolbar();
     start_load(false);
 }
 
-void MainWindow::apply_folder_view(const std::wstring& path) {
+void MainWindow::navigate_secondary_to(std::wstring path, bool add_history) {
+    if (!split_visible_) {
+        return;
+    }
+    std::wstring normalized = core::normalize_path(path);
+    if (normalized.empty()) {
+        show_status_message(L"That path is not valid.");
+        return;
+    }
+
+    const bool same =
+        !secondary_path_.empty() && core::paths_equal(secondary_path_, normalized);
+    if (same) {
+        start_load_secondary(true);
+        return;
+    }
+
+    secondary_pending_select_name_.clear();
+    secondary_pending_rename_name_.clear();
+
+    if (add_history) {
+        secondary_history_.Push(normalized);
+    } else if (secondary_history_.EntryCount() == 0) {
+        secondary_history_.Reset(normalized);
+    }
+
+    secondary_path_ = std::move(normalized);
+    status_message_.clear();
+    if (!secondary_list_.filter().empty()) {
+        secondary_list_.SetFilter({});
+    }
+    apply_folder_view(secondary_list_, secondary_path_);
+    if (focused_pane() == Pane::Secondary) {
+        sidebar_.SetCurrentPath(secondary_path_);
+        update_toolbar();
+    }
+    start_load_secondary(false);
+}
+
+void MainWindow::toggle_split() {
+    split_visible_ = !split_visible_;
+    if (split_visible_) {
+        if (secondary_path_.empty()) {
+            secondary_path_ = current_path_;
+            secondary_history_.Reset(secondary_path_);
+            apply_folder_view(secondary_list_, secondary_path_);
+        }
+        if (!secondary_loader_) {
+            secondary_loader_ =
+                std::make_unique<services::DirectoryLoader>(window_, kDirectoryMessage);
+        }
+        if (secondary_watcher_) {
+            secondary_watcher_->Watch(secondary_path_);
+        }
+        active_pane_ = Pane::Primary;
+        layout();
+        const bool same = secondary_list_.listing() != nullptr &&
+                          core::paths_equal(secondary_list_.listing()->path, secondary_path_);
+        start_load_secondary(same);
+        show_status_message(L"Split view on. Click a pane to work in it.");
+    } else {
+        if (secondary_watcher_) {
+            secondary_watcher_->Stop();
+        }
+        active_pane_ = Pane::Primary;
+        layout();
+        show_status_message(L"Split view off.");
+    }
+    sidebar_.SetCurrentPath(path_for(focused_pane()));
+    update_toolbar();
+    invalidate_all();
+}
+
+void MainWindow::apply_folder_view(ui::FileListView& list, const std::wstring& path) {
     for (const core::FolderView& view : settings_.folder_views) {
         if (!core::paths_equal(view.path, path)) {
             continue;
@@ -734,18 +985,19 @@ void MainWindow::apply_folder_view(const std::wstring& path) {
         for (std::size_t index = 0; index < widths.size(); ++index) {
             widths[index] = static_cast<float>(std::clamp(view.column_widths[index], 0, 4096));
         }
-        file_list_.SetColumnWidths(widths);
+        list.SetColumnWidths(widths);
         return;
     }
-    file_list_.ResetColumnWidths();
+    list.ResetColumnWidths();
 }
 
-void MainWindow::remember_folder_view(const ui::FileListView::ColumnWidths& widths) {
-    if (current_path_.empty()) {
+void MainWindow::remember_folder_view(const std::wstring& path,
+                                      const ui::FileListView::ColumnWidths& widths) {
+    if (path.empty()) {
         return;
     }
     core::FolderView entry;
-    entry.path = current_path_;
+    entry.path = path;
     for (std::size_t index = 0; index < widths.size(); ++index) {
         entry.column_widths[index] = static_cast<int>(widths[index] + 0.5f);
     }
@@ -791,6 +1043,31 @@ void MainWindow::start_load(bool keep_listing) {
         loader->Load(current_path_,
                      core::EnumerationOptions{ settings_.show_hidden, settings_.show_system },
                      sort_);
+    update_toolbar();
+    invalidate_all();
+}
+
+void MainWindow::start_load_secondary(bool keep_listing) {
+    if (!secondary_loader_ || secondary_path_.empty()) {
+        return;
+    }
+    if (secondary_watcher_) {
+        secondary_watcher_->Watch(secondary_path_);
+    }
+    if (!keep_listing) {
+        secondary_list_.SetListing(nullptr);
+        secondary_has_free_space_ = false;
+        secondary_free_bytes_ = 0;
+        secondary_total_bytes_ = 0;
+    }
+    secondary_list_.SetLoading(true);
+    secondary_loading_ = true;
+    secondary_preserve_selection_on_result_ = keep_listing;
+    secondary_token_ =
+        secondary_loader_->Load(secondary_path_,
+                                core::EnumerationOptions{ settings_.show_hidden,
+                                                          settings_.show_system },
+                                sort_);
     update_toolbar();
     invalidate_all();
 }
@@ -904,7 +1181,87 @@ void MainWindow::on_directory_result() {
     invalidate_all();
 }
 
+void MainWindow::on_secondary_result() {
+    if (!secondary_loader_) {
+        return;
+    }
+    services::DirectoryLoader::Outcome outcome;
+    if (!secondary_loader_->TryTake(outcome)) {
+        return;
+    }
+    if (outcome.token != secondary_token_) {
+        return;
+    }
+
+    secondary_loading_ = false;
+    secondary_list_.SetLoading(false);
+
+    if (outcome.kind == services::DirectoryLoader::Outcome::Kind::Load) {
+        secondary_has_free_space_ = outcome.has_free_space;
+        secondary_free_bytes_ = outcome.free_bytes;
+        secondary_total_bytes_ = outcome.total_bytes;
+
+        if (!outcome.error.empty() &&
+            (!outcome.listing || outcome.listing->size() == 0)) {
+            secondary_list_.SetError(outcome.error);
+            secondary_pending_select_name_.clear();
+            secondary_pending_rename_name_.clear();
+        } else if (outcome.listing) {
+            secondary_list_.SetListing(outcome.listing,
+                                       secondary_preserve_selection_on_result_);
+            if (!outcome.error.empty() && focused_pane() == Pane::Secondary) {
+                show_status_message(L"Some items in this folder could not be read.");
+            }
+            if (!secondary_pending_select_name_.empty()) {
+                const std::wstring select_name = std::move(secondary_pending_select_name_);
+                secondary_pending_select_name_.clear();
+                const bool selected = secondary_list_.SelectEntryByName(select_name);
+                if (selected && secondary_pending_rename_name_ == select_name) {
+                    secondary_pending_rename_name_.clear();
+                    secondary_list_.BeginRenameFocused();
+                } else {
+                    secondary_pending_rename_name_.clear();
+                }
+            }
+        }
+    } else if (outcome.listing) {
+        secondary_list_.SetListing(outcome.listing, true);
+    }
+
+    secondary_preserve_selection_on_result_ = false;
+    if (split_visible_) {
+        secondary_list_.SetDropDestination(drop_destination_);
+    }
+    update_toolbar();
+    invalidate_all();
+}
+
 void MainWindow::go_back() {
+    go_back(focused_pane());
+}
+
+void MainWindow::go_back(Pane pane) {
+    if (pane == Pane::Secondary) {
+        if (!split_visible_) {
+            return;
+        }
+        const std::optional<std::wstring> path = secondary_history_.Back();
+        if (!path) {
+            return;
+        }
+        secondary_path_ = *path;
+        if (!secondary_list_.filter().empty()) {
+            secondary_list_.SetFilter({});
+        }
+        apply_folder_view(secondary_list_, secondary_path_);
+        if (focused_pane() == Pane::Secondary) {
+            sidebar_.SetCurrentPath(secondary_path_);
+        }
+        update_toolbar();
+        start_load_secondary(false);
+        return;
+    }
+
     const std::optional<std::wstring> path = history_.Back();
     if (!path) {
         return;
@@ -913,8 +1270,8 @@ void MainWindow::go_back() {
     if (!file_list_.filter().empty()) {
         file_list_.SetFilter({});
     }
-    apply_folder_view(current_path_);
-    sidebar_.SetCurrentPath(current_path_);
+    apply_folder_view(file_list_, current_path_);
+    sidebar_.SetCurrentPath(path_for(focused_pane()));
     update_window_title();
     update_tab_strip();
     update_toolbar();
@@ -922,6 +1279,31 @@ void MainWindow::go_back() {
 }
 
 void MainWindow::go_forward() {
+    go_forward(focused_pane());
+}
+
+void MainWindow::go_forward(Pane pane) {
+    if (pane == Pane::Secondary) {
+        if (!split_visible_) {
+            return;
+        }
+        const std::optional<std::wstring> path = secondary_history_.Forward();
+        if (!path) {
+            return;
+        }
+        secondary_path_ = *path;
+        if (!secondary_list_.filter().empty()) {
+            secondary_list_.SetFilter({});
+        }
+        apply_folder_view(secondary_list_, secondary_path_);
+        if (focused_pane() == Pane::Secondary) {
+            sidebar_.SetCurrentPath(secondary_path_);
+        }
+        update_toolbar();
+        start_load_secondary(false);
+        return;
+    }
+
     const std::optional<std::wstring> path = history_.Forward();
     if (!path) {
         return;
@@ -930,8 +1312,8 @@ void MainWindow::go_forward() {
     if (!file_list_.filter().empty()) {
         file_list_.SetFilter({});
     }
-    apply_folder_view(current_path_);
-    sidebar_.SetCurrentPath(current_path_);
+    apply_folder_view(file_list_, current_path_);
+    sidebar_.SetCurrentPath(path_for(focused_pane()));
     update_window_title();
     update_tab_strip();
     update_toolbar();
@@ -939,14 +1321,34 @@ void MainWindow::go_forward() {
 }
 
 void MainWindow::go_up() {
-    if (current_path_.empty() || core::is_root_path(current_path_)) {
+    go_up(focused_pane());
+}
+
+void MainWindow::go_up(Pane pane) {
+    const std::wstring& path = path_for(pane);
+    if (path.empty() || core::is_root_path(path)) {
         MessageBeep(MB_ICONASTERISK);
         return;
     }
-    navigate_to(core::parent_path(current_path_), true);
+    std::wstring parent = core::parent_path(path);
+    if (pane == Pane::Secondary) {
+        navigate_secondary_to(std::move(parent), true);
+    } else {
+        navigate_primary_to(std::move(parent), true);
+    }
 }
 
 void MainWindow::refresh() {
+    refresh_pane(focused_pane());
+}
+
+void MainWindow::refresh_pane(Pane pane) {
+    if (pane == Pane::Secondary) {
+        if (split_visible_) {
+            start_load_secondary(true);
+        }
+        return;
+    }
     start_load(true);
 }
 
@@ -997,7 +1399,8 @@ void MainWindow::update_tab_strip() {
 }
 
 void MainWindow::create_new_tab() {
-    open_in_new_tab(current_path_.empty() ? resolve_initial_path() : current_path_);
+    const std::wstring path = path_for(focused_pane());
+    open_in_new_tab(path.empty() ? resolve_initial_path() : path);
 }
 
 void MainWindow::open_in_new_tab(const std::wstring& path) {
@@ -1046,6 +1449,7 @@ void MainWindow::activate_tab(std::size_t index, bool save_current) {
     }
 
     active_tab_ = index;
+    active_pane_ = Pane::Primary;
     TabState& tab = tabs_[active_tab_];
     current_path_ = tab.path;
     if (watcher_) {
@@ -1064,7 +1468,7 @@ void MainWindow::activate_tab(std::size_t index, bool save_current) {
     file_list_.SetDropDestination({});
     file_list_.ApplySnapshot(tab.view);
     if (tab.view.column_widths == ui::FileListView::ColumnWidths{}) {
-        apply_folder_view(current_path_);
+        apply_folder_view(file_list_, current_path_);
     }
     sidebar_.SetCurrentPath(current_path_);
     status_message_.clear();
@@ -1135,8 +1539,8 @@ void MainWindow::switch_tab(int direction) {
     activate_tab(static_cast<std::size_t>(next), true);
 }
 
-void MainWindow::copy_selected_paths() {
-    const std::vector<const core::FileEntry*> entries = file_list_.selected_entries();
+void MainWindow::copy_selected_paths(Pane pane) {
+    const std::vector<const core::FileEntry*> entries = list_for(pane).selected_entries();
     if (entries.empty()) {
         return;
     }
@@ -1149,7 +1553,7 @@ void MainWindow::copy_selected_paths() {
         if (!text.empty()) {
             text += L"\r\n";
         }
-        text += entry_full_path(current_path_, *entry);
+        text += entry_full_path(path_for(pane), *entry);
     }
 
     if (platform::set_clipboard_text(window_, text)) {
@@ -1159,8 +1563,8 @@ void MainWindow::copy_selected_paths() {
     }
 }
 
-void MainWindow::copy_selection(bool move) {
-    const std::vector<const core::FileEntry*> entries = file_list_.selected_entries();
+void MainWindow::copy_selection(Pane pane, bool move) {
+    const std::vector<const core::FileEntry*> entries = list_for(pane).selected_entries();
     if (entries.empty()) {
         return;
     }
@@ -1169,7 +1573,7 @@ void MainWindow::copy_selection(bool move) {
     paths.reserve(entries.size());
     for (const core::FileEntry* entry : entries) {
         if (entry != nullptr) {
-            paths.push_back(entry_full_path(current_path_, *entry));
+            paths.push_back(entry_full_path(path_for(pane), *entry));
         }
     }
     if (paths.empty()) {
@@ -1183,8 +1587,9 @@ void MainWindow::copy_selection(bool move) {
     show_status_message((move ? L"Cut " : L"Copied ") + item_count_label(paths.size()) + L".");
 }
 
-void MainWindow::paste_clipboard() {
-    if (current_path_.empty()) {
+void MainWindow::paste_clipboard(Pane pane) {
+    const std::wstring destination = path_for(pane);
+    if (destination.empty()) {
         return;
     }
     const std::optional<platform::FileClipboard> clipboard =
@@ -1210,12 +1615,12 @@ void MainWindow::paste_clipboard() {
             return;
         }
         if (clipboard->move) {
-            if (core::paths_equal(core::parent_path(source), current_path_)) {
+            if (core::paths_equal(core::parent_path(source), destination)) {
                 continue;
             }
-            if (core::paths_equal(source, current_path_) ||
+            if (core::paths_equal(source, destination) ||
                 ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
-                 is_path_within(current_path_, source))) {
+                 is_path_within(destination, source))) {
                 platform::show_operation_error(
                     window_, L"A folder can't be moved into itself.",
                     L"Choose a different destination and try again.");
@@ -1236,8 +1641,8 @@ void MainWindow::paste_clipboard() {
     const UINT_PTR operation_id = next_operation_id_++;
     std::wstring error;
     const bool started =
-        move ? platform::move_items(window_, paths, current_path_, operation_id, error)
-             : platform::copy_items(window_, paths, current_path_, operation_id, error);
+        move ? platform::move_items(window_, paths, destination, operation_id, error)
+             : platform::copy_items(window_, paths, destination, operation_id, error);
     if (!started) {
         platform::show_operation_error(
             window_, move ? L"The items could not be moved." : L"The items could not be copied.",
@@ -1249,8 +1654,9 @@ void MainWindow::paste_clipboard() {
     show_status_message((move ? L"Moving " : L"Copying ") + label + L"...");
 }
 
-void MainWindow::delete_selection(bool permanent) {
-    const std::vector<const core::FileEntry*> entries = file_list_.selected_entries();
+void MainWindow::delete_selection(Pane pane, bool permanent) {
+    const std::vector<const core::FileEntry*> entries =
+        list_for(pane).selected_entries();
     if (entries.empty()) {
         return;
     }
@@ -1259,7 +1665,7 @@ void MainWindow::delete_selection(bool permanent) {
     paths.reserve(entries.size());
     for (const core::FileEntry* entry : entries) {
         if (entry != nullptr) {
-            paths.push_back(entry_full_path(current_path_, *entry));
+            paths.push_back(entry_full_path(path_for(pane), *entry));
         }
     }
     if (paths.empty()) {
@@ -1299,28 +1705,29 @@ void MainWindow::delete_selection(bool permanent) {
 }
 
 void MainWindow::begin_rename() {
-    if (file_list_.selected_count() != 1) {
+    if (list_for(focused_pane()).selected_count() != 1) {
         show_status_message(L"Select one item to rename.");
         return;
     }
-    if (file_list_.BeginRenameFocused()) {
+    if (list_for(focused_pane()).BeginRenameFocused()) {
         focus_ = FocusArea::List;
         caret_visible_ = true;
         invalidate_all();
     }
 }
 
-void MainWindow::create_folder() {
-    if (current_path_.empty()) {
+void MainWindow::create_folder(Pane pane) {
+    const std::wstring folder = path_for(pane);
+    if (folder.empty()) {
         return;
     }
 
     std::wstring name = L"New folder";
-    std::wstring path = core::join_path(current_path_, name);
+    std::wstring path = core::join_path(folder, name);
     int suffix = 2;
     while (GetFileAttributesW(core::to_extended_path(path).c_str()) != INVALID_FILE_ATTRIBUTES) {
         name = L"New folder (" + std::to_wstring(suffix) + L")";
-        path = core::join_path(current_path_, name);
+        path = core::join_path(folder, name);
         ++suffix;
     }
 
@@ -1330,24 +1737,30 @@ void MainWindow::create_folder() {
         return;
     }
 
-    pending_select_name_ = name;
-    pending_rename_name_ = name;
+    if (pane == Pane::Secondary) {
+        secondary_pending_select_name_ = name;
+        secondary_pending_rename_name_ = name;
+    } else {
+        pending_select_name_ = name;
+        pending_rename_name_ = name;
+    }
     focus_ = FocusArea::List;
     show_status_message(L"Folder created.");
-    refresh();
+    refresh_pane(pane);
 }
 
-void MainWindow::create_text_file() {
-    if (current_path_.empty()) {
+void MainWindow::create_text_file(Pane pane) {
+    const std::wstring folder = path_for(pane);
+    if (folder.empty()) {
         return;
     }
 
     std::wstring name = L"New text document.txt";
-    std::wstring path = core::join_path(current_path_, name);
+    std::wstring path = core::join_path(folder, name);
     int suffix = 2;
     while (GetFileAttributesW(core::to_extended_path(path).c_str()) != INVALID_FILE_ATTRIBUTES) {
         name = L"New text document (" + std::to_wstring(suffix) + L").txt";
-        path = core::join_path(current_path_, name);
+        path = core::join_path(folder, name);
         ++suffix;
     }
 
@@ -1361,26 +1774,32 @@ void MainWindow::create_text_file() {
     }
     CloseHandle(file);
 
-    pending_select_name_ = name;
-    pending_rename_name_ = name;
+    if (pane == Pane::Secondary) {
+        secondary_pending_select_name_ = name;
+        secondary_pending_rename_name_ = name;
+    } else {
+        pending_select_name_ = name;
+        pending_rename_name_ = name;
+    }
     focus_ = FocusArea::List;
     show_status_message(L"Text file created.");
-    refresh();
+    refresh_pane(pane);
 }
 
-void MainWindow::create_shortcut_for_entry(const core::FileEntry& entry) {
-    const std::wstring target = entry_full_path(current_path_, entry);
-    if (target.empty() || current_path_.empty()) {
+void MainWindow::create_shortcut_for_entry(Pane pane, const core::FileEntry& entry) {
+    const std::wstring folder = path_for(pane);
+    const std::wstring target = entry_full_path(folder, entry);
+    if (target.empty() || folder.empty()) {
         return;
     }
 
     std::wstring base = entry.name + L" - Shortcut";
-    std::wstring shortcut = core::join_path(current_path_, base + L".lnk");
+    std::wstring shortcut = core::join_path(folder, base + L".lnk");
     int suffix = 2;
     while (GetFileAttributesW(core::to_extended_path(shortcut).c_str()) !=
            INVALID_FILE_ATTRIBUTES) {
         base = entry.name + L" - Shortcut (" + std::to_wstring(suffix) + L")";
-        shortcut = core::join_path(current_path_, base + L".lnk");
+        shortcut = core::join_path(folder, base + L".lnk");
         ++suffix;
     }
 
@@ -1390,23 +1809,33 @@ void MainWindow::create_shortcut_for_entry(const core::FileEntry& entry) {
         return;
     }
 
-    pending_select_name_ = base + L".lnk";
+    if (pane == Pane::Secondary) {
+        secondary_pending_select_name_ = base + L".lnk";
+    } else {
+        pending_select_name_ = base + L".lnk";
+    }
     show_status_message(L"Shortcut created.");
-    refresh();
+    refresh_pane(pane);
 }
 
-void MainWindow::rename_entry(const core::FileEntry& entry, const std::wstring& new_name) {
-    const std::wstring old_path = entry_full_path(current_path_, entry);
+void MainWindow::rename_entry(Pane pane, const core::FileEntry& entry,
+                              const std::wstring& new_name) {
+    const std::wstring old_path = entry_full_path(path_for(pane), entry);
     std::wstring error;
     if (!platform::rename_item(old_path, new_name, error)) {
         platform::show_operation_error(window_, L"The item could not be renamed.", error);
         return;
     }
 
-    pending_select_name_ = new_name;
-    pending_rename_name_.clear();
+    if (pane == Pane::Secondary) {
+        secondary_pending_select_name_ = new_name;
+        secondary_pending_rename_name_.clear();
+    } else {
+        pending_select_name_ = new_name;
+        pending_rename_name_.clear();
+    }
     show_status_message(L"Renamed to \"" + new_name + L"\".");
-    refresh();
+    refresh_pane(pane);
 }
 
 void MainWindow::on_file_operation_finished(WPARAM operation_id, LPARAM result) {
@@ -1426,13 +1855,24 @@ void MainWindow::on_file_operation_finished(WPARAM operation_id, LPARAM result) 
     } else {
         show_status_message(std::move(summary));
     }
-    refresh();
+    refresh_pane(Pane::Primary);
+    if (split_visible_) {
+        refresh_pane(Pane::Secondary);
+    }
 }
 
-void MainWindow::open_entry(const core::FileEntry& entry) {
-    const std::wstring path = entry_full_path(current_path_, entry);
+void MainWindow::open_entry(Pane pane, const core::FileEntry& entry) {
+    if (!split_visible_) {
+        pane = Pane::Primary;
+    }
+    set_focused_pane(pane);
+    const std::wstring path = entry_full_path(path_for(pane), entry);
     if (entry.is_directory) {
-        navigate_to(path, true);
+        if (pane == Pane::Secondary) {
+            navigate_secondary_to(path, true);
+        } else {
+            navigate_primary_to(std::move(path), true);
+        }
         return;
     }
     if (!platform::shell_open(path)) {
@@ -1440,37 +1880,51 @@ void MainWindow::open_entry(const core::FileEntry& entry) {
     }
 }
 
-void MainWindow::sort_by(core::SortKey key) {
+void MainWindow::sort_by(Pane pane, core::SortKey key) {
     if (sort_.key == key) {
         sort_.ascending = !sort_.ascending;
     } else {
         sort_.key = key;
         sort_.ascending = true;
     }
-    apply_sort_change();
+    apply_sort_change(pane);
 }
 
-void MainWindow::apply_sort_change() {
+void MainWindow::apply_sort_change(Pane pane) {
     settings_.sort = sort_;
     save_settings();
 
-    if (loading_) {
-        start_load(true);
+    if (loading_for(pane)) {
+        if (pane == Pane::Secondary) {
+            start_load_secondary(true);
+        } else {
+            start_load(true);
+        }
         return;
     }
 
-    const auto listing = file_list_.listing_shared();
-    services::DirectoryLoader* loader = active_loader();
+    ui::FileListView& list = list_for(pane);
+    const auto listing = list.listing_shared();
+    services::DirectoryLoader* loader =
+        pane == Pane::Secondary ? secondary_loader_.get() : active_loader();
     if (listing && loader) {
-        tabs_[active_tab_].token = loader->Sort(listing, sort_);
+        if (pane == Pane::Secondary) {
+            secondary_token_ = loader->Sort(listing, sort_);
+        } else {
+            tabs_[active_tab_].token = loader->Sort(listing, sort_);
+        }
         invalidate_all();
         return;
     }
-    start_load(false);
+    if (pane == Pane::Secondary) {
+        start_load_secondary(false);
+    } else {
+        start_load(false);
+    }
 }
 
-void MainWindow::apply_filter(std::wstring filter) {
-    file_list_.SetFilter(std::move(filter));
+void MainWindow::apply_filter(Pane pane, std::wstring filter) {
+    list_for(pane).SetFilter(std::move(filter));
     update_toolbar();
     invalidate_status();
     invalidate_all();
@@ -1589,6 +2043,8 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
         if (entry.is_directory) {
             items.push_back({ kCommandContextOpenTab, L"Open in new tab", L"Middle-click",
                               Icon::External, false, true, false, false, false });
+            items.push_back({ kCommandContextOpenSplit, L"Open in split view", L"",
+                              Icon::Split, false, true, false, false, false });
         } else {
             items.push_back({ kCommandContextOpenWith, L"Open with\u2026", L"", Icon::External,
                               false, true, false, false, false });
@@ -1597,7 +2053,7 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                           false, true, false, false, false });
         if (entry.is_directory) {
             const bool favorite =
-                is_favorite(core::join_path(current_path_, entry.name));
+                is_favorite(core::join_path(context_base_path_, entry.name));
             items.push_back({ favorite ? kCommandContextUnfavorite : kCommandContextFavorite,
                               favorite ? L"Remove from favorites" : L"Add to favorites", L"",
                               Icon::Star, false, true, false, false, false });
@@ -1642,11 +2098,13 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
     invalidate_all();
 }
 
-void MainWindow::show_background_menu(D2D1_POINT_2F anchor) {
+void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     using ui::Icon;
     using ui::MenuItem;
 
-    file_list_.ClearSelection();
+    context_pane_ = pane;
+    context_base_path_ = path_for(pane);
+    list_for(pane).ClearSelection();
     context_entries_.clear();
     const bool can_paste = IsClipboardFormatAvailable(CF_HDROP) != FALSE;
     std::vector<MenuItem> items;
@@ -1661,9 +2119,12 @@ void MainWindow::show_background_menu(D2D1_POINT_2F anchor) {
                       false, false, false });
     items.push_back({ kCommandBackgroundOpenTab, L"Open in new tab", L"", Icon::External, false,
                       true, false, false, false });
+    items.push_back({ kCommandBackgroundSplit,
+                      split_visible_ ? L"Close split view" : L"Split view", L"Ctrl+Shift+E",
+                      Icon::Split, split_visible_, true, false, false, false });
     items.push_back({ kCommandBackgroundReveal, L"Show folder in Explorer", L"", Icon::External,
                       false, true, false, false, false });
-    const bool favorite = is_favorite(current_path_);
+    const bool favorite = is_favorite(context_base_path_);
     items.push_back({ favorite ? kCommandBackgroundUnfavorite : kCommandBackgroundFavorite,
                       favorite ? L"Remove from favorites" : L"Add current folder to favorites",
                       L"", Icon::Star, false, true, false, false, false });
@@ -1671,7 +2132,7 @@ void MainWindow::show_background_menu(D2D1_POINT_2F anchor) {
     items.push_back({ kCommandBackgroundCopyPath, L"Copy folder path", L"", Icon::Copy, false,
                       true, false, false, false });
 
-    popup_.Show(renderer_, std::move(items), anchor, false, L"FOLDER", current_path_);
+    popup_.Show(renderer_, std::move(items), anchor, false, L"FOLDER", context_base_path_);
     invalidate_all();
 }
 
@@ -1696,15 +2157,24 @@ void MainWindow::handle_command(int command) {
         settings_.show_hidden = !settings_.show_hidden;
         save_settings();
         start_load(true);
+        if (split_visible_) {
+            start_load_secondary(true);
+        }
         break;
     case kCommandToggleSystem:
         settings_.show_system = !settings_.show_system;
         save_settings();
         start_load(true);
+        if (split_visible_) {
+            start_load_secondary(true);
+        }
         break;
     case kCommandToggleFoldersFirst:
         sort_.folders_first = !sort_.folders_first;
-        apply_sort_change();
+        apply_sort_change(Pane::Primary);
+        if (split_visible_) {
+            apply_sort_change(Pane::Secondary);
+        }
         break;
     case kCommandOpenSettingsFolder: {
         save_settings();
@@ -1717,49 +2187,61 @@ void MainWindow::handle_command(int command) {
     }
     case kCommandContextOpen:
         if (context_entries_.size() == 1) {
-            open_entry(*context_entries_.front());
+            open_entry(context_pane_, *context_entries_.front());
         }
         break;
     case kCommandContextOpenTab:
         if (context_entries_.size() == 1) {
             open_in_new_tab(
-                entry_full_path(current_path_, *context_entries_.front()));
+                entry_full_path(context_base_path_, *context_entries_.front()));
+        }
+        break;
+    case kCommandContextOpenSplit:
+        if (context_entries_.size() == 1 && context_entries_.front()->is_directory) {
+            const std::wstring path =
+                entry_full_path(context_base_path_, *context_entries_.front());
+            if (!split_visible_) {
+                toggle_split();
+            }
+            navigate_secondary_to(path, true);
+            set_focused_pane(Pane::Secondary);
         }
         break;
     case kCommandContextOpenWith:
         if (context_entries_.size() == 1) {
-            platform::open_with(window_,
-                                entry_full_path(current_path_, *context_entries_.front()));
+            platform::open_with(
+                window_, entry_full_path(context_base_path_, *context_entries_.front()));
         }
         break;
     case kCommandContextShortcut:
         if (context_entries_.size() == 1) {
-            create_shortcut_for_entry(*context_entries_.front());
+            create_shortcut_for_entry(context_pane_, *context_entries_.front());
         }
         break;
     case kCommandContextReveal:
         if (context_entries_.size() == 1) {
             const std::wstring path =
-                entry_full_path(current_path_, *context_entries_.front());
+                entry_full_path(context_base_path_, *context_entries_.front());
             if (!platform::reveal_in_explorer(path)) {
                 show_status_message(L"Explorer could not show this item.");
             }
         }
         break;
     case kCommandContextCut:
-        copy_selection(true);
+        copy_selection(context_pane_, true);
         break;
     case kCommandContextCopy:
-        copy_selection(false);
+        copy_selection(context_pane_, false);
         break;
     case kCommandContextRename:
+        set_focused_pane(context_pane_);
         begin_rename();
         break;
     case kCommandContextDelete:
-        delete_selection(false);
+        delete_selection(context_pane_, false);
         break;
     case kCommandContextDeletePermanent:
-        delete_selection(true);
+        delete_selection(context_pane_, true);
         break;
     case kCommandContextCopyPath: {
         std::wstring text;
@@ -1770,7 +2252,7 @@ void MainWindow::handle_command(int command) {
             if (!text.empty()) {
                 text += L"\r\n";
             }
-            text += entry_full_path(current_path_, *entry);
+            text += entry_full_path(context_base_path_, *entry);
         }
         if (platform::set_clipboard_text(window_, text)) {
             show_status_message(context_entries_.size() == 1 ? L"Path copied."
@@ -1784,7 +2266,7 @@ void MainWindow::handle_command(int command) {
     case kCommandContextUnfavorite:
         if (!context_entries_.empty() && context_entries_.front()->is_directory) {
             const std::wstring path =
-                entry_full_path(current_path_, *context_entries_.front());
+                entry_full_path(context_base_path_, *context_entries_.front());
             if (command == kCommandContextFavorite) {
                 add_favorite(path);
             } else {
@@ -1795,46 +2277,49 @@ void MainWindow::handle_command(int command) {
     case kCommandContextProperties:
         if (context_entries_.size() == 1) {
             const std::wstring path =
-                entry_full_path(current_path_, *context_entries_.front());
+                entry_full_path(context_base_path_, *context_entries_.front());
             if (!platform::show_properties(window_, path)) {
                 show_status_message(L"Properties could not be opened.");
             }
         }
         break;
     case kCommandBackgroundRefresh:
-        refresh();
+        refresh_pane(context_pane_);
         break;
     case kCommandBackgroundNewFolder:
-        create_folder();
+        create_folder(context_pane_);
         break;
     case kCommandBackgroundNewTextFile:
-        create_text_file();
+        create_text_file(context_pane_);
         break;
     case kCommandBackgroundPaste:
-        paste_clipboard();
+        paste_clipboard(context_pane_);
         break;
     case kCommandBackgroundOpenTab:
-        if (!current_path_.empty()) {
-            open_in_new_tab(current_path_);
+        if (!context_base_path_.empty()) {
+            open_in_new_tab(context_base_path_);
         }
         break;
+    case kCommandBackgroundSplit:
+        toggle_split();
+        break;
     case kCommandBackgroundReveal:
-        if (!current_path_.empty() && !platform::reveal_in_explorer(current_path_)) {
+        if (!context_base_path_.empty() && !platform::reveal_in_explorer(context_base_path_)) {
             show_status_message(L"Explorer could not open this folder.");
         }
         break;
     case kCommandBackgroundCopyPath:
-        if (platform::set_clipboard_text(window_, current_path_)) {
+        if (platform::set_clipboard_text(window_, context_base_path_)) {
             show_status_message(L"Folder path copied.");
         } else {
             show_status_message(L"The path could not be copied.");
         }
         break;
     case kCommandBackgroundFavorite:
-        add_favorite(current_path_);
+        add_favorite(context_base_path_);
         break;
     case kCommandBackgroundUnfavorite:
-        remove_favorite(current_path_);
+        remove_favorite(context_base_path_);
         break;
     case kCommandSidebarOpenTab:
         open_in_new_tab(sidebar_context_path_);
@@ -1850,6 +2335,7 @@ void MainWindow::handle_command(int command) {
     }
 
     context_entries_.clear();
+    context_base_path_.clear();
     invalidate_all();
 }
 
@@ -1910,6 +2396,23 @@ void MainWindow::handle_mouse_move(float x, float y) {
     changed = toolbar_.OnMouseMove(x, y) || changed;
     changed = sidebar_.OnMouseMove(x, y) || changed;
     changed = file_list_.OnMouseMove(x, y) || changed;
+
+    if (split_visible_) {
+        changed = secondary_list_.OnMouseMove(x, y) || changed;
+        const bool hovering = ui::contains(split_divider_rect_, x, y);
+        if (hovering != split_hovered_) {
+            split_hovered_ = hovering;
+            changed = true;
+        }
+        if (split_dragging_) {
+            const float left = sidebar_.bounds().right;
+            const float available = std::max(1.0f, renderer_.width() - left);
+            split_ratio_ = std::clamp((x - left) / available, 0.2f, 0.8f);
+            layout();
+            changed = true;
+        }
+    }
+
     if (changed) {
         invalidate_all();
     }
@@ -1925,12 +2428,21 @@ void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
         }
         toolbar_.SetCaretVisible(false);
     }
-    if (file_list_.IsRenaming() && !ui::contains(file_list_.bounds(), x, y)) {
-        file_list_.CommitRename();
+    ui::FileListView& focused_list = list_for(focused_pane());
+    if (focused_list.IsRenaming() && !ui::contains(focused_list.bounds(), x, y)) {
+        focused_list.CommitRename();
     }
 
     bool changed = false;
     cancel_drag_candidate();
+
+    if (split_visible_ && ui::contains(split_divider_rect_, x, y)) {
+        split_dragging_ = true;
+        split_hovered_ = true;
+        invalidate_all();
+        return;
+    }
+
     if (ui::contains(tab_strip_.bounds(), x, y)) {
         changed = tab_strip_.OnMouseDown(x, y);
     } else if (ui::contains(title_bar_.bounds(), x, y)) {
@@ -1939,20 +2451,37 @@ void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
         changed = toolbar_.OnMouseDown(x, y);
     } else if (ui::contains(sidebar_.bounds(), x, y)) {
         changed = sidebar_.OnMouseDown(x, y);
-    } else if (ui::contains(file_list_.bounds(), x, y)) {
-        focus_ = FocusArea::List;
-        changed = file_list_.OnMouseDown(x, y, modifiers);
-        if (file_list_.CanStartDrag(x, y)) {
-            const std::vector<const core::FileEntry*> entries = file_list_.selected_entries();
-            drag_paths_.reserve(entries.size());
-            for (const core::FileEntry* entry : entries) {
-                if (entry != nullptr) {
-                    drag_paths_.push_back(entry_full_path(current_path_, *entry));
+    } else {
+        Pane pane = Pane::Primary;
+        if (split_visible_ && ui::contains(secondary_list_.bounds(), x, y)) {
+            pane = Pane::Secondary;
+        } else if (split_visible_ && ui::contains(secondary_pane_bar_, x, y)) {
+            set_focused_pane(Pane::Secondary);
+            invalidate_all();
+            return;
+        } else if (ui::contains(primary_pane_bar_, x, y)) {
+            set_focused_pane(Pane::Primary);
+            invalidate_all();
+            return;
+        }
+
+        ui::FileListView& list = list_for(pane);
+        if (ui::contains(list.bounds(), x, y)) {
+            set_focused_pane(pane);
+            focus_ = FocusArea::List;
+            changed = list.OnMouseDown(x, y, modifiers);
+            if (list.CanStartDrag(x, y)) {
+                const std::vector<const core::FileEntry*> entries = list.selected_entries();
+                drag_paths_.reserve(entries.size());
+                for (const core::FileEntry* entry : entries) {
+                    if (entry != nullptr) {
+                        drag_paths_.push_back(entry_full_path(path_for(pane), *entry));
+                    }
                 }
-            }
-            if (!drag_paths_.empty()) {
-                drag_pending_ = true;
-                drag_origin_ = D2D1::Point2F(x, y);
+                if (!drag_paths_.empty()) {
+                    drag_pending_ = true;
+                    drag_origin_ = D2D1::Point2F(x, y);
+                }
             }
         }
     }
@@ -1967,6 +2496,10 @@ void MainWindow::handle_mouse_up(float x, float y) {
     toolbar_.OnMouseUp(x, y);
     sidebar_.OnMouseUp(x, y);
     file_list_.OnMouseUp(x, y);
+    if (split_visible_) {
+        secondary_list_.OnMouseUp(x, y);
+    }
+    split_dragging_ = false;
     cancel_drag_candidate();
     invalidate_all();
 }
@@ -1974,6 +2507,14 @@ void MainWindow::handle_mouse_up(float x, float y) {
 void MainWindow::handle_middle_click(float x, float y) {
     if (tab_strip_.OnMiddleClick(x, y)) {
         invalidate_all();
+        return;
+    }
+
+    if (split_visible_ && ui::contains(secondary_list_.bounds(), x, y)) {
+        const core::FileEntry* entry = secondary_list_.EntryAt(x, y);
+        if (entry != nullptr && entry->is_directory) {
+            open_in_new_tab(core::join_path(secondary_path_, entry->name));
+        }
         return;
     }
     if (!ui::contains(file_list_.bounds(), x, y)) {
@@ -1991,13 +2532,21 @@ void MainWindow::handle_right_click(float x, float y) {
         invalidate_all();
         return;
     }
-    if (!ui::contains(file_list_.bounds(), x, y)) {
+
+    Pane pane = Pane::Primary;
+    if (split_visible_ && ui::contains(secondary_list_.bounds(), x, y)) {
+        pane = Pane::Secondary;
+    } else if (!ui::contains(file_list_.bounds(), x, y)) {
         return;
     }
+
+    set_focused_pane(pane);
     context_anchor_ = D2D1::Point2F(x, y);
-    if (!file_list_.OnRightClick(x, y)) {
-        if (y >= file_list_.bounds().top + ui::kListHeaderHeight) {
-            show_background_menu(context_anchor_);
+    context_pane_ = pane;
+    context_base_path_ = path_for(pane);
+    if (!list_for(pane).OnRightClick(x, y)) {
+        if (y >= list_for(pane).bounds().top + ui::kListHeaderHeight) {
+            show_background_menu(pane, context_anchor_);
         }
     }
 }
@@ -2005,6 +2554,12 @@ void MainWindow::handle_right_click(float x, float y) {
 void MainWindow::handle_mouse_wheel(float x, float y, float delta) {
     if (ui::contains(tab_strip_.bounds(), x, y) && tab_strip_.OnMouseWheel(delta)) {
         invalidate_all();
+        return;
+    }
+    if (split_visible_ && ui::contains(secondary_list_.bounds(), x, y)) {
+        if (secondary_list_.OnMouseWheel(x, y, delta, current_modifiers())) {
+            invalidate_all();
+        }
         return;
     }
     if (file_list_.OnMouseWheel(x, y, delta, current_modifiers())) {
@@ -2018,8 +2573,8 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         invalidate_all();
         return;
     }
-    if (file_list_.IsRenaming()) {
-        if (file_list_.OnKeyDown(key, modifiers)) {
+    if (list_for(focused_pane()).IsRenaming()) {
+        if (list_for(focused_pane()).OnKeyDown(key, modifiers)) {
             invalidate_all();
         }
         return;
@@ -2032,6 +2587,14 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
 
     if (key == VK_F5 || (modifiers.ctrl && key == 'R')) {
         refresh();
+        return;
+    }
+    if (key == VK_F6 && split_visible_) {
+        set_focused_pane(active_pane_ == Pane::Primary ? Pane::Secondary : Pane::Primary);
+        return;
+    }
+    if (modifiers.ctrl && modifiers.shift && key == 'E') {
+        toggle_split();
         return;
     }
     if (modifiers.ctrl && modifiers.shift && key == 'T') {
@@ -2077,7 +2640,7 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         invalidate_all();
         return;
     }
-    if (key == VK_ESCAPE && !file_list_.filter().empty()) {
+    if (key == VK_ESCAPE && !list_for(focused_pane()).filter().empty()) {
         toolbar_.ClearFilter();
         return;
     }
@@ -2090,23 +2653,23 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         return;
     }
     if (modifiers.ctrl && modifiers.shift && key == 'C') {
-        copy_selected_paths();
+        copy_selected_paths(focused_pane());
         return;
     }
     if (modifiers.ctrl && !modifiers.shift && key == 'C') {
-        copy_selection(false);
+        copy_selection(focused_pane(), false);
         return;
     }
     if (modifiers.ctrl && !modifiers.shift && key == 'X') {
-        copy_selection(true);
+        copy_selection(focused_pane(), true);
         return;
     }
     if (modifiers.ctrl && !modifiers.shift && key == 'V') {
-        paste_clipboard();
+        paste_clipboard(focused_pane());
         return;
     }
     if (modifiers.ctrl && modifiers.shift && key == 'N') {
-        create_folder();
+        create_folder(focused_pane());
         return;
     }
     if (key == VK_F2) {
@@ -2114,18 +2677,19 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         return;
     }
     if (key == VK_DELETE) {
-        delete_selection(modifiers.shift);
+        delete_selection(focused_pane(), modifiers.shift);
         return;
     }
     if (key == VK_BACK) {
-        if (file_list_.IsTypeAheadActive() && file_list_.OnKeyDown(key, modifiers)) {
+        if (list_for(focused_pane()).IsTypeAheadActive() &&
+            list_for(focused_pane()).OnKeyDown(key, modifiers)) {
             invalidate_all();
             return;
         }
         go_up();
         return;
     }
-    if (file_list_.OnKeyDown(key, modifiers)) {
+    if (list_for(focused_pane()).OnKeyDown(key, modifiers)) {
         invalidate_all();
     }
 }
@@ -2152,8 +2716,10 @@ void MainWindow::handle_sys_key_down(UINT key, ui::Modifiers modifiers) {
         invalidate_all();
         return;
     case VK_RETURN:
-        if (file_list_.selected_count() == 1) {
-            context_entries_ = file_list_.selected_entries();
+        if (list_for(focused_pane()).selected_count() == 1) {
+            context_entries_ = list_for(focused_pane()).selected_entries();
+            context_pane_ = focused_pane();
+            context_base_path_ = path_for(focused_pane());
             handle_command(kCommandContextProperties);
         }
         return;
@@ -2363,6 +2929,9 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             toolbar_.OnMouseLeave();
             sidebar_.OnMouseLeave();
             file_list_.OnMouseLeave();
+            if (split_visible_) {
+                secondary_list_.OnMouseLeave();
+            }
             if (popup_.visible()) {
                 popup_.Dismiss();
             }
@@ -2391,9 +2960,9 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
                 caret_visible_ = !caret_visible_;
                 toolbar_.SetCaretVisible(caret_visible_);
                 invalidate_all();
-            } else if (file_list_.IsRenaming() && active_) {
+            } else if (list_for(focused_pane()).IsRenaming() && active_) {
                 caret_visible_ = !caret_visible_;
-                file_list_.SetCaretVisible(caret_visible_);
+                list_for(focused_pane()).SetCaretVisible(caret_visible_);
                 invalidate_all();
             }
         } else if (wparam == kMetricsTimerId) {
@@ -2405,14 +2974,26 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             invalidate_status();
         } else if (wparam == kDropRefreshTimerId) {
             KillTimer(window_, kDropRefreshTimerId);
-            refresh();
+            refresh_pane(Pane::Primary);
+            if (split_visible_) {
+                refresh_pane(Pane::Secondary);
+            }
         } else if (wparam == kWatchTimerId) {
             KillTimer(window_, kWatchTimerId);
             if (initialized_ && !current_path_.empty()) {
                 if (loading_ || file_list_.IsRenaming()) {
                     SetTimer(window_, kWatchTimerId, kWatchDebounceMs, nullptr);
                 } else {
-                    refresh();
+                    refresh_pane(Pane::Primary);
+                }
+            }
+        } else if (wparam == kSecondaryWatchTimerId) {
+            KillTimer(window_, kSecondaryWatchTimerId);
+            if (initialized_ && split_visible_ && !secondary_path_.empty()) {
+                if (secondary_loading_ || secondary_list_.IsRenaming()) {
+                    SetTimer(window_, kSecondaryWatchTimerId, kWatchDebounceMs, nullptr);
+                } else {
+                    refresh_pane(Pane::Secondary);
                 }
             }
         }
@@ -2484,6 +3065,10 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         toolbar_.OnMouseLeave();
         sidebar_.OnMouseLeave();
         file_list_.OnMouseLeave();
+        if (split_visible_) {
+            secondary_list_.OnMouseLeave();
+        }
+        split_hovered_ = false;
         if (popup_.visible()) {
             popup_.OnMouseMove(-1.0f, -1.0f);
         }
@@ -2528,7 +3113,14 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         if (ui::contains(tab_strip_.bounds(), point)) {
             tab_strip_.OnDoubleClick(point.x, point.y);
             invalidate_all();
+        } else if (split_visible_ &&
+                   ui::contains(secondary_list_.bounds(), point)) {
+            set_focused_pane(Pane::Secondary);
+            focus_ = FocusArea::List;
+            secondary_list_.OnMouseDoubleClick(point.x, point.y);
+            invalidate_all();
         } else if (ui::contains(file_list_.bounds(), point)) {
+            set_focused_pane(Pane::Primary);
             focus_ = FocusArea::List;
             file_list_.OnMouseDoubleClick(point.x, point.y);
             invalidate_all();
@@ -2597,11 +3189,21 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             const float scale = dip_scale();
             const float x = static_cast<float>(cursor.x) / scale;
             const float y = static_cast<float>(cursor.y) / scale;
+            if (!popup_.visible() && split_visible_ &&
+                (split_dragging_ || ui::contains(split_divider_rect_, x, y))) {
+                SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+                return TRUE;
+            }
             if (!popup_.visible() && toolbar_.WantsTextCursor(x, y)) {
                 SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
                 return TRUE;
             }
             if (!popup_.visible() && file_list_.WantsResizeCursor(x, y)) {
+                SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+                return TRUE;
+            }
+            if (!popup_.visible() && split_visible_ &&
+                secondary_list_.WantsResizeCursor(x, y)) {
                 SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
                 return TRUE;
             }
@@ -2629,7 +3231,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             toolbar_.OnChar(static_cast<wchar_t>(wparam));
             invalidate_all();
         } else if (initialized_ && focus_ == FocusArea::List && !popup_.visible()) {
-            if (file_list_.OnChar(static_cast<wchar_t>(wparam))) {
+            if (list_for(focused_pane()).OnChar(static_cast<wchar_t>(wparam))) {
                 invalidate_all();
             }
         }
@@ -2653,10 +3255,15 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
 
     case kDirectoryMessage:
         on_directory_result();
+        on_secondary_result();
         return 0;
 
     case kDirectoryChangedMessage:
         SetTimer(window_, kWatchTimerId, kWatchDebounceMs, nullptr);
+        return 0;
+
+    case kSecondaryDirectoryChangedMessage:
+        SetTimer(window_, kSecondaryWatchTimerId, kWatchDebounceMs, nullptr);
         return 0;
 
     case platform::kFileOperationFinishedMessage:
@@ -2674,8 +3281,16 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         KillTimer(window_, kStatusTimerId);
         KillTimer(window_, kDropRefreshTimerId);
         KillTimer(window_, kWatchTimerId);
+        KillTimer(window_, kSecondaryWatchTimerId);
         if (watcher_) {
             watcher_->Stop();
+        }
+        if (secondary_watcher_) {
+            secondary_watcher_->Stop();
+        }
+        if (secondary_loader_) {
+            secondary_loader_->Stop();
+            secondary_loader_.reset();
         }
         cancel_drag_candidate();
         if (drop_registered_) {

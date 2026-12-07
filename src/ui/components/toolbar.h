@@ -15,6 +15,7 @@ struct ToolbarState {
     bool can_forward = false;
     bool can_up = false;
     bool loading = false;
+    bool split = false;
     std::wstring path;
     std::wstring filter;
 };
@@ -28,6 +29,7 @@ public:
         std::function<void()> refresh;
         std::function<void(const std::wstring&)> navigate;
         std::function<void()> settings;
+        std::function<void()> toggle_split;
         std::function<void(bool)> editing_changed;
         std::function<void(const std::wstring&)> filter_changed;
     };
@@ -70,6 +72,7 @@ private:
         Pill,
         Pencil,
         ClearFilter,
+        SplitView,
         Gear,
     };
 
@@ -115,6 +118,7 @@ private:
     D2D1_RECT_F pill_rect_{};
     D2D1_RECT_F text_rect_{};
     D2D1_RECT_F pencil_rect_{};
+    D2D1_RECT_F split_rect_{};
     D2D1_RECT_F gear_rect_{};
     std::vector<Crumb> crumbs_;
 

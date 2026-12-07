@@ -53,9 +53,11 @@ void Toolbar::RebuildLayout(Renderer& renderer) {
 
     gear_rect_ = D2D1::RectF(bounds_.right - kSidePadding - kButtonSize,
                              button_y, bounds_.right - kSidePadding, button_y + kButtonSize);
+    split_rect_ = D2D1::RectF(gear_rect_.left - kButtonGap - kButtonSize, button_y,
+                              gear_rect_.left - kButtonGap, button_y + kButtonSize);
 
     const float pill_left = refresh_rect_.right + 14.0f;
-    const float pill_right = std::max(pill_left + 100.0f, gear_rect_.left - 14.0f);
+    const float pill_right = std::max(pill_left + 100.0f, split_rect_.left - 14.0f);
     pill_rect_ = D2D1::RectF(pill_left, bounds_.top + 12.0f,
                              pill_right, bounds_.top + 12.0f + 32.0f);
     pencil_rect_ = D2D1::RectF(pill_rect_.right - 28.0f, pill_rect_.top,
@@ -345,6 +347,20 @@ void Toolbar::Paint(Renderer& renderer, const Theme& theme) {
                   pencil_hovered ? theme.text : theme.text_muted, 1.15f);
     }
 
+    const bool split_hovered = hovered_.type == TargetType::SplitView;
+    if (split_hovered || state_.split) {
+        if (ID2D1SolidColorBrush* brush =
+                renderer.brush(state_.split ? theme.accent_soft : theme.hover)) {
+            target->FillRoundedRectangle(D2D1::RoundedRect(split_rect_, 7.0f, 7.0f), brush);
+        }
+    }
+    const D2D1_RECT_F split_icon = D2D1::RectF(
+        split_rect_.left + 7.0f, split_rect_.top + 7.0f, split_rect_.left + 23.0f,
+        split_rect_.top + 23.0f);
+    draw_icon(renderer, Icon::Split, split_icon,
+              state_.split ? theme.accent : (split_hovered ? theme.text : theme.text_secondary),
+              1.25f);
+
     const bool gear_hovered = hovered_.type == TargetType::Gear;
     if (gear_hovered) {
         if (ID2D1SolidColorBrush* brush = renderer.brush(theme.hover)) {
@@ -461,6 +477,12 @@ bool Toolbar::OnMouseUp(float x, float y) {
         CancelEditing();
         if (callbacks_.settings) {
             callbacks_.settings();
+        }
+        break;
+    case TargetType::SplitView:
+        CancelEditing();
+        if (callbacks_.toggle_split) {
+            callbacks_.toggle_split();
         }
         break;
     case TargetType::None:
@@ -855,6 +877,9 @@ Toolbar::Target Toolbar::HitTest(float x, float y) const {
     if (contains(refresh_rect_, x, y)) {
         return { TargetType::Refresh, -1 };
     }
+    if (contains(split_rect_, x, y)) {
+        return { TargetType::SplitView, -1 };
+    }
     if (contains(gear_rect_, x, y)) {
         return { TargetType::Gear, -1 };
     }
@@ -900,6 +925,7 @@ bool Toolbar::IsEnabled(Target target) const {
     case TargetType::Pill:
     case TargetType::Pencil:
     case TargetType::ClearFilter:
+    case TargetType::SplitView:
     case TargetType::Gear:
         return true;
     case TargetType::None:

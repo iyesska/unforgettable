@@ -8,7 +8,7 @@ A premium, lightweight file manager for Windows, built as a native C++23 applica
 
 ## Status
 
-Version **0.2.0** is a complete desktop file manager for daily use: it browses real folders and performs the everyday file operations — copy, cut, paste, rename, delete, new folder, drag and drop and tabbed navigation — through the Windows shell engine. It never ships fabricated or placeholder data.
+Version **0.2.0** is a complete desktop file manager for daily use: it browses real folders and performs the everyday file operations — copy, cut, paste, rename, delete, new folder, drag and drop, tabs and split view — through the Windows shell engine. It never ships fabricated or placeholder data.
 
 The UI is English-only. Light and dark themes are complete, as is a system theme that follows the Windows app theme.
 
@@ -21,15 +21,16 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 - **Details view** with Name, Type, Size and Date modified. Sorting by any column, ascending or descending, with an optional "folders before files" rule.
 - **Real, asynchronous filesystem access.** Directory enumeration and sorting run on a worker thread; the UI thread never touches the disk. Large folders stay responsive (5,000 entries load in about 2 ms of core work).
 - **Navigation** with a real history: back, forward, up, breadcrumb segments, and an editable path field that accepts environment variables (`%TEMP%`), quotes, forward slashes and extended-length paths.
-- **Tabs** for keeping several folders open in one window. Each tab owns its history, listing, selection and scroll position, so switching away and back restores exactly where you were. Create a tab with `+`, `Ctrl`+`T` or a double-click on empty tab-strip space; close it with the tab button, a middle-click or `Ctrl`+`W`.
+- **Tabs** for keeping several folders open in one window. Each tab owns its history, listing, selection and scroll position, so switching away and back restores exactly where you were. Tabs persist across restarts. Create a tab with `+`, `Ctrl`+`T` or a double-click on empty tab-strip space; close it with the tab button, a middle-click or `Ctrl`+`W`. `Ctrl`+`Shift`+`T` reopens the most recently closed tab.
+- **Split view** with two independent panes. Toggle it from the toolbar button, the folder menu or `Ctrl`+`Shift`+`E`; press `F6` to move focus between panes. Each pane keeps its own folder, history, sort, filter, selection and column widths, and every file action applies to the focused pane. Drag the divider to resize the panes.
 - **File management** through Windows `IFileOperation`: copy, cut, paste, rename inline and delete with native progress and error reporting. Deletions go to the Recycle Bin by default; permanent deletion requires an explicit confirmation. Copying into the same folder generates Explorer-style `- Copy` names.
 - **Drag and drop** between Unforgettable and Explorer or any other shell application. Drop onto empty list space, a folder row or a sidebar place; hold `Ctrl` to copy and `Shift` to move. Internal drags highlight the exact destination, and external drags show the native Windows drag image.
-- **Places sidebar** for Home, Desktop, Downloads, Documents, Pictures, Music and Videos, plus every local drive with its actual free space.
+- **Places and favorites sidebar** for Home, Desktop, Downloads, Documents, Pictures, Music and Videos, plus a FAVORITES section and every local drive with its actual free space.
 - **Custom window chrome** drawn with Direct2D: borderless window with native resize borders, snapping, shadow, maximize handling and taskbar icon. The supplied Unforgettable mark is used as the app icon and title-bar mark.
-- **Context menus** drawn inside the window: open, show in Windows Explorer, cut, copy, paste, rename, delete, copy path(s), new folder and the standard Windows Properties sheet.
+- **Context menus** drawn inside the window: open, open in a new tab or split view, open with, show in Windows Explorer, cut, copy, rename, delete (including permanent), create shortcut, add to favorites, copy path(s), new folder, new text file, paste and the standard Windows Properties sheet.
 - **Status bar** with real data only: item and folder counts, selected size, drive free space, process working set and CPU usage.
 - **Keyboard-first operation**, with range and multi-selection plus direct path editing.
-- **Local settings** in `%LOCALAPPDATA%\Unforgettable\settings.ini`. Theme, filters, sorting, last folder and window geometry persist across restarts.
+- **Local settings** in `%LOCALAPPDATA%\Unforgettable\settings.ini`. Theme, sorting, last folder, open tabs, favorites, per-folder column widths and window geometry persist across restarts.
 - **No telemetry, no background services, no indexing, no elevation.** The app links only against Windows system libraries and the embedded Manrope font.
 
 ## Keyboard shortcuts
@@ -52,6 +53,8 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 | `F5` or `Ctrl`+`R` | Refresh the current folder |
 | `Ctrl`+`T` | Open a new tab in the current folder |
 | `Ctrl`+`W` | Close the active tab |
+| `Ctrl`+`Shift`+`E` | Toggle split view |
+| `F6` | Move focus between split panes |
 | `Ctrl`+`Tab` / `Ctrl`+`Shift`+`Tab` | Next / previous tab |
 | `Ctrl`+`1` … `Ctrl`+`8` | Select that tab |
 | `Ctrl`+`9` | Select the last tab |
@@ -65,7 +68,7 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 | `Ctrl`+`Shift`+`S` | Show or hide protected system items |
 | `Alt`+`Enter` | Windows Properties for the selected item |
 
-Double-click opens an item. Column headers sort; clicking the active column reverses the order. A right-click on empty list space opens folder actions. Middle-click a tab to close it.
+Double-click opens an item. Column headers sort; clicking the active column reverses the order. A right-click on empty list space opens folder actions. Middle-click a tab to close it, or a folder to open it in a new tab. Drag a column divider to resize the column, and drag the split divider to resize the panes.
 
 Drag files with the left mouse button. The default effect is a move inside one volume and a copy across volumes; `Ctrl` forces a copy and `Shift` forces a move. Dropping a folder into itself or a descendant is rejected.
 
@@ -173,16 +176,16 @@ or directly:
 .\build\release\bin\unforgettable-tests.exe
 ```
 
-The suite currently has **54 cases** and passes. UI behavior — window chrome, themes, menus, path editing, keyboard navigation, inline rename, new folder, copy/cut/paste, Recycle Bin, permanent deletion, drag and drop in both directions with Explorer, and tab creation, switching, state restoration and closing — was verified manually on a disposable folder. There is no automated UI test harness yet.
+The suite currently has **63 cases** and passes. UI behavior — window chrome, themes, menus, path editing, keyboard navigation, inline rename, new folder, copy/cut/paste, Recycle Bin, permanent deletion, drag and drop in both directions with Explorer, per-folder column widths, favorites, tab creation, switching, session restoration and closing, and split view — was verified manually on a disposable folder. There is no automated UI test harness yet.
 
 ## Scope and limitations
 
 Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of every Explorer feature:
 
 - Drag and drop moves or copies files but does not reorder rows, spring-open folders while hovering, or create shortcuts.
-- Tabs are session-only: they do not restore after a restart, reorder by dragging, or expose a tab context menu.
+- Tabs do not reorder by dragging and do not expose a tab context menu.
 - Copy, move and delete are delegated to the Windows shell engine, so conflict, elevation and long-operation prompts are the native Windows ones. Undo is available through the Recycle Bin, not inside the app.
-- No search, indexing, split view, thumbnails, previews or per-folder view settings.
+- No search, indexing, thumbnails or previews.
 - No custom handling for network shares, cloud placeholders or removable-media events; drives come from Windows, and enumeration reports real errors when a location is unavailable.
 - English-only interface. Windows error codes are mapped to English text rather than the system language.
 - A single window with tabs. Settings are per user. The app never requests elevation.

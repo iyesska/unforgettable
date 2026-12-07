@@ -47,6 +47,13 @@ private:
         Path,
     };
 
+    /// A window can show a second folder pane next to the primary one. The
+    /// active pane receives keyboard input and every file action.
+    enum class Pane {
+        Primary,
+        Secondary,
+    };
+
     struct TabState {
         std::wstring path;
         core::NavigationHistory history;
@@ -68,6 +75,7 @@ private:
 
     static constexpr UINT kDirectoryMessage = WM_APP + 1;
     static constexpr UINT kDirectoryChangedMessage = WM_APP + 2;
+    static constexpr UINT kSecondaryDirectoryChangedMessage = WM_APP + 3;
 
     LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
@@ -86,14 +94,37 @@ private:
     [[nodiscard]] bool use_light_theme() const;
 
     void navigate_to(std::wstring path, bool add_history);
-    void apply_folder_view(const std::wstring& path);
-    void remember_folder_view(const ui::FileListView::ColumnWidths& widths);
+    void navigate_primary_to(std::wstring path, bool add_history);
+    void navigate_secondary_to(std::wstring path, bool add_history);
+    void toggle_split();
+    void apply_folder_view(ui::FileListView& list, const std::wstring& path);
+    void remember_folder_view(const std::wstring& path,
+                              const ui::FileListView::ColumnWidths& widths);
     void start_load(bool keep_listing);
-    void on_directory_result();
+    void start_load_secondary(bool keep_listing);
+    void on_secondary_result();
+
     void go_back();
     void go_forward();
     void go_up();
     void refresh();
+    void go_back(Pane pane);
+    void go_forward(Pane pane);
+    void go_up(Pane pane);
+    void refresh_pane(Pane pane);
+    void sort_by(Pane pane, core::SortKey key);
+    void apply_sort_change(Pane pane);
+    void apply_filter(Pane pane, std::wstring filter);
+    void configure_list_callbacks(ui::FileListView& list, Pane pane);
+    void paint_pane_header(Pane pane);
+    void set_focused_pane(Pane pane);
+    [[nodiscard]] Pane focused_pane() const;
+    [[nodiscard]] ui::FileListView& list_for(Pane pane);
+    [[nodiscard]] const ui::FileListView& list_for(Pane pane) const;
+    [[nodiscard]] std::wstring& path_for(Pane pane);
+    [[nodiscard]] const std::wstring& path_for(Pane pane) const;
+    [[nodiscard]] core::NavigationHistory& history_for(Pane pane);
+    [[nodiscard]] bool loading_for(Pane pane) const;
 
     void create_new_tab();
     void open_in_new_tab(const std::wstring& path);
@@ -106,20 +137,18 @@ private:
     [[nodiscard]] services::DirectoryLoader* active_loader();
     [[nodiscard]] std::wstring tab_title(const std::wstring& path) const;
 
-    void copy_selected_paths();
-    void copy_selection(bool move);
-    void paste_clipboard();
-    void delete_selection(bool permanent);
+    void on_directory_result();
+    void copy_selected_paths(Pane pane);
+    void copy_selection(Pane pane, bool move);
+    void paste_clipboard(Pane pane);
+    void delete_selection(Pane pane, bool permanent);
     void begin_rename();
-    void create_folder();
-    void create_text_file();
-    void create_shortcut_for_entry(const core::FileEntry& entry);
-    void rename_entry(const core::FileEntry& entry, const std::wstring& new_name);
+    void create_folder(Pane pane);
+    void create_text_file(Pane pane);
+    void create_shortcut_for_entry(Pane pane, const core::FileEntry& entry);
+    void rename_entry(Pane pane, const core::FileEntry& entry, const std::wstring& new_name);
     void on_file_operation_finished(WPARAM operation_id, LPARAM result);
-    void open_entry(const core::FileEntry& entry);
-    void sort_by(core::SortKey key);
-    void apply_sort_change();
-    void apply_filter(std::wstring filter);
+    void open_entry(Pane pane, const core::FileEntry& entry);
 
     std::wstring drop_target_at(POINT screen) const;
     void on_drop_hover(const std::wstring& destination);
@@ -130,7 +159,7 @@ private:
 
     void show_settings_menu();
     void show_context_menu(D2D1_POINT_2F anchor);
-    void show_background_menu(D2D1_POINT_2F anchor);
+    void show_background_menu(Pane pane, D2D1_POINT_2F anchor);
     void show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F anchor);
     void add_favorite(const std::wstring& path);
     void remove_favorite(const std::wstring& path);
@@ -171,6 +200,7 @@ private:
     ui::Toolbar toolbar_;
     ui::Sidebar sidebar_;
     ui::FileListView file_list_;
+    ui::FileListView secondary_list_;
     ui::StatusBar status_bar_;
     ui::PopupMenu popup_;
 
@@ -183,6 +213,28 @@ private:
     core::NavigationHistory history_;
     std::wstring current_path_;
     std::unique_ptr<services::DirectoryWatcher> watcher_;
+
+    bool split_visible_ = false;
+    Pane active_pane_ = Pane::Primary;
+    float split_ratio_ = 0.5f;
+    bool split_dragging_ = false;
+    bool split_hovered_ = false;
+    D2D1_RECT_F primary_pane_bar_{};
+    D2D1_RECT_F secondary_pane_bar_{};
+    D2D1_RECT_F split_divider_rect_{};
+    std::wstring secondary_path_;
+    core::NavigationHistory secondary_history_;
+    std::unique_ptr<services::DirectoryLoader> secondary_loader_;
+    std::unique_ptr<services::DirectoryWatcher> secondary_watcher_;
+    std::uint64_t secondary_token_ = 0;
+    bool secondary_loading_ = false;
+    bool secondary_preserve_selection_on_result_ = false;
+    std::uint64_t secondary_free_bytes_ = 0;
+    std::uint64_t secondary_total_bytes_ = 0;
+    bool secondary_has_free_space_ = false;
+    std::wstring secondary_pending_select_name_;
+    std::wstring secondary_pending_rename_name_;
+
     core::SortSpec sort_;
     std::vector<platform::UserPlace> places_;
     std::vector<platform::DriveInfo> drives_;
@@ -196,6 +248,8 @@ private:
 
     std::vector<const core::FileEntry*> context_entries_;
     D2D1_POINT_2F context_anchor_{};
+    Pane context_pane_ = Pane::Primary;
+    std::wstring context_base_path_;
     std::wstring sidebar_context_path_;
     std::wstring status_message_;
     std::wstring pending_select_name_;
