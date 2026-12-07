@@ -58,13 +58,35 @@ void Sidebar::RebuildLayout() {
     y += kHeaderHeight;
 
     for (std::size_t index = 0; index < items_.size(); ++index) {
-        if (items_[index].is_drive) {
+        if (items_[index].is_drive || items_[index].is_favorite) {
             continue;
         }
         rows_.push_back({ D2D1::RectF(bounds_.left + kSidePadding, y,
                                       bounds_.right - kSidePadding, y + kItemHeight),
                           index });
         y += kItemHeight;
+    }
+
+    has_favorites_ = false;
+    for (const SidebarItem& item : items_) {
+        if (item.is_favorite) {
+            has_favorites_ = true;
+            break;
+        }
+    }
+    if (has_favorites_) {
+        y += 18.0f;
+        favorites_header_ = D2D1::RectF(bounds_.left, y, bounds_.right, y + kHeaderHeight);
+        y += kHeaderHeight;
+        for (std::size_t index = 0; index < items_.size(); ++index) {
+            if (!items_[index].is_favorite) {
+                continue;
+            }
+            rows_.push_back({ D2D1::RectF(bounds_.left + kSidePadding, y,
+                                          bounds_.right - kSidePadding, y + kItemHeight),
+                              index });
+            y += kItemHeight;
+        }
     }
 
     y += 18.0f;
@@ -102,6 +124,13 @@ void Sidebar::Paint(Renderer& renderer, const Theme& theme) {
                                D2D1::RectF(places_header_.left + 20.0f, places_header_.top,
                                            places_header_.right - 12.0f, places_header_.bottom),
                                9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text_muted, 1.25f);
+    if (has_favorites_) {
+        renderer.draw_tracked_text(
+            L"FAVORITES",
+            D2D1::RectF(favorites_header_.left + 20.0f, favorites_header_.top,
+                        favorites_header_.right - 12.0f, favorites_header_.bottom),
+            9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text_muted, 1.25f);
+    }
     renderer.draw_tracked_text(L"DRIVES",
                                D2D1::RectF(drives_header_.left + 20.0f, drives_header_.top,
                                            drives_header_.right - 12.0f, drives_header_.bottom),
@@ -146,7 +175,8 @@ void Sidebar::Paint(Renderer& renderer, const Theme& theme) {
                                                   row.rect.left + 10.0f + icon_size,
                                                   icon_y + icon_size);
         const D2D1_COLOR_F icon_color =
-            (active || drop_target) ? theme.accent : theme.text_secondary;
+            (active || drop_target) ? theme.accent
+                                    : (item.is_favorite ? theme.warning : theme.text_secondary);
         draw_icon(renderer, item.icon, icon_rect, icon_color, 1.2f);
 
         const float text_left = icon_rect.right + 10.0f;
@@ -222,6 +252,17 @@ bool Sidebar::OnMouseUp(float x, float y) {
         return true;
     }
     return pressed >= 0;
+}
+
+bool Sidebar::OnRightClick(float x, float y) {
+    const int hit = HitTest(x, y);
+    if (hit < 0 || static_cast<std::size_t>(hit) >= rows_.size() ||
+        !callbacks_.context_menu) {
+        return false;
+    }
+    const SidebarItem& item = items_[rows_[static_cast<std::size_t>(hit)].item_index];
+    callbacks_.context_menu(item.path, D2D1::Point2F(x, y));
+    return true;
 }
 
 void Sidebar::OnMouseLeave() {

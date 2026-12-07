@@ -17,6 +17,7 @@ struct SidebarItem {
     std::wstring path;
     Icon icon = Icon::Folder;
     bool is_drive = false;
+    bool is_favorite = false;
     std::uint64_t free_bytes = 0;
     std::uint64_t total_bytes = 0;
 };
@@ -25,6 +26,7 @@ class Sidebar {
 public:
     struct Callbacks {
         std::function<void(const std::wstring&)> open_path;
+        std::function<void(const std::wstring&, D2D1_POINT_2F)> context_menu;
     };
 
     void SetCallbacks(Callbacks callbacks);
@@ -37,6 +39,7 @@ public:
     bool OnMouseMove(float x, float y);
     bool OnMouseDown(float x, float y);
     bool OnMouseUp(float x, float y);
+    bool OnRightClick(float x, float y);
     void OnMouseLeave();
 
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
@@ -55,7 +58,9 @@ private:
     std::vector<SidebarItem> items_;
     std::vector<Row> rows_;
     D2D1_RECT_F places_header_{};
+    D2D1_RECT_F favorites_header_{};
     D2D1_RECT_F drives_header_{};
+    bool has_favorites_ = false;
     std::wstring current_path_;
     std::wstring drop_path_;
     int hovered_ = -1;

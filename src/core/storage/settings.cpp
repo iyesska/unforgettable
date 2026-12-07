@@ -192,6 +192,17 @@ AppSettings load_settings(const std::wstring& path) {
     }
     settings.active_tab = std::max(0, read_int(path, L"active_tab", 0));
 
+    const int favorite_count =
+        std::clamp(read_int(path, L"favorite_count", 0), 0, 32);
+    settings.favorites.reserve(static_cast<std::size_t>(favorite_count));
+    for (int index = 0; index < favorite_count; ++index) {
+        const std::wstring favorite_key = L"favorite_" + std::to_wstring(index);
+        std::wstring favorite = read_string(path, favorite_key.c_str(), L"");
+        if (!favorite.empty()) {
+            settings.favorites.push_back(std::move(favorite));
+        }
+    }
+
     const int view_count =
         std::clamp(read_int(path, L"view_count", 0), 0, kMaxFolderViews);
     settings.folder_views.reserve(static_cast<std::size_t>(view_count));
@@ -240,6 +251,16 @@ bool save_settings(const std::wstring& path, const AppSettings& settings) {
         write_value(path, tab_key.c_str(), settings.open_tabs[index]);
     }
     write_value(path, L"active_tab", std::to_wstring(settings.active_tab));
+    const std::size_t favorite_count = std::min<std::size_t>(settings.favorites.size(), 32);
+    write_value(path, L"favorite_count", std::to_wstring(favorite_count));
+    for (std::size_t index = 0; index < favorite_count; ++index) {
+        const std::wstring key = L"favorite_" + std::to_wstring(index);
+        write_value(path, key.c_str(), settings.favorites[index]);
+    }
+    for (std::size_t index = favorite_count; index < 32; ++index) {
+        const std::wstring key = L"favorite_" + std::to_wstring(index);
+        WritePrivateProfileStringW(kSection, key.c_str(), nullptr, path.c_str());
+    }
     const std::size_t view_count =
         std::min<std::size_t>(settings.folder_views.size(), kMaxFolderViews);
     write_value(path, L"view_count", std::to_wstring(view_count));
@@ -248,6 +269,13 @@ bool save_settings(const std::wstring& path, const AppSettings& settings) {
         write_value(path, (prefix + L"_path").c_str(), settings.folder_views[index].path);
         write_value(path, (prefix + L"_widths").c_str(),
                     format_column_widths(settings.folder_views[index].column_widths));
+    }
+    for (std::size_t index = view_count; index < static_cast<std::size_t>(kMaxFolderViews);
+         ++index) {
+        const std::wstring prefix = L"view_" + std::to_wstring(index);
+        WritePrivateProfileStringW(kSection, (prefix + L"_path").c_str(), nullptr, path.c_str());
+        WritePrivateProfileStringW(kSection, (prefix + L"_widths").c_str(), nullptr,
+                                   path.c_str());
     }
     write_value(path, L"window_width", std::to_wstring(settings.window_width_dip));
     write_value(path, L"window_height", std::to_wstring(settings.window_height_dip));

@@ -56,12 +56,20 @@ constexpr int kCommandContextCut = 2005;
 constexpr int kCommandContextCopy = 2006;
 constexpr int kCommandContextRename = 2007;
 constexpr int kCommandContextDelete = 2008;
+constexpr int kCommandContextFavorite = 2009;
+constexpr int kCommandContextUnfavorite = 2010;
 
 constexpr int kCommandBackgroundRefresh = 2101;
 constexpr int kCommandBackgroundReveal = 2102;
 constexpr int kCommandBackgroundCopyPath = 2103;
 constexpr int kCommandBackgroundNewFolder = 2104;
 constexpr int kCommandBackgroundPaste = 2105;
+constexpr int kCommandBackgroundFavorite = 2106;
+constexpr int kCommandBackgroundUnfavorite = 2107;
+
+constexpr int kCommandSidebarOpenTab = 2201;
+constexpr int kCommandSidebarFavorite = 2202;
+constexpr int kCommandSidebarUnfavorite = 2203;
 
 constexpr DWORD kDwmUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmWindowCornerPreference = 33;
@@ -340,6 +348,10 @@ void MainWindow::initialize_callbacks() {
 
     ui::Sidebar::Callbacks sidebar_callbacks;
     sidebar_callbacks.open_path = [this](const std::wstring& path) { navigate_to(path, true); };
+    sidebar_callbacks.context_menu =
+        [this](const std::wstring& path, D2D1_POINT_2F anchor) {
+            show_sidebar_menu(path, anchor);
+        };
     sidebar_.SetCallbacks(std::move(sidebar_callbacks));
 
     ui::FileListView::Callbacks list_callbacks;
@@ -482,6 +494,15 @@ void MainWindow::initialize_sidebar() {
         item.label = place.label;
         item.path = place.path;
         item.icon = icon_for_place(place.id);
+        items.push_back(std::move(item));
+    }
+
+    for (const std::wstring& favorite : settings_.favorites) {
+        ui::SidebarItem item;
+        item.path = favorite;
+        item.label = tab_title(favorite);
+        item.icon = ui::Icon::Star;
+        item.is_favorite = true;
         items.push_back(std::move(item));
     }
 
@@ -1425,6 +1446,63 @@ void MainWindow::show_settings_menu() {
     invalidate_all();
 }
 
+bool MainWindow::is_favorite(const std::wstring& path) const {
+    if (path.empty()) {
+        return false;
+    }
+    for (const std::wstring& favorite : settings_.favorites) {
+        if (core::paths_equal(favorite, path)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void MainWindow::add_favorite(const std::wstring& path) {
+    const std::wstring normalized = core::normalize_path(path);
+    if (normalized.empty() || is_favorite(normalized)) {
+        return;
+    }
+    settings_.favorites.push_back(normalized);
+    if (settings_.favorites.size() > 32) {
+        settings_.favorites.erase(settings_.favorites.begin());
+    }
+    save_settings();
+    initialize_sidebar();
+    show_status_message(L"Added to favorites.");
+    invalidate_all();
+}
+
+void MainWindow::remove_favorite(const std::wstring& path) {
+    const auto removed = std::remove_if(
+        settings_.favorites.begin(), settings_.favorites.end(),
+        [&path](const std::wstring& favorite) { return core::paths_equal(favorite, path); });
+    if (removed == settings_.favorites.end()) {
+        return;
+    }
+    settings_.favorites.erase(removed, settings_.favorites.end());
+    save_settings();
+    initialize_sidebar();
+    show_status_message(L"Removed from favorites.");
+    invalidate_all();
+}
+
+void MainWindow::show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F anchor) {
+    using ui::Icon;
+    using ui::MenuItem;
+
+    sidebar_context_path_ = path;
+    std::vector<MenuItem> items;
+    items.push_back({ kCommandSidebarOpenTab, L"Open in new tab", L"", Icon::External, false,
+                      true, false, false, false });
+    const bool favorite = is_favorite(path);
+    items.push_back({ favorite ? kCommandSidebarUnfavorite : kCommandSidebarFavorite,
+                      favorite ? L"Remove from favorites" : L"Add to favorites", L"", Icon::Star,
+                      false, true, false, false, false });
+    popup_.Show(renderer_, std::move(items), anchor, false, tab_title(path), L"");
+    invalidate_all();
+}
+
 void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
     using ui::Icon;
     using ui::MenuItem;
@@ -1446,6 +1524,13 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                           false, false });
         items.push_back({ kCommandContextReveal, L"Show in Explorer", L"", Icon::External,
                           false, true, false, false, false });
+        if (entry.is_directory) {
+            const bool favorite =
+                is_favorite(core::join_path(current_path_, entry.name));
+            items.push_back({ favorite ? kCommandContextUnfavorite : kCommandContextFavorite,
+                              favorite ? L"Remove from favorites" : L"Add to favorites", L"",
+                              Icon::Star, false, true, false, false, false });
+        }
         items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         items.push_back({ kCommandContextCut, L"Cut", L"Ctrl+X", Icon::None, false, true, false,
                           false, false });
@@ -1496,6 +1581,10 @@ void MainWindow::show_background_menu(D2D1_POINT_2F anchor) {
                       false, false, false });
     items.push_back({ kCommandBackgroundReveal, L"Show folder in Explorer", L"", Icon::External,
                       false, true, false, false, false });
+    const bool favorite = is_favorite(current_path_);
+    items.push_back({ favorite ? kCommandBackgroundUnfavorite : kCommandBackgroundFavorite,
+                      favorite ? L"Remove from favorites" : L"Add current folder to favorites",
+                      L"", Icon::Star, false, true, false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     items.push_back({ kCommandBackgroundCopyPath, L"Copy folder path", L"", Icon::Copy, false,
                       true, false, false, false });
@@ -1589,6 +1678,18 @@ void MainWindow::handle_command(int command) {
         }
         break;
     }
+    case kCommandContextFavorite:
+    case kCommandContextUnfavorite:
+        if (!context_entries_.empty() && context_entries_.front()->is_directory) {
+            const std::wstring path =
+                entry_full_path(current_path_, *context_entries_.front());
+            if (command == kCommandContextFavorite) {
+                add_favorite(path);
+            } else {
+                remove_favorite(path);
+            }
+        }
+        break;
     case kCommandContextProperties:
         if (context_entries_.size() == 1) {
             const std::wstring path =
@@ -1618,6 +1719,21 @@ void MainWindow::handle_command(int command) {
         } else {
             show_status_message(L"The path could not be copied.");
         }
+        break;
+    case kCommandBackgroundFavorite:
+        add_favorite(current_path_);
+        break;
+    case kCommandBackgroundUnfavorite:
+        remove_favorite(current_path_);
+        break;
+    case kCommandSidebarOpenTab:
+        open_in_new_tab(sidebar_context_path_);
+        break;
+    case kCommandSidebarFavorite:
+        add_favorite(sidebar_context_path_);
+        break;
+    case kCommandSidebarUnfavorite:
+        remove_favorite(sidebar_context_path_);
         break;
     default:
         break;
@@ -1760,6 +1876,11 @@ void MainWindow::handle_middle_click(float x, float y) {
 }
 
 void MainWindow::handle_right_click(float x, float y) {
+    if (ui::contains(sidebar_.bounds(), x, y)) {
+        sidebar_.OnRightClick(x, y);
+        invalidate_all();
+        return;
+    }
     if (!ui::contains(file_list_.bounds(), x, y)) {
         return;
     }

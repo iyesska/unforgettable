@@ -341,6 +341,14 @@ void draw_icon(Renderer& renderer, Icon icon, D2D1_RECT_F bounds, D2D1_COLOR_F c
         paint.polyline({ paint.p(15.5f, 4.0f), paint.p(4.0f, 4.0f), paint.p(4.0f, 15.5f) },
                        line_width);
         break;
+    case Icon::Star:
+        paint.polyline({ paint.p(12.0f, 3.0f), paint.p(14.35f, 8.76f), paint.p(20.56f, 9.22f),
+                         paint.p(15.80f, 13.24f), paint.p(17.29f, 19.28f),
+                         paint.p(12.0f, 16.0f), paint.p(6.71f, 19.28f),
+                         paint.p(8.20f, 13.24f), paint.p(3.44f, 9.22f),
+                         paint.p(9.65f, 8.76f), paint.p(12.0f, 3.0f) },
+                       line_width);
+        break;
     case Icon::Info:
         paint.ellipse(12.0f, 12.0f, 9.0f, 9.0f, line_width);
         paint.line(12.0f, 10.7f, 12.0f, 17.0f, line_width);

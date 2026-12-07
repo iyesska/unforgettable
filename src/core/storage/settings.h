@@ -34,6 +34,7 @@ struct AppSettings {
     std::wstring last_path;
     std::vector<std::wstring> open_tabs;
     int active_tab = 0;
+    std::vector<std::wstring> favorites;
     std::vector<FolderView> folder_views;
     int window_width_dip = 0;
     int window_height_dip = 0;

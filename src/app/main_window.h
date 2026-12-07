@@ -129,6 +129,10 @@ private:
     void show_settings_menu();
     void show_context_menu(D2D1_POINT_2F anchor);
     void show_background_menu(D2D1_POINT_2F anchor);
+    void show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F anchor);
+    void add_favorite(const std::wstring& path);
+    void remove_favorite(const std::wstring& path);
+    [[nodiscard]] bool is_favorite(const std::wstring& path) const;
     void handle_command(int command);
     void save_settings();
     void show_status_message(std::wstring message);
@@ -190,6 +194,7 @@ private:
 
     std::vector<const core::FileEntry*> context_entries_;
     D2D1_POINT_2F context_anchor_{};
+    std::wstring sidebar_context_path_;
     std::wstring status_message_;
     std::wstring pending_select_name_;
     std::wstring pending_rename_name_;

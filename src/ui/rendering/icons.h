@@ -36,6 +36,7 @@ enum class Icon {
     Restore,
     External,
     Copy,
+    Star,
     Info,
     Alert,
 };

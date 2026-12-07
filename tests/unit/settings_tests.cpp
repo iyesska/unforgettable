@@ -22,6 +22,7 @@ UF_TEST(settings_roundtrip) {
     original.maximized = true;
     original.open_tabs = { L"C:\\Windows", L"C:\\Users", L"D:\\Projects" };
     original.active_tab = 2;
+    original.favorites = { L"C:\\Users\\yessk\\Documents", L"D:\\Projects" };
 
     UF_REQUIRE(save_settings(path, original));
     const AppSettings loaded = load_settings(path);
@@ -40,6 +41,9 @@ UF_TEST(settings_roundtrip) {
     UF_CHECK(loaded.open_tabs[1] == L"C:\\Users");
     UF_CHECK(loaded.open_tabs[2] == L"D:\\Projects");
     UF_CHECK(loaded.active_tab == 2);
+    UF_REQUIRE(loaded.favorites.size() == 2);
+    UF_CHECK(loaded.favorites[0] == L"C:\\Users\\yessk\\Documents");
+    UF_CHECK(loaded.favorites[1] == L"D:\\Projects");
 }
 
 UF_TEST(settings_folder_views_roundtrip) {
