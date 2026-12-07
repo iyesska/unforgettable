@@ -28,6 +28,12 @@ public:
         std::function<void()> retry;
         std::function<void()> selection_changed;
         std::function<void(const core::FileEntry&, const std::wstring&)> rename_committed;
+        /// Fired when a multi-selection is renamed from one inline editor. The
+        /// entries arrive in visible row order and the anchor is the row whose
+        /// name was edited.
+        std::function<void(const std::vector<const core::FileEntry*>&, const std::wstring&,
+                           const std::wstring&)>
+            batch_rename_committed;
         /// Fired after a column divider drag, with the widths that should be
         /// remembered for the current folder. Zero means "automatic".
         std::function<void(const ColumnWidths&)> column_widths_changed;
@@ -129,6 +135,8 @@ private:
     void PaintScrollbar(Renderer& renderer, const Theme& theme);
     void PaintRenameEditor(Renderer& renderer, const Theme& theme);
     void ClearRenameState();
+    bool BeginBatchRename();
+    [[nodiscard]] std::vector<const core::FileEntry*> SelectedEntriesInRowOrder() const;
     void TypeAhead(wchar_t character);
     void TypeAheadBackspace();
     void SelectTypeAheadMatch(std::size_t start_row);
@@ -182,6 +190,7 @@ private:
     std::optional<std::uint32_t> renaming_entry_;
     std::optional<std::uint32_t> drop_entry_;
     bool drop_background_ = false;
+    bool batch_rename_ = false;
     std::wstring rename_buffer_;
     std::size_t rename_caret_ = 0;
     std::size_t rename_anchor_ = 0;

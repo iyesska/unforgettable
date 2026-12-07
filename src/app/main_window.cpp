@@ -1,6 +1,7 @@
 #include "app/main_window.h"
 
 #include "app/app_resources.h"
+#include "core/filesystem/batch_rename.h"
 #include "core/filesystem/drop_rules.h"
 #include "core/filesystem/format_utils.h"
 #include "core/filesystem/path_utils.h"
@@ -402,6 +403,11 @@ void MainWindow::configure_list_callbacks(ui::FileListView& list, Pane pane) {
     list_callbacks.rename_committed =
         [this, pane](const core::FileEntry& entry, const std::wstring& new_name) {
             rename_entry(pane, entry, new_name);
+        };
+    list_callbacks.batch_rename_committed =
+        [this, pane](const std::vector<const core::FileEntry*>& entries,
+                     const std::wstring& base, const std::wstring& anchor_name) {
+            batch_rename_entries(pane, entries, base, anchor_name);
         };
     list_callbacks.column_widths_changed =
         [this, pane](const ui::FileListView::ColumnWidths& widths) {
@@ -1772,13 +1778,18 @@ void MainWindow::delete_selection(Pane pane, bool permanent) {
 }
 
 void MainWindow::begin_rename() {
-    if (list_for(focused_pane()).selected_count() != 1) {
-        show_status_message(L"Select one item to rename.");
+    const std::size_t count = list_for(focused_pane()).selected_count();
+    if (count == 0) {
+        show_status_message(L"Select an item to rename.");
         return;
     }
+    close_quick_look();
     if (list_for(focused_pane()).BeginRenameFocused()) {
         focus_ = FocusArea::List;
         caret_visible_ = true;
+        if (count > 1) {
+            show_status_message(L"Type a base name; Enter renames all selected items.");
+        }
         invalidate_all();
     }
 }
@@ -1903,6 +1914,77 @@ void MainWindow::rename_entry(Pane pane, const core::FileEntry& entry,
     }
     show_status_message(L"Renamed to \"" + new_name + L"\".");
     refresh_pane(pane);
+}
+
+void MainWindow::batch_rename_entries(Pane pane,
+                                      const std::vector<const core::FileEntry*>& entries,
+                                      const std::wstring& base,
+                                      const std::wstring& anchor_name) {
+    ui::FileListView& list = list_for(pane);
+    const core::DirectoryListing* listing = list.listing();
+    if (listing == nullptr || listing->entries == nullptr || entries.size() < 2) {
+        return;
+    }
+
+    std::vector<core::BatchRenameTarget> targets;
+    targets.reserve(entries.size());
+    for (const core::FileEntry* entry : entries) {
+        targets.push_back({ entry->name, entry->is_directory });
+    }
+    std::vector<std::wstring> folder_names;
+    folder_names.reserve(listing->entries->size());
+    for (const core::FileEntry& entry : *listing->entries) {
+        folder_names.push_back(entry.name);
+    }
+
+    const core::BatchRenamePlan plan = core::plan_batch_rename(targets, folder_names, base);
+    if (plan.error != core::FileNameError::None) {
+        platform::show_operation_error(window_, L"The items could not be renamed.",
+                                       core::file_name_error_message(plan.error));
+        return;
+    }
+
+    const std::wstring folder = path_for(pane);
+    std::size_t renamed = 0;
+    std::wstring selected_name;
+    std::wstring first_error;
+    for (const core::BatchRenameItem& item : plan.items) {
+        if (item.old_name == anchor_name) {
+            selected_name = item.new_name;
+        }
+        if (item.old_name == item.new_name) {
+            continue;
+        }
+        std::wstring error;
+        if (platform::rename_item(core::join_path(folder, item.old_name), item.new_name,
+                                  error)) {
+            ++renamed;
+        } else if (first_error.empty()) {
+            first_error = std::move(error);
+        }
+    }
+
+    if (!selected_name.empty()) {
+        if (pane == Pane::Secondary) {
+            secondary_pending_select_name_ = std::move(selected_name);
+        } else {
+            pending_select_name_ = std::move(selected_name);
+        }
+    }
+    refresh_pane(pane);
+
+    if (!first_error.empty()) {
+        platform::show_operation_error(window_, L"Some items could not be renamed.",
+                                       first_error);
+    }
+    if (renamed == plan.items.size()) {
+        show_status_message(L"Renamed " + core::format_item_count(renamed) + L".");
+    } else if (renamed > 0) {
+        show_status_message(L"Renamed " + std::to_wstring(renamed) + L" of " +
+                            std::to_wstring(plan.items.size()) + L" items.");
+    } else if (!first_error.empty()) {
+        show_status_message(L"No items were renamed.");
+    }
 }
 
 void MainWindow::on_file_operation_finished(WPARAM operation_id, LPARAM result) {
@@ -2149,10 +2231,15 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                           false, true, false, false, false });
     } else {
         heading = std::to_wstring(context_entries_.size()) + L" items";
+        items.push_back({ kCommandContextQuickLook, L"Quick Look", L"Space", Icon::Info, false,
+                          true, false, false, false });
+        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         items.push_back({ kCommandContextCut, L"Cut", L"Ctrl+X", Icon::None, false, true, false,
                           false, false });
         items.push_back({ kCommandContextCopy, L"Copy", L"Ctrl+C", Icon::Copy, false, true, false,
                           false, false });
+        items.push_back({ kCommandContextRename, L"Batch rename\u2026", L"F2", Icon::Pencil,
+                          false, true, false, false, false });
         items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         items.push_back({ kCommandContextDelete, L"Delete", L"Del", Icon::None, false, true, false,
                           false, true });

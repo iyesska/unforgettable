@@ -24,6 +24,7 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 - **Tabs** for keeping several folders open in one window. Each tab owns its history, listing, selection and scroll position, so switching away and back restores exactly where you were. Tabs persist across restarts. Create a tab with `+`, `Ctrl`+`T` or a double-click on empty tab-strip space; close it with the tab button, a middle-click or `Ctrl`+`W`. `Ctrl`+`Shift`+`T` reopens the most recently closed tab.
 - **Split view** with two independent panes. Toggle it from the toolbar button, the folder menu or `Ctrl`+`Shift`+`E`; press `F6` to move focus between panes. Each pane keeps its own folder, history, sort, filter, selection and column widths, and every file action applies to the focused pane. Drag the divider to resize the panes.
 - **File management** through Windows `IFileOperation`: copy, cut, paste, rename inline and delete with native progress and error reporting. Deletions go to the Recycle Bin by default; permanent deletion requires an explicit confirmation. Copying into the same folder generates Explorer-style `- Copy` names.
+- **Batch rename**: select several items, press `F2` and type a base name. Items become `Base (1).ext`, `Base (2).ext` and so on in list order, each keeping its own extension. Existing names are skipped and every generated name is validated before the first rename runs.
 - **Drag and drop** between Unforgettable and Explorer or any other shell application. Drop onto empty list space, a folder row or a sidebar place; hold `Ctrl` to copy and `Shift` to move. Internal drags highlight the exact destination, and external drags show the native Windows drag image.
 - **Places and favorites sidebar** for Home, Desktop, Downloads, Documents, Pictures, Music and Videos, plus a FAVORITES section and every local drive with its actual free space.
 - **Custom window chrome** drawn with Direct2D: borderless window with native resize borders, snapping, shadow, maximize handling and taskbar icon. The supplied Unforgettable mark is used as the app icon and title-bar mark.
@@ -45,7 +46,7 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 | `Enter` | In the path editor: navigate. In the list: open the focused item. While renaming: commit |
 | `Esc` | Cancel path editing or inline rename, close a menu or Quick Look, or clear the list selection |
 | `Space` | Open or close Quick Look for the current selection |
-| `F2` | Rename the selected item inline |
+| `F2` | Rename the selected item inline, or a multi-selection as `Name (1)`, `Name (2)`… |
 | `Delete` | Move the selection to the Recycle Bin |
 | `Shift`+`Delete` | Delete the selection permanently (confirmation required) |
 | `Ctrl`+`C` | Copy the selected files |
@@ -179,7 +180,7 @@ or directly:
 .\build\release\bin\unforgettable-tests.exe
 ```
 
-The suite currently has **69 cases** and passes. UI behavior - window chrome, themes, menus, path editing, keyboard navigation, inline rename, new folder, copy/cut/paste, Recycle Bin, permanent deletion, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, Quick Look previews, tab creation, switching, session restoration and closing, and split view - was verified manually on a disposable folder. There is no automated UI test harness yet.
+The suite currently has **76 cases** and passes. UI behavior - window chrome, themes, menus, path editing, keyboard navigation, inline rename, batch rename, new folder, copy/cut/paste, Recycle Bin, permanent deletion, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, Quick Look previews, tab creation, switching, session restoration and closing, and split view - was verified manually on a disposable folder. There is no automated UI test harness yet.
 
 ## Scope and limitations
 

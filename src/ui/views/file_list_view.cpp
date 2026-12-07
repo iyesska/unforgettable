@@ -1072,6 +1072,9 @@ bool FileListView::BeginRenameFocused() {
     if (!listing_ || !error_message_.empty()) {
         return false;
     }
+    if (selected_.size() > 1) {
+        return BeginBatchRename();
+    }
     if (focus_entry_) {
         return BeginRenameEntry(*focus_entry_);
     }
@@ -1079,6 +1082,48 @@ bool FileListView::BeginRenameFocused() {
         return BeginRenameEntry(*selected_.begin());
     }
     return false;
+}
+
+bool FileListView::BeginBatchRename() {
+    if (!listing_ || !error_message_.empty() || selected_.size() < 2) {
+        return false;
+    }
+
+    std::optional<std::uint32_t> anchor;
+    if (focus_entry_ && selected_.contains(*focus_entry_) &&
+        RowFromEntry(*focus_entry_) != kNoRow) {
+        anchor = *focus_entry_;
+    } else {
+        for (std::uint32_t index : visible_entries_) {
+            if (selected_.contains(index)) {
+                anchor = index;
+                break;
+            }
+        }
+    }
+    if (!anchor || *anchor >= listing_->entries->size()) {
+        return false;
+    }
+
+    const core::FileEntry& entry = (*listing_->entries)[*anchor];
+    std::wstring stem = entry.name;
+    if (!entry.is_directory) {
+        const std::size_t dot = stem.rfind(L'.');
+        if (dot != std::wstring::npos && dot > 0) {
+            stem.resize(dot);
+        }
+    }
+
+    renaming_entry_ = anchor;
+    batch_rename_ = true;
+    rename_buffer_ = std::move(stem);
+    rename_caret_ = rename_buffer_.size();
+    rename_anchor_ = 0;
+    caret_visible_ = true;
+    EnsureRowVisible(RowFromEntry(*anchor));
+    RenameEnsureCaretVisible();
+    NotifySelectionChanged();
+    return true;
 }
 
 bool FileListView::BeginRenameEntry(std::uint32_t entry_index) {
@@ -1090,6 +1135,7 @@ bool FileListView::BeginRenameEntry(std::uint32_t entry_index) {
     const core::FileEntry& entry = (*listing_->entries)[entry_index];
     SelectSingle(entry_index);
     renaming_entry_ = entry_index;
+    batch_rename_ = false;
     rename_buffer_ = entry.name;
     rename_scroll_ = 0.0f;
     rename_caret_ = rename_buffer_.size();
@@ -1115,12 +1161,40 @@ void FileListView::CommitRename() {
 
     const std::uint32_t entry_index = *renaming_entry_;
     const std::wstring new_name = rename_buffer_;
+    const bool batch = batch_rename_;
+    std::vector<const core::FileEntry*> batch_entries;
+    std::wstring anchor_name;
+    std::wstring anchor_stem;
+    if (batch) {
+        batch_entries = SelectedEntriesInRowOrder();
+        if (entry_index < listing_->entries->size()) {
+            const core::FileEntry& anchor = (*listing_->entries)[entry_index];
+            anchor_name = anchor.name;
+            anchor_stem = anchor.name;
+            if (!anchor.is_directory) {
+                const std::size_t dot = anchor_stem.rfind(L'.');
+                if (dot != std::wstring::npos && dot > 0) {
+                    anchor_stem.resize(dot);
+                }
+            }
+        }
+    }
     std::optional<core::FileEntry> entry;
     if (entry_index < listing_->entries->size()) {
         entry = (*listing_->entries)[entry_index];
     }
     ClearRenameState();
     NotifySelectionChanged();
+
+    if (batch) {
+        if (batch_entries.size() < 2 || new_name.empty() || new_name == anchor_stem) {
+            return;
+        }
+        if (callbacks_.batch_rename_committed) {
+            callbacks_.batch_rename_committed(batch_entries, new_name, anchor_name);
+        }
+        return;
+    }
 
     if (!entry || new_name == entry->name) {
         return;
@@ -1224,10 +1298,25 @@ void FileListView::SelectTypeAheadMatch(std::size_t start_row) {
 
 void FileListView::ClearRenameState() {
     renaming_entry_.reset();
+    batch_rename_ = false;
     rename_buffer_.clear();
     rename_caret_ = 0;
     rename_anchor_ = 0;
     rename_scroll_ = 0.0f;
+}
+
+std::vector<const core::FileEntry*> FileListView::SelectedEntriesInRowOrder() const {
+    std::vector<const core::FileEntry*> entries;
+    if (!listing_) {
+        return entries;
+    }
+    entries.reserve(selected_.size());
+    for (std::uint32_t index : visible_entries_) {
+        if (selected_.contains(index) && index < listing_->entries->size()) {
+            entries.push_back(&(*listing_->entries)[index]);
+        }
+    }
+    return entries;
 }
 
 void FileListView::RenameDeleteSelection() {
