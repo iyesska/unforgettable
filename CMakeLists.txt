@@ -27,6 +27,8 @@ add_library(unforgettable_core STATIC
     src/core/filesystem/file_entry.h
     src/core/filesystem/file_name.cpp
     src/core/filesystem/file_name.h
+    src/core/filesystem/filter.cpp
+    src/core/filesystem/filter.h
     src/core/filesystem/format_utils.cpp
     src/core/filesystem/format_utils.h
     src/core/filesystem/path_utils.cpp
@@ -161,6 +163,7 @@ if(UNFORGETTABLE_BUILD_TESTS)
         tests/unit/path_tests.cpp
         tests/unit/listing_tests.cpp
         tests/unit/enumeration_tests.cpp
+        tests/unit/filter_tests.cpp
         tests/unit/format_tests.cpp
         tests/unit/name_tests.cpp
         tests/unit/drop_tests.cpp

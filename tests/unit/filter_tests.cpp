@@ -1,0 +1,41 @@
+#include "core/filesystem/filter.h"
+
+#include "test_framework.h"
+
+using uf::core::matches_filter;
+
+UF_TEST(filter_empty_query_matches_everything) {
+    UF_CHECK(matches_filter(L"anything.txt", L""));
+    UF_CHECK(matches_filter(L"anything.txt", L"   "));
+    UF_CHECK(matches_filter(L"", L""));
+}
+
+UF_TEST(filter_matches_substring) {
+    UF_CHECK(matches_filter(L"Project Report.txt", L"report"));
+    UF_CHECK(matches_filter(L"Project Report.txt", L"ject Rep"));
+    UF_CHECK(matches_filter(L"Project Report.txt", L".txt"));
+    UF_CHECK(!matches_filter(L"Project Report.txt", L"invoice"));
+    UF_CHECK(!matches_filter(L"short", L"longer-than-name"));
+}
+
+UF_TEST(filter_is_case_insensitive) {
+    UF_CHECK(matches_filter(L"Project Report.TXT", L"project"));
+    UF_CHECK(matches_filter(L"project report.txt", L"REPORT"));
+    UF_CHECK(matches_filter(L"MiXeD.txt", L"mixed"));
+}
+
+UF_TEST(filter_requires_every_term) {
+    UF_CHECK(matches_filter(L"Project Report 2026.txt", L"pro rep 2026"));
+    UF_CHECK(!matches_filter(L"Project Report 2026.txt", L"pro invoice"));
+    UF_CHECK(matches_filter(L"alpha beta.txt", L"  alpha   beta  "));
+}
+
+UF_TEST(filter_matches_names_with_spaces) {
+    UF_CHECK(matches_filter(L"my holiday photo.jpg", L"holiday photo"));
+    UF_CHECK(!matches_filter(L"my holiday photo.jpg", L"holiday video"));
+}
+
+UF_TEST(filter_does_not_match_across_name_boundaries) {
+    UF_CHECK(!matches_filter(L"alpha.txt", L"alpha missing"));
+    UF_CHECK(!matches_filter(L"beta.txt", L"alpha beta"));
+}

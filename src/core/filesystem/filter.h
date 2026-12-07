@@ -1,0 +1,12 @@
+#pragma once
+
+#include <string_view>
+
+namespace uf::core {
+
+/// Case-insensitive, whitespace-separated filter. Every term must appear in
+/// the name, so "pro rep" matches "Project Report.txt". An empty or
+/// whitespace-only query matches everything.
+[[nodiscard]] bool matches_filter(std::wstring_view name, std::wstring_view query);
+
+} // namespace uf::core
