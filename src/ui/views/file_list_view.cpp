@@ -1,6 +1,7 @@
 #include "ui/views/file_list_view.h"
 
 #include "core/filesystem/file_name.h"
+#include "core/filesystem/filter.h"
 #include "core/filesystem/format_utils.h"
 #include "core/filesystem/path_utils.h"
 #include "ui/rendering/icons.h"
@@ -14,6 +15,7 @@ namespace {
 constexpr float kHorizontalPadding = 16.0f;
 constexpr float kScrollbarHitWidth = 14.0f;
 constexpr std::uint32_t kNoEntry = 0xFFFFFFFFU;
+constexpr std::size_t kNoRow = static_cast<std::size_t>(-1);
 }
 
 void FileListView::SetCallbacks(Callbacks callbacks) {
@@ -55,16 +57,18 @@ void FileListView::SetListing(std::shared_ptr<const core::DirectoryListing> list
     loading_ = false;
 
     if (listing_) {
-        BuildRowMap();
+        RebuildVisibleRows();
         if (can_preserve && !selected_names.empty()) {
             for (std::uint32_t index = 0; index < listing_->entries->size(); ++index) {
-                if (selected_names.contains((*listing_->entries)[index].name)) {
+                if (RowFromEntry(index) != kNoRow &&
+                    selected_names.contains((*listing_->entries)[index].name)) {
                     selected_.insert(index);
                 }
             }
             if (!focus_name.empty()) {
                 for (std::uint32_t index = 0; index < listing_->entries->size(); ++index) {
-                    if ((*listing_->entries)[index].name == focus_name) {
+                    if (RowFromEntry(index) != kNoRow &&
+                        (*listing_->entries)[index].name == focus_name) {
                         focus_entry_ = index;
                         break;
                     }
@@ -72,7 +76,8 @@ void FileListView::SetListing(std::shared_ptr<const core::DirectoryListing> list
             }
             if (!anchor_name.empty()) {
                 for (std::uint32_t index = 0; index < listing_->entries->size(); ++index) {
-                    if ((*listing_->entries)[index].name == anchor_name) {
+                    if (RowFromEntry(index) != kNoRow &&
+                        (*listing_->entries)[index].name == anchor_name) {
                         anchor_entry_ = index;
                         break;
                     }
@@ -97,6 +102,7 @@ FileListView::Snapshot FileListView::TakeSnapshot() const {
     Snapshot snapshot;
     snapshot.listing = listing_;
     snapshot.error = error_message_;
+    snapshot.filter = filter_;
     snapshot.scroll = scroll_;
     snapshot.loading = loading_;
     if (!listing_) {
@@ -128,11 +134,15 @@ void FileListView::ApplySnapshot(Snapshot snapshot) {
     drop_entry_.reset();
     drop_background_ = false;
     error_message_ = std::move(snapshot.error);
+    filter_ = std::move(snapshot.filter);
     loading_ = snapshot.loading;
 
     if (listing_) {
-        BuildRowMap();
+        RebuildVisibleRows();
         for (std::uint32_t index = 0; index < listing_->entries->size(); ++index) {
+            if (RowFromEntry(index) == kNoRow) {
+                continue;
+            }
             const std::wstring& name = (*listing_->entries)[index].name;
             if (std::find(snapshot.selected_names.begin(), snapshot.selected_names.end(), name) !=
                 snapshot.selected_names.end()) {
@@ -161,10 +171,38 @@ void FileListView::SetError(std::wstring message) {
     selected_.clear();
     focus_entry_.reset();
     anchor_entry_.reset();
+    visible_entries_.clear();
     row_by_entry_.clear();
     scroll_ = 0.0f;
     cache_dirty_ = true;
     NotifySelectionChanged();
+}
+
+void FileListView::SetFilter(std::wstring filter) {
+    if (filter_ == filter) {
+        return;
+    }
+    filter_ = std::move(filter);
+    ClearRenameState();
+    selected_.clear();
+    focus_entry_.reset();
+    anchor_entry_.reset();
+    hovered_row_ = -1;
+    scroll_ = 0.0f;
+    if (listing_) {
+        RebuildVisibleRows();
+    }
+    ClampScroll();
+    cache_dirty_ = true;
+    NotifySelectionChanged();
+}
+
+std::wstring_view FileListView::filter() const noexcept {
+    return filter_;
+}
+
+std::size_t FileListView::visible_count() const noexcept {
+    return visible_entries_.size();
 }
 
 void FileListView::Layout(D2D1_RECT_F bounds) {
@@ -223,13 +261,13 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
         PaintEmptyState(renderer, theme);
     } else if (!listing_) {
         PaintEmptyState(renderer, theme);
-    } else if (listing_->size() == 0) {
+    } else if (visible_entries_.empty()) {
         PaintEmptyState(renderer, theme);
     } else {
         const float view_height = rect_height(list_rect_);
         const float first = scroll_ / kRowHeight;
         const int first_row = std::max(0, static_cast<int>(std::floor(first)));
-        const int last_row = std::min(static_cast<int>(listing_->size()) - 1,
+        const int last_row = std::min(static_cast<int>(visible_entries_.size()) - 1,
                                       static_cast<int>(std::ceil((scroll_ + view_height) / kRowHeight)));
         const float row_left = bounds_.left + 8.0f;
         const float row_right = bounds_.right - 8.0f;
@@ -239,8 +277,8 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
             const float top = list_rect_.top + static_cast<float>(row) * kRowHeight - scroll_;
             const D2D1_RECT_F row_rect =
                 D2D1::RectF(row_left, top + 1.0f, row_right, top + kRowHeight - 1.0f);
-            const core::FileEntry& entry = listing_->at(row_index);
-            const std::uint32_t entry_index = listing_->order[row_index];
+            const std::uint32_t entry_index = visible_entries_[row_index];
+            const core::FileEntry& entry = (*listing_->entries)[entry_index];
             const bool selected = EntrySelected(entry_index);
             const bool hovered = hovered_row_ == row;
             const bool drop_target = drop_entry_ && *drop_entry_ == entry_index;
@@ -423,6 +461,24 @@ void FileListView::PaintEmptyState(Renderer& renderer, const Theme& theme) {
         return;
     }
 
+    if (!filter_.empty()) {
+        draw_icon(renderer, Icon::Folder,
+                  D2D1::RectF(center_x - 20.0f, center_y - 54.0f, center_x + 20.0f,
+                              center_y - 14.0f),
+                  theme.text_muted, 1.25f);
+        renderer.draw_text(L"No items match your filter",
+                           D2D1::RectF(center_x - 220.0f, center_y - 2.0f, center_x + 220.0f,
+                                       center_y + 24.0f),
+                           14.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text,
+                           DWRITE_TEXT_ALIGNMENT_CENTER);
+        renderer.draw_text(L"Try a different word or clear the filter.",
+                           D2D1::RectF(center_x - 220.0f, center_y + 28.0f, center_x + 220.0f,
+                                       center_y + 52.0f),
+                           11.5f, DWRITE_FONT_WEIGHT_REGULAR, theme.text_muted,
+                           DWRITE_TEXT_ALIGNMENT_CENTER);
+        return;
+    }
+
     draw_icon(renderer, Icon::Folder,
               D2D1::RectF(center_x - 20.0f, center_y - 54.0f, center_x + 20.0f,
                           center_y - 14.0f),
@@ -537,7 +593,7 @@ bool FileListView::OnMouseDown(float x, float y, Modifiers modifiers) {
 
     const int row = RowAt(x, y);
     if (row >= 0 && listing_) {
-        const std::uint32_t entry_index = listing_->order[static_cast<std::size_t>(row)];
+        const std::uint32_t entry_index = visible_entries_[static_cast<std::size_t>(row)];
         if (modifiers.shift && anchor_entry_) {
             SelectRange(*anchor_entry_, entry_index);
             focus_entry_ = entry_index;
@@ -700,7 +756,7 @@ bool FileListView::OnKeyDown(UINT virtual_key, Modifiers modifiers) {
     if (!listing_ || !error_message_.empty()) {
         return false;
     }
-    const std::size_t total = listing_->size();
+    const std::size_t total = visible_entries_.size();
     if (total == 0) {
         return false;
     }
@@ -740,11 +796,11 @@ bool FileListView::OnKeyDown(UINT virtual_key, Modifiers modifiers) {
     case 'A':
         if (modifiers.ctrl) {
             selected_.clear();
-            for (std::uint32_t index = 0; index < listing_->entries->size(); ++index) {
+            for (std::uint32_t index : visible_entries_) {
                 selected_.insert(index);
             }
-            if (!listing_->entries->empty()) {
-                focus_entry_ = listing_->order.front();
+            if (!visible_entries_.empty()) {
+                focus_entry_ = visible_entries_.front();
                 anchor_entry_ = focus_entry_;
             }
             cache_dirty_ = true;
@@ -778,7 +834,7 @@ bool FileListView::OnRightClick(float x, float y) {
     if (row < 0 || !listing_) {
         return false;
     }
-    const std::uint32_t entry_index = listing_->order[static_cast<std::size_t>(row)];
+    const std::uint32_t entry_index = visible_entries_[static_cast<std::size_t>(row)];
     if (!EntrySelected(entry_index)) {
         SelectSingle(entry_index);
         cache_dirty_ = true;
@@ -794,7 +850,7 @@ bool FileListView::SelectEntryByName(std::wstring_view name) {
     if (!listing_ || name.empty()) {
         return false;
     }
-    for (std::uint32_t index = 0; index < listing_->entries->size(); ++index) {
+    for (std::uint32_t index : visible_entries_) {
         if ((*listing_->entries)[index].name == name) {
             SelectSingle(index);
             EnsureRowVisible(RowFromEntry(index));
@@ -819,7 +875,8 @@ bool FileListView::BeginRenameFocused() {
 }
 
 bool FileListView::BeginRenameEntry(std::uint32_t entry_index) {
-    if (!listing_ || !error_message_.empty() || entry_index >= listing_->entries->size()) {
+    if (!listing_ || !error_message_.empty() || entry_index >= listing_->entries->size() ||
+        RowFromEntry(entry_index) == kNoRow) {
         return false;
     }
 
@@ -974,7 +1031,7 @@ D2D1_RECT_F FileListView::RenameEditorRect() const {
         return D2D1::RectF();
     }
     const std::size_t row = RowFromEntry(*renaming_entry_);
-    if (row >= listing_->size()) {
+    if (row == kNoRow || row >= visible_entries_.size()) {
         return D2D1::RectF();
     }
     const float top = list_rect_.top + static_cast<float>(row) * kRowHeight - scroll_ + 4.0f;
@@ -1122,7 +1179,8 @@ std::wstring FileListView::DropDestinationAt(float x, float y) const {
     if (row < 0) {
         return listing_->path;
     }
-    const core::FileEntry& entry = listing_->at(static_cast<std::size_t>(row));
+    const core::FileEntry& entry =
+        (*listing_->entries)[visible_entries_[static_cast<std::size_t>(row)]];
     if (!entry.is_directory) {
         return {};
     }
@@ -1143,7 +1201,7 @@ bool FileListView::CanStartDrag(float x, float y) const {
     if (row < 0) {
         return false;
     }
-    return EntrySelected(listing_->order[static_cast<std::size_t>(row)]);
+    return EntrySelected(visible_entries_[static_cast<std::size_t>(row)]);
 }
 
 void FileListView::SetDropDestination(const std::wstring& destination) {
@@ -1181,17 +1239,24 @@ D2D1_RECT_F FileListView::bounds() const noexcept {
     return bounds_;
 }
 
-void FileListView::BuildRowMap() {
+void FileListView::RebuildVisibleRows() {
+    visible_entries_.clear();
     row_by_entry_.clear();
     if (!listing_) {
         return;
     }
-    row_by_entry_.assign(listing_->entries->size(), 0);
-    for (std::size_t row = 0; row < listing_->order.size(); ++row) {
-        const std::uint32_t entry_index = listing_->order[row];
-        if (entry_index < row_by_entry_.size()) {
-            row_by_entry_[entry_index] = static_cast<std::uint32_t>(row);
+    row_by_entry_.assign(listing_->entries->size(), kNoEntry);
+    visible_entries_.reserve(listing_->order.size());
+    for (std::uint32_t entry_index : listing_->order) {
+        if (entry_index >= listing_->entries->size()) {
+            continue;
         }
+        const core::FileEntry& entry = (*listing_->entries)[entry_index];
+        if (!core::matches_filter(entry.name, filter_)) {
+            continue;
+        }
+        row_by_entry_[entry_index] = static_cast<std::uint32_t>(visible_entries_.size());
+        visible_entries_.push_back(entry_index);
     }
 }
 
@@ -1230,14 +1295,15 @@ void FileListView::SelectRange(std::uint32_t from_entry, std::uint32_t to_entry)
     }
     const std::size_t from_row = RowFromEntry(from_entry);
     const std::size_t to_row = RowFromEntry(to_entry);
-    if (from_row >= listing_->size() || to_row >= listing_->size()) {
+    if (from_row == kNoRow || to_row == kNoRow || from_row >= visible_entries_.size() ||
+        to_row >= visible_entries_.size()) {
         return;
     }
     selected_.clear();
     const std::size_t start = std::min(from_row, to_row);
     const std::size_t end = std::max(from_row, to_row);
     for (std::size_t row = start; row <= end; ++row) {
-        selected_.insert(listing_->order[row]);
+        selected_.insert(visible_entries_[row]);
     }
     focus_entry_ = to_entry;
 }
@@ -1248,25 +1314,25 @@ void FileListView::ClearSelectionInternal() {
 }
 
 void FileListView::ActivateRow(int row) {
-    if (!listing_ || row < 0 || static_cast<std::size_t>(row) >= listing_->size()) {
+    if (!listing_ || row < 0 || static_cast<std::size_t>(row) >= visible_entries_.size()) {
         return;
     }
-    const core::FileEntry& entry = listing_->at(static_cast<std::size_t>(row));
+    const core::FileEntry& entry = (*listing_->entries)[visible_entries_[static_cast<std::size_t>(row)]];
     if (callbacks_.open_entry) {
         callbacks_.open_entry(entry);
     }
 }
 
 void FileListView::MoveFocus(int rows, bool extend) {
-    if (!listing_ || listing_->size() == 0) {
+    if (!listing_ || visible_entries_.empty()) {
         return;
     }
-    const int total = static_cast<int>(listing_->size());
+    const int total = static_cast<int>(visible_entries_.size());
     int current = -1;
     if (focus_entry_) {
-        current = static_cast<int>(RowFromEntry(*focus_entry_));
-        if (current >= total) {
-            current = -1;
+        const std::size_t row = RowFromEntry(*focus_entry_);
+        if (row != kNoRow && row < visible_entries_.size()) {
+            current = static_cast<int>(row);
         }
     }
 
@@ -1277,7 +1343,7 @@ void FileListView::MoveFocus(int rows, bool extend) {
         target = std::clamp(current + rows, 0, total - 1);
     }
 
-    const std::uint32_t target_entry = listing_->order[static_cast<std::size_t>(target)];
+    const std::uint32_t target_entry = visible_entries_[static_cast<std::size_t>(target)];
     if (extend) {
         if (!anchor_entry_) {
             anchor_entry_ = focus_entry_.value_or(target_entry);
@@ -1312,7 +1378,7 @@ int FileListView::RowAt(float x, float y) const {
         return -1;
     }
     const int row = static_cast<int>(offset / kRowHeight);
-    if (row < 0 || static_cast<std::size_t>(row) >= listing_->size()) {
+    if (row < 0 || static_cast<std::size_t>(row) >= visible_entries_.size()) {
         return -1;
     }
     return row;
@@ -1335,13 +1401,13 @@ float FileListView::MaxScroll() const {
     if (!listing_) {
         return 0.0f;
     }
-    return std::max(0.0f, static_cast<float>(listing_->size()) * kRowHeight -
+    return std::max(0.0f, static_cast<float>(visible_entries_.size()) * kRowHeight -
                               rect_height(list_rect_));
 }
 
 std::size_t FileListView::RowFromEntry(std::uint32_t entry_index) const {
-    if (entry_index >= row_by_entry_.size()) {
-        return static_cast<std::size_t>(-1);
+    if (entry_index >= row_by_entry_.size() || row_by_entry_[entry_index] == kNoEntry) {
+        return kNoRow;
     }
     return row_by_entry_[entry_index];
 }
@@ -1367,7 +1433,7 @@ D2D1_RECT_F FileListView::ScrollThumb() const {
     if (!listing_) {
         return track;
     }
-    const float content = static_cast<float>(listing_->size()) * kRowHeight;
+    const float content = static_cast<float>(visible_entries_.size()) * kRowHeight;
     const float view = rect_height(list_rect_);
     if (content <= view || content <= 0.0f) {
         return track;

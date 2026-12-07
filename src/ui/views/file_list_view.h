@@ -35,6 +35,7 @@ public:
         std::wstring focus_name;
         std::wstring anchor_name;
         std::wstring error;
+        std::wstring filter;
         float scroll = 0.0f;
         bool loading = false;
     };
@@ -44,6 +45,9 @@ public:
                     bool preserve_selection = false);
     [[nodiscard]] Snapshot TakeSnapshot() const;
     void ApplySnapshot(Snapshot snapshot);
+    void SetFilter(std::wstring filter);
+    [[nodiscard]] std::wstring_view filter() const noexcept;
+    [[nodiscard]] std::size_t visible_count() const noexcept;
     void SetLoading(bool loading);
     void SetError(std::wstring message);
     void SetDropDestination(const std::wstring& destination);
@@ -91,7 +95,7 @@ private:
     };
 
     void RebuildColumns();
-    void BuildRowMap();
+    void RebuildVisibleRows();
     void ClampScroll();
     void NotifySelectionChanged();
     void SelectSingle(std::uint32_t entry_index);
@@ -125,6 +129,8 @@ private:
     D2D1_RECT_F bounds_{};
     D2D1_RECT_F list_rect_{};
     std::shared_ptr<const core::DirectoryListing> listing_;
+    std::wstring filter_;
+    std::vector<std::uint32_t> visible_entries_;
     std::vector<std::uint32_t> row_by_entry_;
     std::unordered_set<std::uint32_t> selected_;
     std::optional<std::uint32_t> focus_entry_;
