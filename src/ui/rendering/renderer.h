@@ -77,6 +77,11 @@ public:
 
     [[nodiscard]] ID2D1Bitmap* logo_bitmap(bool use_light_theme) const noexcept;
     [[nodiscard]] Microsoft::WRL::ComPtr<ID2D1Bitmap> create_bitmap_from_hicon(HICON icon);
+    /// Copies premultiplied BGRA pixels into a device bitmap. The buffer is
+    /// copied, so the caller may release it immediately.
+    [[nodiscard]] Microsoft::WRL::ComPtr<ID2D1Bitmap>
+    create_bitmap_from_pixels(const std::uint8_t* pixels, std::uint32_t width,
+                              std::uint32_t height, std::uint32_t stride);
     [[nodiscard]] std::uint64_t target_generation() const noexcept;
     [[nodiscard]] float width() const noexcept;
     [[nodiscard]] float height() const noexcept;

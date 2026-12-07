@@ -470,6 +470,23 @@ Microsoft::WRL::ComPtr<ID2D1Bitmap> Renderer::create_bitmap_from_hicon(HICON ico
     return bitmap;
 }
 
+Microsoft::WRL::ComPtr<ID2D1Bitmap> Renderer::create_bitmap_from_pixels(
+    const std::uint8_t* pixels, std::uint32_t width, std::uint32_t height,
+    std::uint32_t stride) {
+    if (!target_ || pixels == nullptr || width == 0 || height == 0 || stride < width * 4) {
+        return {};
+    }
+    const D2D1_BITMAP_PROPERTIES properties = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f,
+        96.0f);
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+    if (FAILED(target_->CreateBitmap(D2D1::SizeU(width, height), pixels, stride, properties,
+                                     bitmap.GetAddressOf()))) {
+        return {};
+    }
+    return bitmap;
+}
+
 float Renderer::width() const noexcept {
     return width_dip_;
 }

@@ -65,6 +65,8 @@ add_library(unforgettable_core STATIC
     src/services/directory_loader.h
     src/services/directory_watcher.cpp
     src/services/directory_watcher.h
+    src/services/preview_loader.cpp
+    src/services/preview_loader.h
 )
 
 target_include_directories(unforgettable_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -94,6 +96,7 @@ target_link_libraries(unforgettable_core PUBLIC
     shlwapi
     user32
     uuid
+    windowscodecs
 )
 
 set(APP_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -175,6 +178,7 @@ if(UNFORGETTABLE_BUILD_TESTS)
         tests/unit/drop_tests.cpp
         tests/unit/settings_tests.cpp
         tests/unit/history_tests.cpp
+        tests/unit/preview_tests.cpp
     )
     target_link_libraries(unforgettable_tests PRIVATE unforgettable_core)
     target_compile_definitions(unforgettable_tests PRIVATE UNICODE _UNICODE NOMINMAX)
