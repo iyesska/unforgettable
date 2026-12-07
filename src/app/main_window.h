@@ -106,6 +106,7 @@ private:
     void open_entry(const core::FileEntry& entry);
     void sort_by(core::SortKey key);
     void apply_sort_change();
+    void apply_filter(std::wstring filter);
 
     std::wstring drop_target_at(POINT screen) const;
     void on_drop_hover(const std::wstring& destination);

@@ -576,6 +576,15 @@ bool Toolbar::OnKeyDown(UINT virtual_key, bool ctrl, bool shift, bool alt) {
     }
     caret_visible_ = true;
 
+    if (ctrl && virtual_key == 'F' && editing_) {
+        BeginFilter();
+        return true;
+    }
+    if (ctrl && virtual_key == 'L' && filtering_) {
+        FocusPathForEditing();
+        return true;
+    }
+
     switch (virtual_key) {
     case VK_RETURN:
         if (filtering_) {

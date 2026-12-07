@@ -461,7 +461,7 @@ void FileListView::PaintEmptyState(Renderer& renderer, const Theme& theme) {
         return;
     }
 
-    if (!filter_.empty()) {
+    if (!filter_.empty() && listing_ && listing_->size() > 0) {
         draw_icon(renderer, Icon::Folder,
                   D2D1::RectF(center_x - 20.0f, center_y - 54.0f, center_x + 20.0f,
                               center_y - 14.0f),

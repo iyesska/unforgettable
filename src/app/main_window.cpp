@@ -302,6 +302,9 @@ void MainWindow::initialize_callbacks() {
     toolbar_callbacks.navigate = [this](const std::wstring& path) { navigate_to(path, true); };
     toolbar_callbacks.settings = [this] { show_settings_menu(); };
     toolbar_callbacks.editing_changed = [this](bool editing) { handle_editing_changed(editing); };
+    toolbar_callbacks.filter_changed = [this](const std::wstring& filter) {
+        apply_filter(filter);
+    };
     toolbar_.SetCallbacks(std::move(toolbar_callbacks));
 
     ui::Sidebar::Callbacks sidebar_callbacks;
@@ -564,6 +567,12 @@ ui::StatusInfo MainWindow::build_status_info() const {
     info.cpu_percent = metrics_.cpu_percent();
     info.loading = loading_;
     info.message = status_message_;
+    if (info.message.empty() && !file_list_.filter().empty()) {
+        const std::size_t total = file_list_.listing() ? file_list_.listing()->size() : 0;
+        const std::size_t shown = file_list_.visible_count();
+        info.message = L"Filtered: " + std::to_wstring(shown) + L" of " +
+                       std::to_wstring(total) + (total == 1 ? L" item" : L" items");
+    }
     return info;
 }
 
@@ -574,6 +583,7 @@ void MainWindow::update_toolbar() {
     state.can_up = !current_path_.empty() && !core::is_root_path(current_path_);
     state.loading = loading_;
     state.path = current_path_;
+    state.filter = std::wstring(file_list_.filter());
     toolbar_.SetState(std::move(state));
     if (initialized_) {
         toolbar_.RefreshLayout(renderer_);
@@ -642,6 +652,9 @@ void MainWindow::navigate_to(std::wstring path, bool add_history) {
 
     current_path_ = std::move(normalized);
     status_message_.clear();
+    if (!file_list_.filter().empty()) {
+        file_list_.SetFilter({});
+    }
     sidebar_.SetCurrentPath(current_path_);
     update_window_title();
     update_tab_strip();
@@ -792,6 +805,9 @@ void MainWindow::go_back() {
         return;
     }
     current_path_ = *path;
+    if (!file_list_.filter().empty()) {
+        file_list_.SetFilter({});
+    }
     sidebar_.SetCurrentPath(current_path_);
     update_window_title();
     update_tab_strip();
@@ -805,6 +821,9 @@ void MainWindow::go_forward() {
         return;
     }
     current_path_ = *path;
+    if (!file_list_.filter().empty()) {
+        file_list_.SetFilter({});
+    }
     sidebar_.SetCurrentPath(current_path_);
     update_window_title();
     update_tab_strip();
@@ -1253,6 +1272,13 @@ void MainWindow::apply_sort_change() {
     start_load(false);
 }
 
+void MainWindow::apply_filter(std::wstring filter) {
+    file_list_.SetFilter(std::move(filter));
+    update_toolbar();
+    invalidate_status();
+    invalidate_all();
+}
+
 void MainWindow::show_settings_menu() {
     using ui::Icon;
     using ui::MenuItem;
@@ -1541,7 +1567,11 @@ void MainWindow::handle_mouse_move(float x, float y) {
 void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
     if (toolbar_.IsEditing() &&
         !ui::contains(toolbar_.editor_rect(), D2D1::Point2F(x, y))) {
-        toolbar_.CancelEditing();
+        if (toolbar_.IsFiltering()) {
+            toolbar_.CommitFilterEditing();
+        } else {
+            toolbar_.CancelEditing();
+        }
         toolbar_.SetCaretVisible(false);
     }
     if (file_list_.IsRenaming() && !ui::contains(file_list_.bounds(), x, y)) {
@@ -1669,6 +1699,18 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         caret_visible_ = true;
         toolbar_.SetCaretVisible(true);
         invalidate_all();
+        return;
+    }
+    if (modifiers.ctrl && key == 'F') {
+        toolbar_.FocusFilter();
+        focus_ = FocusArea::Path;
+        caret_visible_ = true;
+        toolbar_.SetCaretVisible(true);
+        invalidate_all();
+        return;
+    }
+    if (key == VK_ESCAPE && !file_list_.filter().empty()) {
+        toolbar_.ClearFilter();
         return;
     }
     if (modifiers.ctrl && modifiers.shift && key == 'H') {
