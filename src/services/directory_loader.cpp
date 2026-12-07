@@ -3,10 +3,20 @@
 #include "platform/windows/drives.h"
 
 #include <chrono>
+#include <objbase.h>
 #include <utility>
 
 namespace uf::services {
 namespace {
+
+struct ComScope {
+    HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    ~ComScope() {
+        if (SUCCEEDED(result)) {
+            CoUninitialize();
+        }
+    }
+};
 
 std::uint64_t elapsed_microseconds(std::chrono::steady_clock::time_point start) {
     return static_cast<std::uint64_t>(
@@ -94,6 +104,7 @@ void DirectoryLoader::Publish(Outcome outcome) {
 }
 
 void DirectoryLoader::Run() {
+    ComScope com;
     for (;;) {
         Task task;
         {

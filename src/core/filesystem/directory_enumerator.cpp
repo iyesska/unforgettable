@@ -1,10 +1,12 @@
 #include "core/filesystem/directory_enumerator.h"
 #include "core/filesystem/path_utils.h"
+#include "platform/windows/shell_icon.h"
 #include "platform/windows/win32_error.h"
 
 #include <windows.h>
 
 #include <chrono>
+#include <unordered_map>
 #include <utility>
 
 namespace uf::core {
@@ -69,6 +71,8 @@ EnumerationResult DirectoryEnumerator::Enumerate(const std::wstring& canonical_p
     }
 
     std::size_t checked = 0;
+    std::unordered_map<std::wstring, int> file_icons;
+    file_icons.reserve(32);
     do {
         if ((++checked & 63U) == 0U && cancellation_requested(is_canceled)) {
             result.canceled = true;
@@ -96,6 +100,19 @@ EnumerationResult DirectoryEnumerator::Enumerate(const std::wstring& canonical_p
         if (!entry.is_directory) {
             entry.size = (static_cast<std::uint64_t>(data.nFileSizeHigh) << 32U) |
                          static_cast<std::uint64_t>(data.nFileSizeLow);
+            std::wstring extension = entry.extension_lower();
+            const auto cached = file_icons.find(extension);
+            if (cached != file_icons.end()) {
+                entry.icon_index = cached->second;
+            } else {
+                entry.icon_index = platform::shell_icon_index(entry.name, false, attributes);
+                if (file_icons.size() < 256) {
+                    file_icons.emplace(std::move(extension), entry.icon_index);
+                }
+            }
+        } else {
+            entry.icon_index = platform::shell_icon_index(join_path(canonical_path, entry.name),
+                                                          true, attributes);
         }
         result.entries.push_back(std::move(entry));
     } while (FindNextFileW(handle.value, &data) != FALSE);

@@ -76,6 +76,8 @@ public:
     create_layout(std::wstring_view text, float size, DWRITE_FONT_WEIGHT weight) const;
 
     [[nodiscard]] ID2D1Bitmap* logo_bitmap(bool use_light_theme) const noexcept;
+    [[nodiscard]] Microsoft::WRL::ComPtr<ID2D1Bitmap> create_bitmap_from_hicon(HICON icon);
+    [[nodiscard]] std::uint64_t target_generation() const noexcept;
     [[nodiscard]] float width() const noexcept;
     [[nodiscard]] float height() const noexcept;
     [[nodiscard]] float dpi() const noexcept;
@@ -96,6 +98,7 @@ private:
     float width_dip_ = 1.0f;
     float height_dip_ = 1.0f;
     std::uint32_t clip_depth_ = 0;
+    std::uint64_t target_generation_ = 0;
 
     Microsoft::WRL::ComPtr<ID2D1Factory> d2d_factory_;
     Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_factory_;

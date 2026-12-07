@@ -59,6 +59,8 @@ add_library(unforgettable_core STATIC
     src/platform/windows/system_theme.h
     src/platform/windows/win32_error.cpp
     src/platform/windows/win32_error.h
+    src/platform/windows/shell_icon.cpp
+    src/platform/windows/shell_icon.h
     src/services/directory_loader.cpp
     src/services/directory_loader.h
     src/services/directory_watcher.cpp
@@ -113,6 +115,8 @@ add_executable(unforgettable WIN32
     src/ui/rendering/renderer.h
     src/ui/rendering/icons.cpp
     src/ui/rendering/icons.h
+    src/ui/rendering/shell_icons.cpp
+    src/ui/rendering/shell_icons.h
 
     src/ui/theme/theme.cpp
     src/ui/theme/theme.h

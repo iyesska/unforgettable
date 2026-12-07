@@ -14,6 +14,7 @@ struct FileEntry {
     std::uint64_t last_write_ticks = 0;
     DWORD attributes = 0;
     bool is_directory = false;
+    int icon_index = -1;
 
     [[nodiscard]] bool is_hidden() const noexcept;
     [[nodiscard]] bool is_system() const noexcept;

@@ -207,6 +207,7 @@ bool Renderer::load_fonts(std::wstring& error) {
 }
 
 bool Renderer::create_target() {
+    ++target_generation_;
     brushes_.clear();
     logo_light_theme_.Reset();
     logo_dark_theme_.Reset();
@@ -435,6 +436,38 @@ ComPtr<IDWriteTextLayout> Renderer::create_layout(std::wstring_view text, float 
 
 ID2D1Bitmap* Renderer::logo_bitmap(bool use_light_theme) const noexcept {
     return use_light_theme ? logo_light_theme_.Get() : logo_dark_theme_.Get();
+}
+
+std::uint64_t Renderer::target_generation() const noexcept {
+    return target_generation_;
+}
+
+Microsoft::WRL::ComPtr<ID2D1Bitmap> Renderer::create_bitmap_from_hicon(HICON icon) {
+    if (icon == nullptr || !target_ || !wic_factory_) {
+        return {};
+    }
+    Microsoft::WRL::ComPtr<IWICBitmap> wic_bitmap;
+    if (FAILED(wic_factory_->CreateBitmapFromHICON(icon, wic_bitmap.GetAddressOf())) ||
+        !wic_bitmap) {
+        return {};
+    }
+    Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
+    if (FAILED(wic_factory_->CreateFormatConverter(converter.GetAddressOf())) || !converter) {
+        return {};
+    }
+    if (FAILED(converter->Initialize(wic_bitmap.Get(), GUID_WICPixelFormat32bppPBGRA,
+                                     WICBitmapDitherTypeNone, nullptr, 0.0,
+                                     WICBitmapPaletteTypeCustom))) {
+        return {};
+    }
+    const D2D1_BITMAP_PROPERTIES properties = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+    if (FAILED(target_->CreateBitmapFromWicBitmap(converter.Get(), &properties,
+                                                  bitmap.GetAddressOf()))) {
+        return {};
+    }
+    return bitmap;
 }
 
 float Renderer::width() const noexcept {

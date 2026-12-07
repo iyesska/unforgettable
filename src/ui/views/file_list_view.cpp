@@ -309,8 +309,14 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
             const D2D1_RECT_F icon_rect =
                 D2D1::RectF(columns_[0].rect.left + 3.0f, top + (kRowHeight - 16.0f) * 0.5f,
                             columns_[0].rect.left + 19.0f, top + (kRowHeight + 16.0f) * 0.5f);
-            draw_icon(renderer, entry.is_directory ? Icon::Folder : Icon::File, icon_rect,
-                      entry.is_directory ? theme.accent : theme.text_secondary, 1.2f);
+            ID2D1Bitmap* shell_icon = shell_icons_.Get(renderer, entry.icon_index);
+            if (shell_icon != nullptr) {
+                target->DrawBitmap(shell_icon, icon_rect, 1.0f,
+                                   D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            } else {
+                draw_icon(renderer, entry.is_directory ? Icon::Folder : Icon::File, icon_rect,
+                          entry.is_directory ? theme.accent : theme.text_secondary, 1.2f);
+            }
 
             const float text_left = columns_[0].rect.left + 27.0f;
             const float name_right = columns_[0].rect.right - 6.0f;

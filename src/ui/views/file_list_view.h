@@ -2,6 +2,7 @@
 
 #include "core/filesystem/directory_listing.h"
 #include "ui/rendering/renderer.h"
+#include "ui/rendering/shell_icons.h"
 #include "ui/theme/theme.h"
 #include "ui/ui_geometry.h"
 
@@ -141,6 +142,7 @@ private:
     std::unordered_set<std::uint32_t> selected_;
     std::optional<std::uint32_t> focus_entry_;
     std::optional<std::uint32_t> anchor_entry_;
+    ShellIconCache shell_icons_;
     mutable std::vector<const core::FileEntry*> selected_cache_;
     mutable bool cache_dirty_ = true;
 
