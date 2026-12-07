@@ -35,6 +35,8 @@ add_library(unforgettable_core STATIC
     src/core/filesystem/format_utils.h
     src/core/filesystem/path_utils.cpp
     src/core/filesystem/path_utils.h
+    src/core/filesystem/rename_history.cpp
+    src/core/filesystem/rename_history.h
     src/core/navigation/navigation_history.cpp
     src/core/navigation/navigation_history.h
     src/core/storage/settings.cpp
@@ -183,6 +185,7 @@ if(UNFORGETTABLE_BUILD_TESTS)
         tests/unit/drop_tests.cpp
         tests/unit/settings_tests.cpp
         tests/unit/history_tests.cpp
+        tests/unit/rename_history_tests.cpp
         tests/unit/preview_tests.cpp
     )
     target_link_libraries(unforgettable_tests PRIVATE unforgettable_core)
