@@ -896,14 +896,36 @@ void MainWindow::update_tab_strip() {
 }
 
 void MainWindow::create_new_tab() {
-    if (tabs_.empty()) {
+    open_in_new_tab(current_path_.empty() ? resolve_initial_path() : current_path_);
+}
+
+void MainWindow::open_in_new_tab(const std::wstring& path) {
+    if (tabs_.empty() || path.empty()) {
         return;
     }
     store_active_tab();
 
     TabState tab;
-    tab.path = current_path_.empty() ? resolve_initial_path() : current_path_;
-    tab.history.Reset(tab.path);
+    tab.path = path;
+    tab.history.Reset(path);
+    tab.loader = std::make_unique<services::DirectoryLoader>(window_, kDirectoryMessage);
+    tabs_.push_back(std::move(tab));
+
+    active_tab_ = tabs_.size() - 1;
+    activate_tab(active_tab_, false);
+}
+
+void MainWindow::reopen_closed_tab() {
+    if (closed_tabs_.empty() || tabs_.empty()) {
+        return;
+    }
+    ClosedTab closed = std::move(closed_tabs_.back());
+    closed_tabs_.pop_back();
+    store_active_tab();
+
+    TabState tab;
+    tab.path = closed.path;
+    tab.history = std::move(closed.history);
     tab.loader = std::make_unique<services::DirectoryLoader>(window_, kDirectoryMessage);
     tabs_.push_back(std::move(tab));
 
@@ -980,6 +1002,10 @@ void MainWindow::close_tab(std::size_t index) {
     }
 
     store_active_tab();
+    if (closed_tabs_.size() >= 16) {
+        closed_tabs_.erase(closed_tabs_.begin());
+    }
+    closed_tabs_.push_back({ tabs_[index].path, tabs_[index].history });
     tabs_.erase(tabs_.begin() + static_cast<std::ptrdiff_t>(index));
 
     if (index < active_tab_) {
@@ -1632,6 +1658,14 @@ void MainWindow::handle_mouse_up(float x, float y) {
 void MainWindow::handle_middle_click(float x, float y) {
     if (tab_strip_.OnMiddleClick(x, y)) {
         invalidate_all();
+        return;
+    }
+    if (!ui::contains(file_list_.bounds(), x, y)) {
+        return;
+    }
+    const core::FileEntry* entry = file_list_.EntryAt(x, y);
+    if (entry != nullptr && entry->is_directory) {
+        open_in_new_tab(core::join_path(current_path_, entry->name));
     }
 }
 
@@ -1677,6 +1711,10 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
 
     if (key == VK_F5 || (modifiers.ctrl && key == 'R')) {
         refresh();
+        return;
+    }
+    if (modifiers.ctrl && modifiers.shift && key == 'T') {
+        reopen_closed_tab();
         return;
     }
     if (modifiers.ctrl && key == 'T') {

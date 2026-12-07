@@ -1187,6 +1187,20 @@ std::wstring FileListView::DropDestinationAt(float x, float y) const {
     return core::join_path(listing_->path, entry.name);
 }
 
+const core::FileEntry* FileListView::EntryAt(float x, float y) const {
+    if (!listing_ || !contains(list_rect_, x, y)) {
+        return nullptr;
+    }
+    if (MaxScroll() > 0.0f && x >= bounds_.right - kScrollbarHitWidth) {
+        return nullptr;
+    }
+    const int row = RowAt(x, y);
+    if (row < 0 || static_cast<std::size_t>(row) >= visible_entries_.size()) {
+        return nullptr;
+    }
+    return &(*listing_->entries)[visible_entries_[static_cast<std::size_t>(row)]];
+}
+
 bool FileListView::CanStartDrag(float x, float y) const {
     if (!listing_ || renaming_entry_ || !error_message_.empty()) {
         return false;

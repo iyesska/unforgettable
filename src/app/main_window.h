@@ -61,6 +61,11 @@ private:
         std::wstring pending_rename_name;
     };
 
+    struct ClosedTab {
+        std::wstring path;
+        core::NavigationHistory history;
+    };
+
     static constexpr UINT kDirectoryMessage = WM_APP + 1;
     static constexpr UINT kDirectoryChangedMessage = WM_APP + 2;
 
@@ -89,6 +94,8 @@ private:
     void refresh();
 
     void create_new_tab();
+    void open_in_new_tab(const std::wstring& path);
+    void reopen_closed_tab();
     void activate_tab(std::size_t index, bool save_current);
     void close_tab(std::size_t index);
     void switch_tab(int direction);
@@ -163,6 +170,7 @@ private:
     std::wstring settings_path_;
     std::wstring initial_path_;
     std::vector<TabState> tabs_;
+    std::vector<ClosedTab> closed_tabs_;
     std::size_t active_tab_ = 0;
     core::NavigationHistory history_;
     std::wstring current_path_;

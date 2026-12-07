@@ -65,6 +65,7 @@ public:
     bool OnChar(wchar_t character);
 
     [[nodiscard]] std::wstring DropDestinationAt(float x, float y) const;
+    [[nodiscard]] const core::FileEntry* EntryAt(float x, float y) const;
     [[nodiscard]] bool CanStartDrag(float x, float y) const;
 
     bool BeginRenameFocused();
