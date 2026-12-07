@@ -52,4 +52,15 @@ bool matches_filter(std::wstring_view name, std::wstring_view query) {
     return true;
 }
 
+bool matches_prefix(std::wstring_view name, std::wstring_view prefix) {
+    if (prefix.empty()) {
+        return true;
+    }
+    if (prefix.size() > name.size()) {
+        return false;
+    }
+    const int length = static_cast<int>(prefix.size());
+    return CompareStringOrdinal(name.data(), length, prefix.data(), length, TRUE) == CSTR_EQUAL;
+}
+
 } // namespace uf::core

@@ -6,6 +6,7 @@
 #include "ui/ui_geometry.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -75,6 +76,7 @@ public:
     [[nodiscard]] bool IsRenaming() const noexcept;
     [[nodiscard]] bool RenameContains(float x, float y) const;
     void SetCaretVisible(bool visible);
+    [[nodiscard]] bool IsTypeAheadActive() const noexcept;
     bool SelectEntryByName(std::wstring_view name);
 
     void ClearSelection();
@@ -111,6 +113,9 @@ private:
     void PaintScrollbar(Renderer& renderer, const Theme& theme);
     void PaintRenameEditor(Renderer& renderer, const Theme& theme);
     void ClearRenameState();
+    void TypeAhead(wchar_t character);
+    void TypeAheadBackspace();
+    void SelectTypeAheadMatch(std::size_t start_row);
     void RenameDeleteSelection();
     void RenameInsertText(std::wstring_view text);
     void RenameSetCaretFromX(float x);
@@ -157,6 +162,8 @@ private:
     std::size_t rename_anchor_ = 0;
     float rename_scroll_ = 0.0f;
     bool caret_visible_ = true;
+    std::wstring type_ahead_;
+    std::chrono::steady_clock::time_point type_ahead_time_{};
     float scroll_ = 0.0f;
     int hovered_row_ = -1;
     int hovered_header_ = -1;

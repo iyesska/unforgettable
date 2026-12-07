@@ -7,6 +7,7 @@
 #include "ui/rendering/icons.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <utility>
 
@@ -16,6 +17,7 @@ constexpr float kHorizontalPadding = 16.0f;
 constexpr float kScrollbarHitWidth = 14.0f;
 constexpr std::uint32_t kNoEntry = 0xFFFFFFFFU;
 constexpr std::size_t kNoRow = static_cast<std::size_t>(-1);
+constexpr auto kTypeAheadTimeout = std::chrono::milliseconds(900);
 }
 
 void FileListView::SetCallbacks(Callbacks callbacks) {
@@ -25,6 +27,7 @@ void FileListView::SetCallbacks(Callbacks callbacks) {
 void FileListView::SetListing(std::shared_ptr<const core::DirectoryListing> listing,
                               bool preserve_selection) {
     ClearRenameState();
+    type_ahead_.clear();
     std::unordered_set<std::wstring> selected_names;
     std::wstring focus_name;
     std::wstring anchor_name;
@@ -125,6 +128,7 @@ FileListView::Snapshot FileListView::TakeSnapshot() const {
 
 void FileListView::ApplySnapshot(Snapshot snapshot) {
     ClearRenameState();
+    type_ahead_.clear();
     listing_ = std::move(snapshot.listing);
     selected_.clear();
     focus_entry_.reset();
@@ -184,6 +188,7 @@ void FileListView::SetFilter(std::wstring filter) {
     }
     filter_ = std::move(filter);
     ClearRenameState();
+    type_ahead_.clear();
     selected_.clear();
     focus_entry_.reset();
     anchor_entry_.reset();
@@ -761,6 +766,15 @@ bool FileListView::OnKeyDown(UINT virtual_key, Modifiers modifiers) {
         return false;
     }
 
+    if (virtual_key == VK_BACK && !type_ahead_.empty()) {
+        TypeAheadBackspace();
+        return true;
+    }
+    if (virtual_key == VK_ESCAPE && !type_ahead_.empty()) {
+        type_ahead_.clear();
+        return true;
+    }
+
     switch (virtual_key) {
     case VK_DOWN:
         MoveFocus(1, modifiers.shift);
@@ -941,14 +955,78 @@ void FileListView::SetCaretVisible(bool visible) {
 }
 
 bool FileListView::OnChar(wchar_t character) {
-    if (!renaming_entry_) {
-        return false;
+    if (renaming_entry_) {
+        if (character >= 32 && character != 127) {
+            RenameInsertText(std::wstring_view(&character, 1));
+        }
+        caret_visible_ = true;
+        return true;
     }
     if (character >= 32 && character != 127) {
-        RenameInsertText(std::wstring_view(&character, 1));
+        TypeAhead(character);
+        return true;
     }
-    caret_visible_ = true;
-    return true;
+    return false;
+}
+
+bool FileListView::IsTypeAheadActive() const noexcept {
+    return !type_ahead_.empty();
+}
+
+void FileListView::TypeAhead(wchar_t character) {
+    if (!listing_ || visible_entries_.empty() || character < 32) {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (!type_ahead_.empty() && now - type_ahead_time_ > kTypeAheadTimeout) {
+        type_ahead_.clear();
+    }
+    type_ahead_time_ = now;
+
+    std::size_t start_row = 0;
+    const bool cycle = type_ahead_.size() == 1 && type_ahead_.front() == character;
+    if (cycle) {
+        if (focus_entry_) {
+            const std::size_t current = RowFromEntry(*focus_entry_);
+            if (current != kNoRow && current + 1 < visible_entries_.size()) {
+                start_row = current + 1;
+            }
+        }
+    } else {
+        type_ahead_.push_back(character);
+    }
+    SelectTypeAheadMatch(start_row);
+}
+
+void FileListView::TypeAheadBackspace() {
+    if (type_ahead_.empty()) {
+        return;
+    }
+    type_ahead_.pop_back();
+    type_ahead_time_ = std::chrono::steady_clock::now();
+    if (!type_ahead_.empty()) {
+        SelectTypeAheadMatch(0);
+    }
+}
+
+void FileListView::SelectTypeAheadMatch(std::size_t start_row) {
+    if (!listing_ || type_ahead_.empty() || visible_entries_.empty()) {
+        return;
+    }
+    const std::size_t count = visible_entries_.size();
+    start_row %= count;
+    for (std::size_t step = 0; step < count; ++step) {
+        const std::size_t row = (start_row + step) % count;
+        const std::uint32_t entry_index = visible_entries_[row];
+        const std::wstring& name = (*listing_->entries)[entry_index].name;
+        if (!core::matches_prefix(name, type_ahead_)) {
+            continue;
+        }
+        SelectSingle(entry_index);
+        EnsureRowVisible(row);
+        NotifySelectionChanged();
+        return;
+    }
 }
 
 void FileListView::ClearRenameState() {

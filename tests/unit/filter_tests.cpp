@@ -3,6 +3,7 @@
 #include "test_framework.h"
 
 using uf::core::matches_filter;
+using uf::core::matches_prefix;
 
 UF_TEST(filter_empty_query_matches_everything) {
     UF_CHECK(matches_filter(L"anything.txt", L""));
@@ -38,4 +39,13 @@ UF_TEST(filter_matches_names_with_spaces) {
 UF_TEST(filter_does_not_match_across_name_boundaries) {
     UF_CHECK(!matches_filter(L"alpha.txt", L"alpha missing"));
     UF_CHECK(!matches_filter(L"beta.txt", L"alpha beta"));
+}
+
+UF_TEST(prefix_matches_from_the_start) {
+    UF_CHECK(matches_prefix(L"toolbar.cpp", L"to"));
+    UF_CHECK(matches_prefix(L"toolbar.cpp", L"TOOLBAR.CPP"));
+    UF_CHECK(matches_prefix(L"toolbar.cpp", L""));
+    UF_CHECK(!matches_prefix(L"toolbar.cpp", L"bar"));
+    UF_CHECK(!matches_prefix(L"toolbar.cpp", L"toolbars"));
+    UF_CHECK(!matches_prefix(L"", L"a"));
 }

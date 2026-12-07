@@ -1838,6 +1838,10 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         return;
     }
     if (key == VK_BACK) {
+        if (file_list_.IsTypeAheadActive() && file_list_.OnKeyDown(key, modifiers)) {
+            invalidate_all();
+            return;
+        }
         go_up();
         return;
     }
@@ -2340,7 +2344,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         if (initialized_ && toolbar_.IsEditing()) {
             toolbar_.OnChar(static_cast<wchar_t>(wparam));
             invalidate_all();
-        } else if (initialized_ && file_list_.IsRenaming()) {
+        } else if (initialized_ && focus_ == FocusArea::List && !popup_.visible()) {
             if (file_list_.OnChar(static_cast<wchar_t>(wparam))) {
                 invalidate_all();
             }

@@ -9,4 +9,7 @@ namespace uf::core {
 /// whitespace-only query matches everything.
 [[nodiscard]] bool matches_filter(std::wstring_view name, std::wstring_view query);
 
+/// Case-insensitive prefix test used by type-ahead selection.
+[[nodiscard]] bool matches_prefix(std::wstring_view name, std::wstring_view prefix);
+
 } // namespace uf::core
