@@ -22,6 +22,7 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 - **Real, asynchronous filesystem access.** Directory enumeration and sorting run on a worker thread; the UI thread never touches the disk. Large folders stay responsive (5,000 entries load in about 2 ms of core work).
 - **Navigation** with a real history: back, forward, up, breadcrumb segments, and an editable path field that accepts environment variables (`%TEMP%`), quotes, forward slashes and extended-length paths.
 - **Tabs** for keeping several folders open in one window. Each tab owns its history, listing, selection and scroll position, so switching away and back restores exactly where you were. Tabs persist across restarts. Create a tab with `+`, `Ctrl`+`T` or a double-click on empty tab-strip space; close it with the tab button, a middle-click or `Ctrl`+`W`. `Ctrl`+`Shift`+`T` reopens the most recently closed tab.
+- **Multiple windows** with `Ctrl`+`N` or “Open in new window”. Each window is an independent process with its own tabs, split view, history and background operations, so a slow folder or a file dialog never freezes the others, and files can be dragged between windows with the same OLE drag and drop used everywhere else. Secondary windows open at the current folder, never write the settings file and leave the primary session untouched.
 - **Split view** with two independent panes. Toggle it from the toolbar button, the folder menu or `Ctrl`+`Shift`+`E`; press `F6` to move focus between panes. Each pane keeps its own folder, history, sort, filter, selection and column widths, and every file action applies to the focused pane. Drag the divider to resize the panes.
 - **File management** through Windows `IFileOperation`: copy, cut, paste, rename inline and delete with native progress and error reporting. Deletions go to the Recycle Bin by default; permanent deletion requires an explicit confirmation. Copying into the same folder generates Explorer-style `- Copy` names.
 - **Batch rename**: select several items, press `F2` and type a base name. Items become `Base (1).ext`, `Base (2).ext` and so on in list order, each keeping its own extension. Existing names are skipped and every generated name is validated before the first rename runs.
@@ -59,6 +60,7 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 | `Ctrl`+`Shift`+`N` | Create a new folder and rename it inline |
 | `F5` or `Ctrl`+`R` | Refresh the current folder |
 | `Ctrl`+`T` | Open a new tab in the current folder |
+| `Ctrl`+`N` | Open a new window at the current folder |
 | `Ctrl`+`W` | Close the active tab |
 | `Ctrl`+`Shift`+`E` | Toggle split view |
 | `F6` | Move focus between split panes |
@@ -183,7 +185,7 @@ or directly:
 .\build\release\bin\unforgettable-tests.exe
 ```
 
-The suite currently has **80 cases** and passes. UI behavior - window chrome, themes, menus, path editing, keyboard navigation, inline rename, batch rename, rename undo and redo, new folder, copy/cut/paste, Recycle Bin, permanent deletion, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, Quick Look previews, tab creation, switching, session restoration and closing, and split view - was verified manually on a disposable folder. There is no automated UI test harness yet.
+The suite currently has **80 cases** and passes. UI behavior - window chrome, themes, menus, path editing, keyboard navigation, inline rename, batch rename, rename undo and redo, new folder, copy/cut/paste, Recycle Bin, permanent deletion, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, Quick Look previews, tab creation, switching, session restoration and closing, split view, and opening and closing multiple windows - was verified manually on a disposable folder. There is no automated UI test harness yet.
 
 ## Scope and limitations
 
@@ -195,7 +197,7 @@ Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of e
 - No search, indexing, thumbnails or previews.
 - No custom handling for network shares, cloud placeholders or removable-media events; drives come from Windows, and enumeration reports real errors when a location is unavailable.
 - English-only interface. Windows error codes are mapped to English text rather than the system language.
-- A single window with tabs. Settings are per user. The app never requests elevation.
+- Windows open as independent processes with tabs. Settings are per user and shared between windows; secondary windows never replace the primary session or write the settings file. The app never requests elevation.
 - x64 is built and tested. ARM64 is kept in scope but has not been validated.
 - A very long path is passed to Win32 with the `\\?\` prefix internally; behavior still depends on what the filesystem and Windows components accept.
 

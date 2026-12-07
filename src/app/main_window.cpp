@@ -80,6 +80,7 @@ constexpr int kCommandBackgroundUnfavorite = 2107;
 constexpr int kCommandBackgroundNewTextFile = 2108;
 constexpr int kCommandBackgroundOpenTab = 2109;
 constexpr int kCommandBackgroundSplit = 2110;
+constexpr int kCommandBackgroundNewWindow = 2111;
 
 constexpr int kCommandSidebarOpenTab = 2201;
 constexpr int kCommandSidebarFavorite = 2202;
@@ -181,9 +182,10 @@ MainWindow::~MainWindow() {
 }
 
 bool MainWindow::Create(HINSTANCE instance, std::wstring initial_path, int show_command,
-                        std::wstring& error) {
+                        bool child_window, std::wstring& error) {
     instance_ = instance;
     initial_path_ = std::move(initial_path);
+    persist_session_ = !child_window;
     settings_path_ = core::default_settings_path();
     settings_ = core::load_settings(settings_path_);
     sort_ = settings_.sort;
@@ -1477,6 +1479,39 @@ void MainWindow::create_new_tab() {
     open_in_new_tab(path.empty() ? resolve_initial_path() : path);
 }
 
+void MainWindow::open_new_window(const std::wstring& folder) {
+    std::wstring executable(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD length = GetModuleFileNameW(nullptr, executable.data(),
+                                                static_cast<DWORD>(executable.size()));
+        if (length == 0) {
+            show_status_message(L"A new window could not be opened.");
+            return;
+        }
+        if (length < executable.size()) {
+            executable.resize(length);
+            break;
+        }
+        executable.resize(executable.size() * 2);
+    }
+
+    std::wstring command_line = L"\"" + executable + L"\" --child";
+    if (!folder.empty()) {
+        command_line += L" \"" + folder + L"\"";
+    }
+
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (CreateProcessW(executable.c_str(), command_line.data(), nullptr, nullptr, FALSE, 0,
+                       nullptr, nullptr, &startup, &process) == FALSE) {
+        show_status_message(L"A new window could not be opened.");
+        return;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+}
+
 void MainWindow::open_in_new_tab(const std::wstring& path) {
     if (tabs_.empty() || path.empty()) {
         return;
@@ -2418,6 +2453,8 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
                       false, false, false });
     items.push_back({ kCommandBackgroundOpenTab, L"Open in new tab", L"", Icon::External, false,
                       true, false, false, false });
+    items.push_back({ kCommandBackgroundNewWindow, L"Open in new window", L"Ctrl+N",
+                      Icon::External, false, true, false, false, false });
     items.push_back({ kCommandBackgroundSplit,
                       split_visible_ ? L"Close split view" : L"Split view", L"Ctrl+Shift+E",
                       Icon::Split, split_visible_, true, false, false, false });
@@ -2602,6 +2639,11 @@ void MainWindow::handle_command(int command) {
             open_in_new_tab(context_base_path_);
         }
         break;
+    case kCommandBackgroundNewWindow:
+        if (!context_base_path_.empty()) {
+            open_new_window(context_base_path_);
+        }
+        break;
     case kCommandBackgroundSplit:
         toggle_split();
         break;
@@ -2642,7 +2684,7 @@ void MainWindow::handle_command(int command) {
 }
 
 void MainWindow::save_settings() {
-    if (settings_path_.empty()) {
+    if (settings_path_.empty() || !persist_session_) {
         return;
     }
     if (window_ != nullptr && IsWindow(window_) != FALSE) {
@@ -3027,6 +3069,10 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
     }
     if (modifiers.ctrl && modifiers.shift && key == 'N') {
         create_folder(focused_pane());
+        return;
+    }
+    if (modifiers.ctrl && !modifiers.shift && key == 'N') {
+        open_new_window(path_for(focused_pane()));
         return;
     }
     if (key == VK_F2) {

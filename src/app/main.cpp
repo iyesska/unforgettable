@@ -19,18 +19,27 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
     const bool ole_initialized = SUCCEEDED(ole_result);
 
     std::wstring initial_path;
+    bool child_window = false;
     int argument_count = 0;
     LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argument_count);
     if (arguments != nullptr) {
-        if (argument_count > 1 && arguments[1] != nullptr) {
-            initial_path = arguments[1];
+        for (int index = 1; index < argument_count; ++index) {
+            if (arguments[index] == nullptr) {
+                continue;
+            }
+            const std::wstring argument = arguments[index];
+            if (argument == L"--child") {
+                child_window = true;
+            } else if (initial_path.empty()) {
+                initial_path = argument;
+            }
         }
         LocalFree(arguments);
     }
 
     uf::app::MainWindow window;
     std::wstring error;
-    if (!window.Create(instance, std::move(initial_path), show_command, error)) {
+    if (!window.Create(instance, std::move(initial_path), show_command, child_window, error)) {
         MessageBoxW(nullptr, error.empty() ? L"Unforgettable could not start." : error.c_str(),
                     L"Unforgettable", MB_OK | MB_ICONERROR);
         if (ole_initialized) {

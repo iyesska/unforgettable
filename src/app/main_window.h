@@ -39,7 +39,7 @@ public:
     MainWindow& operator=(const MainWindow&) = delete;
 
     bool Create(HINSTANCE instance, std::wstring initial_path, int show_command,
-                std::wstring& error);
+                bool child_window, std::wstring& error);
     int Run();
 
     static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
@@ -136,6 +136,7 @@ private:
     [[nodiscard]] bool loading_for(Pane pane) const;
 
     void create_new_tab();
+    void open_new_window(const std::wstring& folder);
     void open_in_new_tab(const std::wstring& path);
     void reopen_closed_tab();
     void activate_tab(std::size_t index, bool save_current);
@@ -222,6 +223,7 @@ private:
 
     core::AppSettings settings_;
     std::wstring settings_path_;
+    bool persist_session_ = true;
     std::wstring initial_path_;
     std::vector<TabState> tabs_;
     std::vector<ClosedTab> closed_tabs_;
