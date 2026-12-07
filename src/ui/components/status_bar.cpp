@@ -67,10 +67,11 @@ void StatusBar::Paint(Renderer& renderer, const Theme& theme, const StatusInfo& 
     const float right_width =
         right_text.empty() ? 0.0f
                            : renderer.measure_text(right_text, 10.5f, DWRITE_FONT_WEIGHT_MEDIUM);
-    const float right_left = std::max(bounds_.left + 120.0f, bounds_.right - 16.0f - right_width);
+    const float right_left =
+        std::max(bounds_.left + 120.0f, bounds_.right - 20.0f - right_width - 2.0f);
     if (!right_text.empty()) {
         renderer.draw_text(right_text,
-                           D2D1::RectF(right_left, bounds_.top, bounds_.right - 16.0f,
+                           D2D1::RectF(right_left, bounds_.top, bounds_.right - 12.0f,
                                        bounds_.bottom),
                            10.5f, DWRITE_FONT_WEIGHT_MEDIUM, theme.text_muted,
                            DWRITE_TEXT_ALIGNMENT_TRAILING);
