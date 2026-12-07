@@ -20,6 +20,8 @@ UF_TEST(settings_roundtrip) {
     original.window_width_dip = 1280;
     original.window_height_dip = 800;
     original.maximized = true;
+    original.open_tabs = { L"C:\\Windows", L"C:\\Users", L"D:\\Projects" };
+    original.active_tab = 2;
 
     UF_REQUIRE(save_settings(path, original));
     const AppSettings loaded = load_settings(path);
@@ -33,6 +35,11 @@ UF_TEST(settings_roundtrip) {
     UF_CHECK(loaded.window_width_dip == 1280);
     UF_CHECK(loaded.window_height_dip == 800);
     UF_CHECK(loaded.maximized);
+    UF_REQUIRE(loaded.open_tabs.size() == 3);
+    UF_CHECK(loaded.open_tabs[0] == L"C:\\Windows");
+    UF_CHECK(loaded.open_tabs[1] == L"C:\\Users");
+    UF_CHECK(loaded.open_tabs[2] == L"D:\\Projects");
+    UF_CHECK(loaded.active_tab == 2);
 }
 
 UF_TEST(settings_missing_file_returns_defaults) {

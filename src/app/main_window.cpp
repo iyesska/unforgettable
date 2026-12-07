@@ -268,17 +268,45 @@ bool MainWindow::initialize(std::wstring& error) {
     metrics_.Sample();
     layout();
 
-    TabState initial;
-    initial.loader = std::make_unique<services::DirectoryLoader>(window_, kDirectoryMessage);
-    tabs_.push_back(std::move(initial));
+    std::vector<std::wstring> initial_paths;
+    if (!initial_path_.empty()) {
+        initial_paths.push_back(resolve_initial_path());
+    } else if (!settings_.open_tabs.empty()) {
+        initial_paths = settings_.open_tabs;
+    } else {
+        initial_paths.push_back(resolve_initial_path());
+    }
+
+    tabs_.clear();
+    for (const std::wstring& path : initial_paths) {
+        if (path.empty()) {
+            continue;
+        }
+        TabState tab;
+        tab.path = path;
+        tab.history.Reset(path);
+        tab.loader = std::make_unique<services::DirectoryLoader>(window_, kDirectoryMessage);
+        tabs_.push_back(std::move(tab));
+    }
+    if (tabs_.empty()) {
+        TabState tab;
+        tab.path = resolve_initial_path();
+        tab.history.Reset(tab.path);
+        tab.loader = std::make_unique<services::DirectoryLoader>(window_, kDirectoryMessage);
+        tabs_.push_back(std::move(tab));
+    }
+
     watcher_ = std::make_unique<services::DirectoryWatcher>(window_, kDirectoryChangedMessage);
     active_tab_ = 0;
+    const std::size_t restored_active =
+        std::min(static_cast<std::size_t>(std::max(0, settings_.active_tab)),
+                 tabs_.size() - 1);
     initialized_ = true;
 
     SetTimer(window_, kCaretTimerId, kCaretIntervalMs, nullptr);
     SetTimer(window_, kMetricsTimerId, kMetricsIntervalMs, nullptr);
 
-    navigate_to(resolve_initial_path(), false);
+    activate_tab(restored_active, false);
     return true;
 }
 
@@ -1574,6 +1602,19 @@ void MainWindow::save_settings() {
     }
     settings_.sort = sort_;
     settings_.last_path = current_path_;
+    settings_.open_tabs.clear();
+    int active_tab = 0;
+    for (std::size_t index = 0; index < tabs_.size() && index < 32; ++index) {
+        std::wstring path = index == active_tab_ ? current_path_ : tabs_[index].path;
+        if (path.empty()) {
+            continue;
+        }
+        if (index == active_tab_) {
+            active_tab = static_cast<int>(settings_.open_tabs.size());
+        }
+        settings_.open_tabs.push_back(std::move(path));
+    }
+    settings_.active_tab = active_tab;
     core::save_settings(settings_path_, settings_);
 }
 

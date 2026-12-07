@@ -4,6 +4,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace uf::core {
 
@@ -22,6 +23,8 @@ struct AppSettings {
     bool show_system = false;
     SortSpec sort{};
     std::wstring last_path;
+    std::vector<std::wstring> open_tabs;
+    int active_tab = 0;
     int window_width_dip = 0;
     int window_height_dip = 0;
     bool maximized = false;

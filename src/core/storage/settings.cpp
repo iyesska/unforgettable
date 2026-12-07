@@ -136,6 +136,16 @@ AppSettings load_settings(const std::wstring& path) {
     }
 
     settings.last_path = read_string(path, L"last_path", L"");
+    const int tab_count = std::clamp(read_int(path, L"tab_count", 0), 0, 32);
+    settings.open_tabs.reserve(static_cast<std::size_t>(tab_count));
+    for (int index = 0; index < tab_count; ++index) {
+        const std::wstring tab_key = L"tab_" + std::to_wstring(index);
+        std::wstring tab_path = read_string(path, tab_key.c_str(), L"");
+        if (!tab_path.empty()) {
+            settings.open_tabs.push_back(std::move(tab_path));
+        }
+    }
+    settings.active_tab = std::max(0, read_int(path, L"active_tab", 0));
     settings.window_width_dip = std::max(0, read_int(path, L"window_width", 0));
     settings.window_height_dip = std::max(0, read_int(path, L"window_height", 0));
     settings.maximized = read_bool(path, L"maximized", false);
@@ -162,6 +172,12 @@ bool save_settings(const std::wstring& path, const AppSettings& settings) {
     write_value(path, L"sort_ascending", settings.sort.ascending ? L"1" : L"0");
     write_value(path, L"folders_first", settings.sort.folders_first ? L"1" : L"0");
     write_value(path, L"last_path", settings.last_path);
+    write_value(path, L"tab_count", std::to_wstring(settings.open_tabs.size()));
+    for (std::size_t index = 0; index < settings.open_tabs.size(); ++index) {
+        const std::wstring tab_key = L"tab_" + std::to_wstring(index);
+        write_value(path, tab_key.c_str(), settings.open_tabs[index]);
+    }
+    write_value(path, L"active_tab", std::to_wstring(settings.active_tab));
     write_value(path, L"window_width", std::to_wstring(settings.window_width_dip));
     write_value(path, L"window_height", std::to_wstring(settings.window_height_dip));
     write_value(path, L"maximized", settings.maximized ? L"1" : L"0");
