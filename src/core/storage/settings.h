@@ -2,6 +2,7 @@
 
 #include "core/filesystem/directory_listing.h"
 
+#include <array>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,6 +18,14 @@ enum class ThemeMode {
 std::wstring_view theme_mode_id(ThemeMode mode);
 bool theme_mode_from_id(std::wstring_view id, ThemeMode& out);
 
+/// Column widths remembered for one folder, in device-independent pixels.
+struct FolderView {
+    std::wstring path;
+    std::array<int, 4> column_widths{ 0, 0, 0, 0 };
+
+    [[nodiscard]] bool operator==(const FolderView&) const = default;
+};
+
 struct AppSettings {
     ThemeMode theme = ThemeMode::System;
     bool show_hidden = false;
@@ -25,6 +34,7 @@ struct AppSettings {
     std::wstring last_path;
     std::vector<std::wstring> open_tabs;
     int active_tab = 0;
+    std::vector<FolderView> folder_views;
     int window_width_dip = 0;
     int window_height_dip = 0;
     bool maximized = false;

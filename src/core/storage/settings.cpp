@@ -10,6 +10,8 @@ namespace uf::core {
 namespace {
 
 constexpr wchar_t kSection[] = L"general";
+constexpr int kMaxFolderViews = 64;
+constexpr int kMaxColumnWidth = 4096;
 
 std::wstring executable_directory() {
     std::wstring buffer(1024, L'\0');
@@ -53,6 +55,49 @@ void write_value(const std::wstring& path, const wchar_t* key, const std::wstrin
 
 void write_value(const std::wstring& path, const wchar_t* key, const wchar_t* value) {
     WritePrivateProfileStringW(kSection, key, value, path.c_str());
+}
+
+std::wstring format_column_widths(const std::array<int, 4>& widths) {
+    std::wstring value;
+    for (std::size_t index = 0; index < widths.size(); ++index) {
+        if (index != 0) {
+            value.push_back(L',');
+        }
+        value += std::to_wstring(std::clamp(widths[index], 0, kMaxColumnWidth));
+    }
+    return value;
+}
+
+std::array<int, 4> parse_column_widths(std::wstring_view value) {
+    std::array<int, 4> widths{ 0, 0, 0, 0 };
+    std::size_t part = 0;
+    std::size_t start = 0;
+    while (part < widths.size() && start <= value.size()) {
+        const std::size_t comma = value.find(L',', start);
+        const std::size_t end = comma == std::wstring_view::npos ? value.size() : comma;
+        const std::wstring_view token = value.substr(start, end - start);
+        int parsed = 0;
+        bool valid = !token.empty();
+        for (const wchar_t character : token) {
+            if (character < L'0' || character > L'9') {
+                valid = false;
+                break;
+            }
+            parsed = parsed * 10 + static_cast<int>(character - L'0');
+            if (parsed > kMaxColumnWidth) {
+                parsed = kMaxColumnWidth;
+            }
+        }
+        if (valid) {
+            widths[part] = parsed;
+        }
+        ++part;
+        if (comma == std::wstring_view::npos) {
+            break;
+        }
+        start = comma + 1;
+    }
+    return widths;
 }
 
 } // namespace
@@ -146,6 +191,23 @@ AppSettings load_settings(const std::wstring& path) {
         }
     }
     settings.active_tab = std::max(0, read_int(path, L"active_tab", 0));
+
+    const int view_count =
+        std::clamp(read_int(path, L"view_count", 0), 0, kMaxFolderViews);
+    settings.folder_views.reserve(static_cast<std::size_t>(view_count));
+    for (int index = 0; index < view_count; ++index) {
+        const std::wstring prefix = L"view_" + std::to_wstring(index);
+        std::wstring view_path = read_string(path, (prefix + L"_path").c_str(), L"");
+        if (view_path.empty()) {
+            continue;
+        }
+        FolderView view;
+        view.path = std::move(view_path);
+        view.column_widths =
+            parse_column_widths(read_string(path, (prefix + L"_widths").c_str(), L""));
+        settings.folder_views.push_back(std::move(view));
+    }
+
     settings.window_width_dip = std::max(0, read_int(path, L"window_width", 0));
     settings.window_height_dip = std::max(0, read_int(path, L"window_height", 0));
     settings.maximized = read_bool(path, L"maximized", false);
@@ -178,6 +240,15 @@ bool save_settings(const std::wstring& path, const AppSettings& settings) {
         write_value(path, tab_key.c_str(), settings.open_tabs[index]);
     }
     write_value(path, L"active_tab", std::to_wstring(settings.active_tab));
+    const std::size_t view_count =
+        std::min<std::size_t>(settings.folder_views.size(), kMaxFolderViews);
+    write_value(path, L"view_count", std::to_wstring(view_count));
+    for (std::size_t index = 0; index < view_count; ++index) {
+        const std::wstring prefix = L"view_" + std::to_wstring(index);
+        write_value(path, (prefix + L"_path").c_str(), settings.folder_views[index].path);
+        write_value(path, (prefix + L"_widths").c_str(),
+                    format_column_widths(settings.folder_views[index].column_widths));
+    }
     write_value(path, L"window_width", std::to_wstring(settings.window_width_dip));
     write_value(path, L"window_height", std::to_wstring(settings.window_height_dip));
     write_value(path, L"maximized", settings.maximized ? L"1" : L"0");

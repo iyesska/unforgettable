@@ -86,6 +86,8 @@ private:
     [[nodiscard]] bool use_light_theme() const;
 
     void navigate_to(std::wstring path, bool add_history);
+    void apply_folder_view(const std::wstring& path);
+    void remember_folder_view(const ui::FileListView::ColumnWidths& widths);
     void start_load(bool keep_listing);
     void on_directory_result();
     void go_back();

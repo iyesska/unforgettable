@@ -19,6 +19,8 @@ namespace uf::ui {
 
 class FileListView {
 public:
+    using ColumnWidths = std::array<float, 4>;
+
     struct Callbacks {
         std::function<void(const core::FileEntry&)> open_entry;
         std::function<void(const std::vector<const core::FileEntry*>&)> context_menu;
@@ -26,6 +28,9 @@ public:
         std::function<void()> retry;
         std::function<void()> selection_changed;
         std::function<void(const core::FileEntry&, const std::wstring&)> rename_committed;
+        /// Fired after a column divider drag, with the widths that should be
+        /// remembered for the current folder. Zero means "automatic".
+        std::function<void(const ColumnWidths&)> column_widths_changed;
     };
 
     /// Complete per-tab view state, including the loaded listing and the
@@ -38,6 +43,7 @@ public:
         std::wstring anchor_name;
         std::wstring error;
         std::wstring filter;
+        ColumnWidths column_widths{};
         float scroll = 0.0f;
         bool loading = false;
     };
@@ -50,6 +56,11 @@ public:
     void SetFilter(std::wstring filter);
     [[nodiscard]] std::wstring_view filter() const noexcept;
     [[nodiscard]] std::size_t visible_count() const noexcept;
+    [[nodiscard]] ColumnWidths column_widths() const noexcept;
+    void SetColumnWidths(ColumnWidths widths);
+    void ResetColumnWidths();
+    /// True when the pointer is over a divider between two column headers.
+    [[nodiscard]] bool WantsResizeCursor(float x, float y) const;
     void SetLoading(bool loading);
     void SetError(std::wstring message);
     void SetDropDestination(const std::wstring& destination);
@@ -100,6 +111,10 @@ private:
 
     void RebuildColumns();
     void RebuildVisibleRows();
+    [[nodiscard]] ColumnWidths ResolvedColumnWidths() const;
+    [[nodiscard]] int DividerAt(float x, float y) const;
+    [[nodiscard]] int LastVisibleColumn() const;
+    void UpdateColumnResize(float x);
     void ClampScroll();
     void NotifySelectionChanged();
     void SelectSingle(std::uint32_t entry_index);
@@ -152,6 +167,12 @@ private:
         { core::SortKey::Size, L"Size", {}, false, DWRITE_TEXT_ALIGNMENT_TRAILING },
         { core::SortKey::DateModified, L"Date modified", {}, false, DWRITE_TEXT_ALIGNMENT_LEADING },
     } };
+
+    ColumnWidths column_widths_{};
+    ColumnWidths resize_origin_widths_{};
+    float resize_origin_x_ = 0.0f;
+    int resizing_column_ = -1;
+    int hovered_divider_ = -1;
 
     bool loading_ = false;
     std::wstring error_message_;

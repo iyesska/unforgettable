@@ -42,6 +42,41 @@ UF_TEST(settings_roundtrip) {
     UF_CHECK(loaded.active_tab == 2);
 }
 
+UF_TEST(settings_folder_views_roundtrip) {
+    TempDirectory temp;
+    const std::wstring path = temp.child(L"settings.ini");
+
+    AppSettings original;
+    original.folder_views = {
+        { L"C:\\Windows", { 320, 140, 90, 168 } },
+        { L"C:\\Users\\Me", { 260, 120, 80, 150 } },
+    };
+
+    UF_REQUIRE(save_settings(path, original));
+    const AppSettings loaded = load_settings(path);
+
+    UF_REQUIRE(loaded.folder_views.size() == 2);
+    UF_CHECK(loaded.folder_views[0].path == L"C:\\Windows");
+    UF_CHECK((loaded.folder_views[0].column_widths == std::array<int, 4>{ 320, 140, 90, 168 }));
+    UF_CHECK(loaded.folder_views[1].path == L"C:\\Users\\Me");
+    UF_CHECK((loaded.folder_views[1].column_widths == std::array<int, 4>{ 260, 120, 80, 150 }));
+}
+
+UF_TEST(settings_folder_views_reject_bad_widths) {
+    TempDirectory temp;
+    const std::wstring path = temp.child(L"settings.ini");
+
+    AppSettings original;
+    original.folder_views = { { L"C:\\Temp", { 300, 140, 86, 168 } } };
+    UF_REQUIRE(save_settings(path, original));
+
+    WritePrivateProfileStringW(L"general", L"view_0_widths", L"wide,120,80,99999", path.c_str());
+    const AppSettings loaded = load_settings(path);
+
+    UF_REQUIRE(loaded.folder_views.size() == 1);
+    UF_CHECK((loaded.folder_views[0].column_widths == std::array<int, 4>{ 0, 120, 80, 4096 }));
+}
+
 UF_TEST(settings_missing_file_returns_defaults) {
     TempDirectory temp;
     const AppSettings settings = load_settings(temp.child(L"absent.ini"));

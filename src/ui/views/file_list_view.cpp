@@ -15,9 +15,23 @@ namespace uf::ui {
 namespace {
 constexpr float kHorizontalPadding = 16.0f;
 constexpr float kScrollbarHitWidth = 14.0f;
+constexpr float kDividerHitHalfWidth = 5.0f;
 constexpr std::uint32_t kNoEntry = 0xFFFFFFFFU;
 constexpr std::size_t kNoRow = static_cast<std::size_t>(-1);
 constexpr auto kTypeAheadTimeout = std::chrono::milliseconds(900);
+
+float minimum_column_width(std::size_t index) {
+    switch (index) {
+    case 0:
+        return 120.0f;
+    case 1:
+        return 70.0f;
+    case 2:
+        return 56.0f;
+    default:
+        return 100.0f;
+    }
+}
 }
 
 void FileListView::SetCallbacks(Callbacks callbacks) {
@@ -106,6 +120,7 @@ FileListView::Snapshot FileListView::TakeSnapshot() const {
     snapshot.listing = listing_;
     snapshot.error = error_message_;
     snapshot.filter = filter_;
+    snapshot.column_widths = column_widths_;
     snapshot.scroll = scroll_;
     snapshot.loading = loading_;
     if (!listing_) {
@@ -139,7 +154,9 @@ void FileListView::ApplySnapshot(Snapshot snapshot) {
     drop_background_ = false;
     error_message_ = std::move(snapshot.error);
     filter_ = std::move(snapshot.filter);
+    column_widths_ = snapshot.column_widths;
     loading_ = snapshot.loading;
+    RebuildColumns();
 
     if (listing_) {
         RebuildVisibleRows();
@@ -210,6 +227,45 @@ std::size_t FileListView::visible_count() const noexcept {
     return visible_entries_.size();
 }
 
+FileListView::ColumnWidths FileListView::column_widths() const noexcept {
+    return column_widths_;
+}
+
+void FileListView::SetColumnWidths(ColumnWidths widths) {
+    ColumnWidths sanitized{};
+    for (std::size_t index = 0; index < widths.size(); ++index) {
+        if (widths[index] > 0.0f) {
+            sanitized[index] = std::clamp(widths[index], minimum_column_width(index), 4096.0f);
+        }
+    }
+    column_widths_ = sanitized;
+    RebuildColumns();
+}
+
+void FileListView::ResetColumnWidths() {
+    column_widths_ = {};
+    RebuildColumns();
+}
+
+bool FileListView::WantsResizeCursor(float x, float y) const {
+    return DividerAt(x, y) >= 0;
+}
+
+FileListView::ColumnWidths FileListView::ResolvedColumnWidths() const {
+    ColumnWidths widths = column_widths_;
+    for (std::size_t index = 0; index < columns_.size(); ++index) {
+        if (columns_[index].visible) {
+            widths[index] = rect_width(columns_[index].rect);
+        } else if (widths[index] <= 0.0f) {
+            widths[index] = index == 1 ? 140.0f : index == 2 ? 86.0f : 168.0f;
+        }
+    }
+    if (widths[0] <= 0.0f) {
+        widths[0] = 280.0f;
+    }
+    return widths;
+}
+
 void FileListView::Layout(D2D1_RECT_F bounds) {
     bounds_ = bounds;
     RebuildColumns();
@@ -225,10 +281,50 @@ void FileListView::RebuildColumns() {
     const bool show_type = available >= 760.0f;
     const bool show_date = available >= 540.0f;
 
-    const float type_width = show_type ? 140.0f : 0.0f;
-    const float size_width = available >= 420.0f ? 86.0f : 64.0f;
-    const float date_width = show_date ? 168.0f : 0.0f;
-    const float name_width = std::max(100.0f, available - type_width - size_width - date_width);
+    float type_width =
+        show_type ? (column_widths_[1] > 0.0f ? column_widths_[1] : 140.0f) : 0.0f;
+    float size_width =
+        column_widths_[2] > 0.0f ? column_widths_[2] : (available >= 420.0f ? 86.0f : 64.0f);
+    float date_width =
+        show_date ? (column_widths_[3] > 0.0f ? column_widths_[3] : 168.0f) : 0.0f;
+    float name_width = column_widths_[0] > 0.0f
+                           ? column_widths_[0]
+                           : std::max(100.0f, available - type_width - size_width - date_width);
+
+    // Keep the header spanning the full list: the last visible column absorbs
+    // spare space, and the name column yields first when a window shrinks.
+    float total = name_width + type_width + size_width + date_width;
+    if (total < available) {
+        const float extra = available - total;
+        if (show_date) {
+            date_width += extra;
+        } else if (show_type) {
+            type_width += extra;
+        } else {
+            name_width += extra;
+        }
+    } else if (total > available) {
+        float excess = total - available;
+        const float name_shrink =
+            std::min(excess, std::max(0.0f, name_width - minimum_column_width(0)));
+        name_width -= name_shrink;
+        excess -= name_shrink;
+        if (excess > 0.0f && show_date) {
+            const float shrink =
+                std::min(excess, std::max(0.0f, date_width - minimum_column_width(3)));
+            date_width -= shrink;
+            excess -= shrink;
+        }
+        if (excess > 0.0f && show_type) {
+            const float shrink =
+                std::min(excess, std::max(0.0f, type_width - minimum_column_width(1)));
+            type_width -= shrink;
+            excess -= shrink;
+        }
+        if (excess > 0.0f) {
+            size_width = std::max(minimum_column_width(2), size_width - excess);
+        }
+    }
 
     float x = content_left;
     columns_[0].rect = D2D1::RectF(x, bounds_.top, x + name_width, bounds_.top + kListHeaderHeight);
@@ -416,6 +512,23 @@ void FileListView::PaintHeader(Renderer& renderer, const Theme& theme) {
         }
     }
 
+    const int last = LastVisibleColumn();
+    for (int index = 0; index < last; ++index) {
+        const Column& column = columns_[static_cast<std::size_t>(index)];
+        if (!column.visible) {
+            continue;
+        }
+        const bool active = resizing_column_ == index || hovered_divider_ == index;
+        ID2D1SolidColorBrush* brush =
+            renderer.brush(active ? theme.border_strong : theme.border);
+        if (brush != nullptr) {
+            const float x = column.rect.right - 0.5f;
+            target->DrawLine(D2D1::Point2F(x, column.rect.top + 9.0f),
+                             D2D1::Point2F(x, column.rect.bottom - 9.0f), brush,
+                             active ? 1.5f : 1.0f);
+        }
+    }
+
     if (ID2D1SolidColorBrush* border = renderer.brush(theme.border)) {
         const float y = bounds_.top + kListHeaderHeight - 0.5f;
         target->DrawLine(D2D1::Point2F(bounds_.left, y), D2D1::Point2F(bounds_.right, y), border,
@@ -523,6 +636,10 @@ void FileListView::PaintScrollbar(Renderer& renderer, const Theme& theme) {
 }
 
 bool FileListView::OnMouseMove(float x, float y) {
+    if (resizing_column_ >= 0) {
+        UpdateColumnResize(x);
+        return true;
+    }
     if (scrollbar_dragging_) {
         const D2D1_RECT_F track = ScrollTrack();
         const D2D1_RECT_F thumb = ScrollThumb();
@@ -536,6 +653,7 @@ bool FileListView::OnMouseMove(float x, float y) {
 
     int header = HeaderAt(x, y);
     int row = RowAt(x, y);
+    const int divider = DividerAt(x, y);
     bool retry_hovered = false;
     if (!error_message_.empty() && contains(RetryRect(), x, y)) {
         retry_hovered = true;
@@ -550,9 +668,11 @@ bool FileListView::OnMouseMove(float x, float y) {
 
     const bool changed = header != hovered_header_ || row != hovered_row_ ||
                          retry_hovered != retry_hovered_ ||
-                         over_scrollbar != scrollbar_hovered_;
+                         over_scrollbar != scrollbar_hovered_ ||
+                         divider != hovered_divider_;
     hovered_header_ = header;
     hovered_row_ = row;
+    hovered_divider_ = divider;
     retry_hovered_ = retry_hovered;
     scrollbar_hovered_ = over_scrollbar;
     return changed;
@@ -570,6 +690,14 @@ bool FileListView::OnMouseDown(float x, float y, Modifiers modifiers) {
             return true;
         }
         CommitRename();
+    }
+
+    const int divider = DividerAt(x, y);
+    if (divider >= 0) {
+        resizing_column_ = divider;
+        resize_origin_x_ = x;
+        resize_origin_widths_ = ResolvedColumnWidths();
+        return true;
     }
 
     const int header = HeaderAt(x, y);
@@ -630,6 +758,14 @@ bool FileListView::OnMouseDown(float x, float y, Modifiers modifiers) {
 }
 
 bool FileListView::OnMouseUp(float x, float y) {
+    if (resizing_column_ >= 0) {
+        UpdateColumnResize(x);
+        resizing_column_ = -1;
+        if (callbacks_.column_widths_changed) {
+            callbacks_.column_widths_changed(column_widths_);
+        }
+        return true;
+    }
     if (pressed_header_ >= 0) {
         const int header = HeaderAt(x, y);
         const int pressed = pressed_header_;
@@ -687,6 +823,7 @@ bool FileListView::OnMouseWheel(float x, float y, float delta, Modifiers modifie
 bool FileListView::OnMouseLeave() {
     hovered_row_ = -1;
     hovered_header_ = -1;
+    hovered_divider_ = -1;
     retry_hovered_ = false;
     scrollbar_hovered_ = false;
     return true;
@@ -1493,6 +1630,70 @@ int FileListView::HeaderAt(float x, float y) const {
         }
     }
     return -1;
+}
+
+int FileListView::LastVisibleColumn() const {
+    for (int index = static_cast<int>(columns_.size()) - 1; index >= 0; --index) {
+        if (columns_[static_cast<std::size_t>(index)].visible) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+int FileListView::DividerAt(float x, float y) const {
+    if (!contains(bounds_, x, y) || y >= bounds_.top + kListHeaderHeight) {
+        return -1;
+    }
+    const int last = LastVisibleColumn();
+    for (int index = 0; index < last; ++index) {
+        const Column& column = columns_[static_cast<std::size_t>(index)];
+        if (!column.visible) {
+            continue;
+        }
+        int next = index + 1;
+        while (next < last && !columns_[static_cast<std::size_t>(next)].visible) {
+            ++next;
+        }
+        if (next > last) {
+            continue;
+        }
+        if (std::abs(x - column.rect.right) <= kDividerHitHalfWidth) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+void FileListView::UpdateColumnResize(float x) {
+    if (resizing_column_ < 0) {
+        return;
+    }
+    const int last = LastVisibleColumn();
+    if (resizing_column_ >= last || last < 0) {
+        return;
+    }
+    const std::size_t column = static_cast<std::size_t>(resizing_column_);
+    const std::size_t last_column = static_cast<std::size_t>(last);
+
+    const float min_width = minimum_column_width(column);
+    const float last_min = minimum_column_width(last_column);
+    float requested = resize_origin_widths_[column] + (x - resize_origin_x_);
+    requested = std::max(min_width, requested);
+    float last_width =
+        resize_origin_widths_[last_column] - (requested - resize_origin_widths_[column]);
+    if (last_width < last_min) {
+        last_width = last_min;
+        requested = resize_origin_widths_[column] +
+                    (resize_origin_widths_[last_column] - last_min);
+        requested = std::max(min_width, requested);
+    }
+
+    ColumnWidths widths = resize_origin_widths_;
+    widths[column] = requested;
+    widths[last_column] = last_width;
+    column_widths_ = widths;
+    RebuildColumns();
 }
 
 float FileListView::MaxScroll() const {

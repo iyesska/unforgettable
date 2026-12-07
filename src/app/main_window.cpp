@@ -356,6 +356,10 @@ void MainWindow::initialize_callbacks() {
         [this](const core::FileEntry& entry, const std::wstring& new_name) {
             rename_entry(entry, new_name);
         };
+    list_callbacks.column_widths_changed =
+        [this](const ui::FileListView::ColumnWidths& widths) {
+            remember_folder_view(widths);
+        };
     file_list_.SetCallbacks(std::move(list_callbacks));
 
     ui::PopupMenu::Callbacks popup_callbacks;
@@ -686,11 +690,51 @@ void MainWindow::navigate_to(std::wstring path, bool add_history) {
     if (!file_list_.filter().empty()) {
         file_list_.SetFilter({});
     }
+    apply_folder_view(current_path_);
     sidebar_.SetCurrentPath(current_path_);
     update_window_title();
     update_tab_strip();
     update_toolbar();
     start_load(false);
+}
+
+void MainWindow::apply_folder_view(const std::wstring& path) {
+    for (const core::FolderView& view : settings_.folder_views) {
+        if (!core::paths_equal(view.path, path)) {
+            continue;
+        }
+        ui::FileListView::ColumnWidths widths{};
+        for (std::size_t index = 0; index < widths.size(); ++index) {
+            widths[index] = static_cast<float>(std::clamp(view.column_widths[index], 0, 4096));
+        }
+        file_list_.SetColumnWidths(widths);
+        return;
+    }
+    file_list_.ResetColumnWidths();
+}
+
+void MainWindow::remember_folder_view(const ui::FileListView::ColumnWidths& widths) {
+    if (current_path_.empty()) {
+        return;
+    }
+    core::FolderView entry;
+    entry.path = current_path_;
+    for (std::size_t index = 0; index < widths.size(); ++index) {
+        entry.column_widths[index] = static_cast<int>(widths[index] + 0.5f);
+    }
+
+    for (core::FolderView& existing : settings_.folder_views) {
+        if (core::paths_equal(existing.path, entry.path)) {
+            existing = std::move(entry);
+            save_settings();
+            return;
+        }
+    }
+    settings_.folder_views.push_back(std::move(entry));
+    if (settings_.folder_views.size() > 64) {
+        settings_.folder_views.erase(settings_.folder_views.begin());
+    }
+    save_settings();
 }
 
 void MainWindow::start_load(bool keep_listing) {
@@ -842,6 +886,7 @@ void MainWindow::go_back() {
     if (!file_list_.filter().empty()) {
         file_list_.SetFilter({});
     }
+    apply_folder_view(current_path_);
     sidebar_.SetCurrentPath(current_path_);
     update_window_title();
     update_tab_strip();
@@ -858,6 +903,7 @@ void MainWindow::go_forward() {
     if (!file_list_.filter().empty()) {
         file_list_.SetFilter({});
     }
+    apply_folder_view(current_path_);
     sidebar_.SetCurrentPath(current_path_);
     update_window_title();
     update_tab_strip();
@@ -990,6 +1036,9 @@ void MainWindow::activate_tab(std::size_t index, bool save_current) {
     sidebar_.SetDropPath({});
     file_list_.SetDropDestination({});
     file_list_.ApplySnapshot(tab.view);
+    if (tab.view.column_widths == ui::FileListView::ColumnWidths{}) {
+        apply_folder_view(current_path_);
+    }
     sidebar_.SetCurrentPath(current_path_);
     status_message_.clear();
     update_window_title();
@@ -2319,6 +2368,10 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             const float y = static_cast<float>(cursor.y) / scale;
             if (!popup_.visible() && toolbar_.WantsTextCursor(x, y)) {
                 SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
+                return TRUE;
+            }
+            if (!popup_.visible() && file_list_.WantsResizeCursor(x, y)) {
+                SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
                 return TRUE;
             }
         }
