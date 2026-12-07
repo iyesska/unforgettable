@@ -1,0 +1,44 @@
+#include <windows.h>
+#include "@APP_SOURCE_DIR@/src/app/app_resources.h"
+
+IDI_UNFORGETTABLE_ICON ICON "@ASSETS_DIR@/icons/unforgettable.ico"
+
+IDR_FONT_REGULAR RCDATA "@ASSETS_DIR@/fonts/Manrope-Regular.ttf"
+IDR_FONT_MEDIUM RCDATA "@ASSETS_DIR@/fonts/Manrope-Medium.ttf"
+IDR_FONT_SEMIBOLD RCDATA "@ASSETS_DIR@/fonts/Manrope-SemiBold.ttf"
+IDR_FONT_BOLD RCDATA "@ASSETS_DIR@/fonts/Manrope-Bold.ttf"
+IDR_FONT_EXTRABOLD RCDATA "@ASSETS_DIR@/fonts/Manrope-ExtraBold.ttf"
+
+IDR_LOGO_MARK_LIGHT RCDATA "@ASSETS_DIR@/icons/unforgettable-mark-light.png"
+IDR_LOGO_MARK_DARK RCDATA "@ASSETS_DIR@/icons/unforgettable-mark-dark.png"
+
+1 RT_MANIFEST "@APP_SOURCE_DIR@/src/app/app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,2,0,0
+ PRODUCTVERSION 0,2,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "iyesska\0"
+            VALUE "FileDescription", "Unforgettable file manager\0"
+            VALUE "FileVersion", "0.2.0.0\0"
+            VALUE "InternalName", "Unforgettable\0"
+            VALUE "OriginalFilename", "Unforgettable.exe\0"
+            VALUE "ProductName", "Unforgettable\0"
+            VALUE "ProductVersion", "0.2.0.0\0"
+            VALUE "LegalCopyright", "Copyright (c) 2026 iyesska\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

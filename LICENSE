@@ -1,0 +1,13 @@
+UNFORGETTABLE
+Copyright (c) 2026 iyesska. All rights reserved.
+
+License selection is intentionally pending. This repository is being prepared for a
+public release, but no open-source license has been chosen yet. Until a license is
+added, the source is provided for evaluation and development with iyesska's
+permission only.
+
+Third-party components retain their own licenses:
+- Manrope, Copyright 2018 The Manrope Project Authors, SIL Open Font License 1.1.
+  See assets/fonts/OFL.txt.
+- The application links against Windows system libraries. No third-party runtime
+  code is bundled.

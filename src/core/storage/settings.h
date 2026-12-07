@@ -1,0 +1,37 @@
+#pragma once
+
+#include "core/filesystem/directory_listing.h"
+
+#include <string>
+#include <string_view>
+
+namespace uf::core {
+
+enum class ThemeMode {
+    System,
+    Light,
+    Dark,
+};
+
+std::wstring_view theme_mode_id(ThemeMode mode);
+bool theme_mode_from_id(std::wstring_view id, ThemeMode& out);
+
+struct AppSettings {
+    ThemeMode theme = ThemeMode::System;
+    bool show_hidden = false;
+    bool show_system = false;
+    SortSpec sort{};
+    std::wstring last_path;
+    int window_width_dip = 0;
+    int window_height_dip = 0;
+    bool maximized = false;
+};
+
+/// Uses a portable data directory when a file named "unforgettable.portable"
+/// sits next to the executable; otherwise %LOCALAPPDATA%\Unforgettable.
+std::wstring default_settings_path();
+
+AppSettings load_settings(const std::wstring& path);
+bool save_settings(const std::wstring& path, const AppSettings& settings);
+
+} // namespace uf::core

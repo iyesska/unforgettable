@@ -1,0 +1,73 @@
+#pragma once
+
+#include "ui/rendering/icons.h"
+#include "ui/rendering/renderer.h"
+#include "ui/theme/theme.h"
+
+#include <cstddef>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace uf::ui {
+
+struct TabStripItem {
+    std::wstring title;
+    Icon icon = Icon::Folder;
+    bool active = false;
+};
+
+class TabStrip {
+public:
+    struct Callbacks {
+        std::function<void(std::size_t)> select_tab;
+        std::function<void(std::size_t)> close_tab;
+        std::function<void()> new_tab;
+    };
+
+    void SetCallbacks(Callbacks callbacks);
+    void SetTabs(std::vector<TabStripItem> tabs, std::size_t active);
+    void Layout(D2D1_RECT_F bounds);
+    void Paint(Renderer& renderer, const Theme& theme);
+
+    bool OnMouseMove(float x, float y);
+    bool OnMouseDown(float x, float y);
+    bool OnMouseUp(float x, float y);
+    bool OnMiddleClick(float x, float y);
+    bool OnMouseWheel(float delta);
+    bool OnDoubleClick(float x, float y);
+    void OnMouseLeave();
+
+    [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
+
+private:
+    enum class Part { None, Tab, Close, NewTab };
+
+    struct TabLayout {
+        D2D1_RECT_F rect{};
+        D2D1_RECT_F close_rect{};
+    };
+
+    struct Hit {
+        Part part = Part::None;
+        std::size_t index = 0;
+    };
+
+    void RebuildLayout();
+    [[nodiscard]] Hit HitTest(float x, float y) const;
+    [[nodiscard]] float MaxScroll() const;
+
+    D2D1_RECT_F bounds_{};
+    D2D1_RECT_F new_tab_rect_{};
+    std::vector<TabLayout> layout_;
+    std::vector<TabStripItem> items_;
+    std::size_t active_ = 0;
+    float scroll_ = 0.0f;
+    float content_width_ = 0.0f;
+    bool reveal_active_ = true;
+    Hit hovered_;
+    Hit pressed_;
+    Callbacks callbacks_;
+};
+
+} // namespace uf::ui

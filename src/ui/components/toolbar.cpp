@@ -1,0 +1,702 @@
+#include "ui/components/toolbar.h"
+
+#include "core/filesystem/path_utils.h"
+#include "platform/windows/clipboard.h"
+#include "ui/rendering/icons.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace uf::ui {
+namespace {
+constexpr float kButtonSize = 30.0f;
+constexpr float kButtonGap = 4.0f;
+constexpr float kSidePadding = 16.0f;
+constexpr float kPathFontSize = 12.5f;
+constexpr DWRITE_FONT_WEIGHT kPathFontWeight = DWRITE_FONT_WEIGHT_MEDIUM;
+
+D2D1_RECT_F nav_rect(float left, float top) {
+    return D2D1::RectF(left, top, left + kButtonSize, top + kButtonSize);
+}
+} // namespace
+
+void Toolbar::SetCallbacks(Callbacks callbacks) {
+    callbacks_ = std::move(callbacks);
+}
+
+void Toolbar::SetState(ToolbarState state) {
+    state_ = std::move(state);
+}
+
+void Toolbar::Layout(Renderer& renderer, D2D1_RECT_F bounds) {
+    bounds_ = bounds;
+    RebuildLayout(renderer);
+}
+
+void Toolbar::RefreshLayout(Renderer& renderer) {
+    RebuildLayout(renderer);
+}
+
+void Toolbar::RebuildLayout(Renderer& renderer) {
+    renderer_ = &renderer;
+    last_dpi_ = renderer.dpi();
+    const float button_y = bounds_.top + (kToolbarHeight - kButtonSize) * 0.5f;
+    float x = bounds_.left + kSidePadding;
+    back_rect_ = nav_rect(x, button_y);
+    x += kButtonSize + kButtonGap;
+    forward_rect_ = nav_rect(x, button_y);
+    x += kButtonSize + kButtonGap;
+    up_rect_ = nav_rect(x, button_y);
+    x += kButtonSize + kButtonGap;
+    refresh_rect_ = nav_rect(x, button_y);
+
+    gear_rect_ = D2D1::RectF(bounds_.right - kSidePadding - kButtonSize,
+                             button_y, bounds_.right - kSidePadding, button_y + kButtonSize);
+
+    const float pill_left = refresh_rect_.right + 14.0f;
+    const float pill_right = std::max(pill_left + 100.0f, gear_rect_.left - 14.0f);
+    pill_rect_ = D2D1::RectF(pill_left, bounds_.top + 12.0f,
+                             pill_right, bounds_.top + 12.0f + 32.0f);
+    pencil_rect_ = D2D1::RectF(pill_rect_.right - 28.0f, pill_rect_.top,
+                               pill_rect_.right - 4.0f, pill_rect_.bottom);
+    text_rect_ = D2D1::RectF(pill_rect_.left + 12.0f, pill_rect_.top,
+                             (editing_ ? pill_rect_.right - 12.0f : pencil_rect_.left - 6.0f),
+                             pill_rect_.bottom);
+    if (text_rect_.right < text_rect_.left) {
+        text_rect_.right = text_rect_.left;
+    }
+
+    crumbs_.clear();
+    if (editing_ || state_.path.empty()) {
+        return;
+    }
+
+    struct Spec {
+        std::wstring label;
+        std::wstring path;
+        bool ellipsis = false;
+    };
+
+    std::vector<Spec> specs;
+    for (const core::BreadcrumbSegment& segment : core::breadcrumb_segments(state_.path)) {
+        specs.push_back({ segment.label, segment.path });
+    }
+    if (specs.empty()) {
+        return;
+    }
+
+    const float available = rect_width(text_rect_);
+    auto specs_width = [&](const std::vector<Spec>& values) {
+        float width = 0.0f;
+        for (std::size_t index = 0; index < values.size(); ++index) {
+            width += renderer.measure_text(values[index].label, kPathFontSize, kPathFontWeight) + 10.0f;
+            if (index + 1 < values.size()) {
+                width += 12.0f;
+            }
+        }
+        return width;
+    };
+
+    if (specs.size() > 2 && specs_width(specs) > available) {
+        Spec ellipsis_spec{ L"\u2026", L"", true };
+        std::vector<Spec> best;
+        best.push_back(specs.front());
+        best.push_back(ellipsis_spec);
+        best.push_back(specs.back());
+
+        for (int start = static_cast<int>(specs.size()) - 2; start >= 1; --start) {
+            std::vector<Spec> candidate;
+            candidate.push_back(specs.front());
+            candidate.push_back(ellipsis_spec);
+            for (std::size_t index = static_cast<std::size_t>(start); index < specs.size(); ++index) {
+                candidate.push_back(specs[index]);
+            }
+            if (specs_width(candidate) <= available) {
+                best = std::move(candidate);
+            } else {
+                break;
+            }
+        }
+        specs = std::move(best);
+    }
+
+    float crumb_x = text_rect_.left;
+    for (std::size_t index = 0; index < specs.size(); ++index) {
+        const float label_width =
+            renderer.measure_text(specs[index].label, kPathFontSize, kPathFontWeight);
+        const float width = label_width + 10.0f;
+        Crumb crumb;
+        crumb.label = specs[index].label;
+        crumb.path = specs[index].path;
+        crumb.ellipsis = specs[index].ellipsis;
+        crumb.rect = D2D1::RectF(crumb_x, pill_rect_.top + 4.0f, crumb_x + width,
+                                 pill_rect_.bottom - 4.0f);
+        crumbs_.push_back(std::move(crumb));
+        crumb_x += width + 12.0f;
+    }
+}
+
+void Toolbar::Paint(Renderer& renderer, const Theme& theme) {
+    ID2D1HwndRenderTarget* target = renderer.target();
+    if (target == nullptr) {
+        return;
+    }
+
+    if (ID2D1SolidColorBrush* background = renderer.brush(theme.content)) {
+        target->FillRectangle(bounds_, background);
+    }
+    if (ID2D1SolidColorBrush* border = renderer.brush(theme.border)) {
+        target->DrawLine(D2D1::Point2F(bounds_.left, bounds_.bottom - 0.5f),
+                         D2D1::Point2F(bounds_.right, bounds_.bottom - 0.5f), border, 1.0f);
+    }
+
+    auto draw_nav = [&](D2D1_RECT_F rect, Icon icon, TargetType type, bool enabled) {
+        const bool hovered = hovered_.type == type && enabled;
+        const bool pressed = pressed_.type == type && enabled;
+        if ((hovered || pressed) && enabled) {
+            if (ID2D1SolidColorBrush* brush =
+                    renderer.brush(pressed ? theme.active : theme.hover)) {
+                target->FillRoundedRectangle(D2D1::RoundedRect(rect, 7.0f, 7.0f), brush);
+            }
+        }
+        const D2D1_RECT_F icon_rect = D2D1::RectF(
+            rect.left + (kButtonSize - 16.0f) * 0.5f, rect.top + (kButtonSize - 16.0f) * 0.5f,
+            rect.left + (kButtonSize + 16.0f) * 0.5f, rect.top + (kButtonSize + 16.0f) * 0.5f);
+        D2D1_COLOR_F color = theme.text_muted;
+        if (enabled) {
+            color = hovered ? theme.text : theme.text_secondary;
+        }
+        draw_icon(renderer, icon, icon_rect, color, 1.35f);
+    };
+
+    draw_nav(back_rect_, Icon::Back, TargetType::Back, state_.can_back);
+    draw_nav(forward_rect_, Icon::Forward, TargetType::Forward, state_.can_forward);
+    draw_nav(up_rect_, Icon::Up, TargetType::Up, state_.can_up);
+    draw_nav(refresh_rect_, Icon::Refresh, TargetType::Refresh, true);
+
+    const bool pill_hovered = hovered_.type == TargetType::Pill;
+    D2D1_COLOR_F pill_fill = theme.raised;
+    D2D1_COLOR_F pill_border = editing_ ? theme.accent
+                                        : (pill_hovered ? theme.border_strong : theme.border);
+    if (ID2D1SolidColorBrush* brush = renderer.brush(pill_fill)) {
+        target->FillRoundedRectangle(D2D1::RoundedRect(pill_rect_, 8.0f, 8.0f), brush);
+    }
+    if (ID2D1SolidColorBrush* brush = renderer.brush(pill_border)) {
+        target->DrawRoundedRectangle(D2D1::RoundedRect(pill_rect_, 8.0f, 8.0f), brush, 1.0f);
+    }
+
+    renderer.push_clip(text_rect_);
+    if (editing_) {
+        EnsureCaretVisible(renderer);
+        const std::size_t selection_start = std::min(caret_, anchor_);
+        const std::size_t selection_end = std::max(caret_, anchor_);
+        if (selection_start != selection_end) {
+            const float start_x =
+                text_rect_.left - edit_scroll_ + MeasurePrefix(renderer, selection_start);
+            const float end_x =
+                text_rect_.left - edit_scroll_ + MeasurePrefix(renderer, selection_end);
+            if (ID2D1SolidColorBrush* selection = renderer.brush(theme.accent_soft)) {
+                target->FillRectangle(D2D1::RectF(start_x, pill_rect_.top + 7.0f, end_x,
+                                                  pill_rect_.bottom - 7.0f),
+                                      selection);
+            }
+        }
+
+        renderer.draw_text(edit_buffer_,
+                           D2D1::RectF(text_rect_.left - edit_scroll_, pill_rect_.top,
+                                       text_rect_.left - edit_scroll_ + 8192.0f,
+                                       pill_rect_.bottom),
+                           kPathFontSize, kPathFontWeight, theme.text);
+        if (caret_visible_) {
+            const float caret_x =
+                text_rect_.left - edit_scroll_ + MeasurePrefix(renderer, caret_);
+            if (ID2D1SolidColorBrush* caret_brush = renderer.brush(theme.accent)) {
+                target->DrawLine(D2D1::Point2F(caret_x, pill_rect_.top + 9.0f),
+                                 D2D1::Point2F(caret_x, pill_rect_.bottom - 9.0f),
+                                 caret_brush, 1.35f);
+            }
+        }
+    } else if (crumbs_.empty()) {
+        renderer.draw_text(L"Select a folder", D2D1::RectF(text_rect_.left, pill_rect_.top,
+                                                           text_rect_.right, pill_rect_.bottom),
+                           kPathFontSize, kPathFontWeight, theme.text_muted);
+    } else {
+        for (std::size_t index = 0; index < crumbs_.size(); ++index) {
+            const Crumb& crumb = crumbs_[index];
+            const bool hovered = hovered_.type == TargetType::Crumb &&
+                                 hovered_.index == static_cast<int>(index);
+            if (hovered) {
+                if (ID2D1SolidColorBrush* brush = renderer.brush(theme.hover)) {
+                    target->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(crumb.rect.left - 1.0f, crumb.rect.top,
+                                                      crumb.rect.right, crumb.rect.bottom),
+                                          5.0f, 5.0f),
+                        brush);
+                }
+            }
+            const bool last = index + 1 == crumbs_.size();
+            renderer.draw_text(crumb.label,
+                               D2D1::RectF(crumb.rect.left + 5.0f, crumb.rect.top,
+                                           crumb.rect.right - 3.0f, crumb.rect.bottom),
+                               kPathFontSize,
+                               last ? DWRITE_FONT_WEIGHT_SEMI_BOLD : kPathFontWeight,
+                               crumb.ellipsis ? theme.text_muted
+                                              : (last ? theme.text : theme.text_secondary));
+            if (!last) {
+                const D2D1_RECT_F chevron = D2D1::RectF(crumb.rect.right + 2.0f,
+                                                        pill_rect_.top + 11.0f,
+                                                        crumb.rect.right + 12.0f,
+                                                        pill_rect_.top + 21.0f);
+                draw_icon(renderer, Icon::ChevronRight, chevron, theme.text_muted, 1.2f);
+            }
+        }
+    }
+    renderer.pop_clip();
+
+    if (!editing_) {
+        const bool pencil_hovered = hovered_.type == TargetType::Pencil;
+        const D2D1_RECT_F pencil_icon = D2D1::RectF(
+            pencil_rect_.left + 4.0f, pencil_rect_.top + 8.0f, pencil_rect_.left + 20.0f,
+            pencil_rect_.top + 24.0f);
+        if (pencil_hovered) {
+            if (ID2D1SolidColorBrush* brush = renderer.brush(theme.hover)) {
+                target->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(pencil_rect_.left, pencil_rect_.top + 4.0f,
+                                                  pencil_rect_.right, pencil_rect_.bottom - 4.0f),
+                                      5.0f, 5.0f),
+                    brush);
+            }
+        }
+        draw_icon(renderer, Icon::Pencil, pencil_icon,
+                  pencil_hovered ? theme.text : theme.text_muted, 1.15f);
+    }
+
+    const bool gear_hovered = hovered_.type == TargetType::Gear;
+    if (gear_hovered) {
+        if (ID2D1SolidColorBrush* brush = renderer.brush(theme.hover)) {
+            target->FillRoundedRectangle(D2D1::RoundedRect(gear_rect_, 7.0f, 7.0f), brush);
+        }
+    }
+    const D2D1_RECT_F gear_icon = D2D1::RectF(
+        gear_rect_.left + 7.0f, gear_rect_.top + 7.0f, gear_rect_.left + 23.0f,
+        gear_rect_.top + 23.0f);
+    draw_icon(renderer, Icon::Gear, gear_icon, gear_hovered ? theme.text : theme.text_secondary,
+              1.25f);
+}
+
+bool Toolbar::OnMouseMove(float x, float y) {
+    const Target target = HitTest(x, y);
+    if (target == hovered_) {
+        return false;
+    }
+    hovered_ = target;
+    return true;
+}
+
+bool Toolbar::OnMouseDown(float x, float y) {
+    const Target target = HitTest(x, y);
+    if (editing_ && target.type == TargetType::Pill) {
+        // The editor opens with the whole path selected. Keep that selection
+        // when the field is clicked again, otherwise a second click turns
+        // "type a new path" into "append to the old one". A further click
+        // still places the caret for editing part of the path.
+        const bool all_selected =
+            anchor_ == 0 && caret_ == edit_buffer_.size() && !edit_buffer_.empty();
+        if (!all_selected) {
+            SetCaretFromX(x);
+        }
+        pressed_ = {};
+        return true;
+    }
+    if (target.type == TargetType::None || !IsEnabled(target)) {
+        pressed_ = {};
+        return false;
+    }
+    pressed_ = target;
+    return true;
+}
+
+bool Toolbar::OnMouseUp(float x, float y) {
+    const Target target = HitTest(x, y);
+    const Target pressed = pressed_;
+    pressed_ = {};
+    if (pressed.type == TargetType::None) {
+        return false;
+    }
+    if (!(target == pressed)) {
+        return true;
+    }
+
+    switch (pressed.type) {
+    case TargetType::Back:
+        CancelEditing();
+        if (callbacks_.back) {
+            callbacks_.back();
+        }
+        break;
+    case TargetType::Forward:
+        CancelEditing();
+        if (callbacks_.forward) {
+            callbacks_.forward();
+        }
+        break;
+    case TargetType::Up:
+        CancelEditing();
+        if (callbacks_.up) {
+            callbacks_.up();
+        }
+        break;
+    case TargetType::Refresh:
+        CancelEditing();
+        if (callbacks_.refresh) {
+            callbacks_.refresh();
+        }
+        break;
+    case TargetType::Crumb:
+        if (pressed.index >= 0 && static_cast<std::size_t>(pressed.index) < crumbs_.size()) {
+            const Crumb& crumb = crumbs_[static_cast<std::size_t>(pressed.index)];
+            if (crumb.ellipsis) {
+                BeginEditing(true);
+            } else if (callbacks_.navigate) {
+                callbacks_.navigate(crumb.path);
+            }
+        }
+        break;
+    case TargetType::Pill:
+    case TargetType::Pencil:
+        BeginEditing(true);
+        break;
+    case TargetType::Gear:
+        CancelEditing();
+        if (callbacks_.settings) {
+            callbacks_.settings();
+        }
+        break;
+    case TargetType::None:
+        break;
+    }
+    return true;
+}
+
+void Toolbar::OnMouseLeave() {
+    hovered_ = {};
+}
+
+void Toolbar::SetCaretVisible(bool visible) {
+    if (caret_visible_ == visible) {
+        return;
+    }
+    caret_visible_ = visible;
+}
+
+void Toolbar::CancelEditing() {
+    if (!editing_) {
+        return;
+    }
+    editing_ = false;
+    edit_buffer_.clear();
+    caret_ = 0;
+    anchor_ = 0;
+    edit_scroll_ = 0.0f;
+    NotifyEditingChanged(false);
+}
+
+void Toolbar::FocusPathForEditing() {
+    BeginEditing(true);
+}
+
+bool Toolbar::OnKeyDown(UINT virtual_key, bool ctrl, bool shift, bool alt) {
+    if (!editing_ || alt) {
+        return false;
+    }
+    caret_visible_ = true;
+
+    switch (virtual_key) {
+    case VK_RETURN:
+        CommitEditing();
+        return true;
+    case VK_ESCAPE:
+        CancelEditing();
+        return true;
+    case VK_LEFT:
+        if (caret_ > 0) {
+            --caret_;
+        }
+        if (!shift) {
+            anchor_ = caret_;
+        }
+        return true;
+    case VK_RIGHT:
+        if (caret_ < edit_buffer_.size()) {
+            ++caret_;
+        }
+        if (!shift) {
+            anchor_ = caret_;
+        }
+        return true;
+    case VK_HOME:
+        caret_ = 0;
+        if (!shift) {
+            anchor_ = caret_;
+        }
+        return true;
+    case VK_END:
+        caret_ = edit_buffer_.size();
+        if (!shift) {
+            anchor_ = caret_;
+        }
+        return true;
+    case VK_BACK:
+        if (caret_ != anchor_) {
+            DeleteSelection();
+        } else if (caret_ > 0) {
+            edit_buffer_.erase(caret_ - 1, 1);
+            --caret_;
+            anchor_ = caret_;
+        }
+        return true;
+    case VK_DELETE:
+        if (caret_ != anchor_) {
+            DeleteSelection();
+        } else if (caret_ < edit_buffer_.size()) {
+            edit_buffer_.erase(caret_, 1);
+        }
+        return true;
+    default:
+        break;
+    }
+
+    if (!ctrl) {
+        return false;
+    }
+
+    if (virtual_key == 'A') {
+        anchor_ = 0;
+        caret_ = edit_buffer_.size();
+        return true;
+    }
+    if (virtual_key == 'C' || virtual_key == 'X') {
+        if (caret_ != anchor_) {
+            platform::set_clipboard_text(nullptr, SelectedText());
+            if (virtual_key == 'X') {
+                DeleteSelection();
+            }
+        }
+        return true;
+    }
+    if (virtual_key == 'V') {
+        std::wstring text = platform::get_clipboard_text(nullptr);
+        if (!text.empty()) {
+            InsertText(text);
+        }
+        return true;
+    }
+    return false;
+}
+
+bool Toolbar::OnChar(wchar_t character) {
+    if (!editing_ || character < 32 || character == 127) {
+        return false;
+    }
+    caret_visible_ = true;
+    InsertText(std::wstring_view(&character, 1));
+    return true;
+}
+
+bool Toolbar::IsEditing() const noexcept {
+    return editing_;
+}
+
+bool Toolbar::WantsTextCursor(float x, float y) const {
+    return editing_ && contains(pill_rect_, x, y);
+}
+
+D2D1_RECT_F Toolbar::bounds() const noexcept {
+    return bounds_;
+}
+
+D2D1_RECT_F Toolbar::editor_rect() const noexcept {
+    return pill_rect_;
+}
+
+void Toolbar::BeginEditing(bool select_all) {
+    if (!editing_) {
+        editing_ = true;
+        edit_buffer_ = state_.path;
+        edit_scroll_ = 0.0f;
+        hovered_ = {};
+        pressed_ = {};
+        NotifyEditingChanged(true);
+    }
+    // Calling edit again while the editor is open must still select everything,
+    // otherwise typed text is appended to the previous path.
+    caret_ = edit_buffer_.size();
+    anchor_ = select_all ? 0 : caret_;
+    caret_visible_ = true;
+}
+
+void Toolbar::CommitEditing() {
+    std::wstring normalized = core::normalize_path(edit_buffer_);
+    if (normalized.empty()) {
+        MessageBeep(MB_ICONWARNING);
+        return;
+    }
+    editing_ = false;
+    edit_buffer_.clear();
+    caret_ = 0;
+    anchor_ = 0;
+    edit_scroll_ = 0.0f;
+    NotifyEditingChanged(false);
+    if (callbacks_.navigate) {
+        callbacks_.navigate(normalized);
+    }
+}
+
+void Toolbar::NotifyEditingChanged(bool editing) {
+    if (callbacks_.editing_changed) {
+        callbacks_.editing_changed(editing);
+    }
+}
+
+void Toolbar::SetCaretFromX(float x) {
+    if (!editing_ || renderer_ == nullptr) {
+        return;
+    }
+    const float local = x - text_rect_.left + edit_scroll_;
+    std::size_t best = 0;
+    float best_distance = std::abs(local);
+    for (std::size_t index = 0; index <= edit_buffer_.size(); ++index) {
+        const float width = MeasurePrefix(*renderer_, index);
+        const float distance = std::abs(width - local);
+        if (distance < best_distance) {
+            best = index;
+            best_distance = distance;
+        }
+    }
+    caret_ = best;
+    anchor_ = caret_;
+    caret_visible_ = true;
+}
+
+void Toolbar::DeleteSelection() {
+    if (caret_ == anchor_) {
+        return;
+    }
+    const std::size_t start = std::min(caret_, anchor_);
+    const std::size_t end = std::max(caret_, anchor_);
+    edit_buffer_.erase(start, end - start);
+    caret_ = start;
+    anchor_ = start;
+}
+
+void Toolbar::InsertText(std::wstring_view text) {
+    std::wstring sanitized;
+    sanitized.reserve(text.size());
+    for (wchar_t character : text) {
+        sanitized.push_back(character == L'\r' || character == L'\n' || character == L'\t'
+                                ? L' '
+                                : character);
+    }
+    if (sanitized.empty()) {
+        return;
+    }
+    DeleteSelection();
+    edit_buffer_.insert(caret_, sanitized);
+    caret_ += sanitized.size();
+    anchor_ = caret_;
+}
+
+void Toolbar::EnsureCaretVisible(Renderer& renderer) {
+    if (!editing_) {
+        return;
+    }
+    const float available = rect_width(text_rect_);
+    const float caret_x = MeasurePrefix(renderer, caret_);
+    const float total_width = MeasurePrefix(renderer, edit_buffer_.size());
+    if (caret_x - edit_scroll_ > available - 2.0f) {
+        edit_scroll_ = caret_x - available + 2.0f;
+    } else if (caret_x < edit_scroll_) {
+        edit_scroll_ = caret_x;
+    }
+    edit_scroll_ = std::clamp(edit_scroll_, 0.0f, std::max(0.0f, total_width - available + 2.0f));
+}
+
+std::wstring Toolbar::SelectedText() const {
+    const std::size_t start = std::min(caret_, anchor_);
+    const std::size_t end = std::max(caret_, anchor_);
+    if (start >= edit_buffer_.size()) {
+        return {};
+    }
+    return edit_buffer_.substr(start, end - start);
+}
+
+float Toolbar::MeasurePrefix(const Renderer& renderer, std::size_t length) const {
+    length = std::min(length, edit_buffer_.size());
+    if (length == 0) {
+        return 0.0f;
+    }
+    return renderer.measure_text(std::wstring_view(edit_buffer_).substr(0, length), kPathFontSize,
+                                 kPathFontWeight);
+}
+
+Toolbar::Target Toolbar::HitTest(float x, float y) const {
+    if (!contains(bounds_, x, y)) {
+        return {};
+    }
+    if (contains(back_rect_, x, y)) {
+        return { TargetType::Back, -1 };
+    }
+    if (contains(forward_rect_, x, y)) {
+        return { TargetType::Forward, -1 };
+    }
+    if (contains(up_rect_, x, y)) {
+        return { TargetType::Up, -1 };
+    }
+    if (contains(refresh_rect_, x, y)) {
+        return { TargetType::Refresh, -1 };
+    }
+    if (contains(gear_rect_, x, y)) {
+        return { TargetType::Gear, -1 };
+    }
+    if (editing_) {
+        if (contains(pill_rect_, x, y)) {
+            return { TargetType::Pill, -1 };
+        }
+        return {};
+    }
+    for (std::size_t index = 0; index < crumbs_.size(); ++index) {
+        if (contains(crumbs_[index].rect, x, y)) {
+            return { TargetType::Crumb, static_cast<int>(index) };
+        }
+    }
+    if (contains(pencil_rect_, x, y)) {
+        return { TargetType::Pencil, -1 };
+    }
+    if (contains(pill_rect_, x, y)) {
+        return { TargetType::Pill, -1 };
+    }
+    return {};
+}
+
+bool Toolbar::IsEnabled(Target target) const {
+    switch (target.type) {
+    case TargetType::Back:
+        return state_.can_back;
+    case TargetType::Forward:
+        return state_.can_forward;
+    case TargetType::Up:
+        return state_.can_up;
+    case TargetType::Refresh:
+    case TargetType::Crumb:
+    case TargetType::Pill:
+    case TargetType::Pencil:
+    case TargetType::Gear:
+        return true;
+    case TargetType::None:
+        return false;
+    }
+    return false;
+}
+
+} // namespace uf::ui

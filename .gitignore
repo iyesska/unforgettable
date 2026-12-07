@@ -1,0 +1,28 @@
+# Build output
+/build/
+/out/
+/.vs/
+/.vscode/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+*.obj
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.lib
+*.exp
+*.log
+
+# Impeccable runtime material
+/.impeccable/questions/
+/.impeccable/mocks/
+/.impeccable/review/
+/.impeccable/build/
+/.impeccable/config.local.json
+
+# OS noise
+Thumbs.db
+desktop.ini

@@ -1,0 +1,66 @@
+#include "test_framework.h"
+#include "test_helpers.h"
+
+#include "core/storage/settings.h"
+
+using namespace uf::core;
+using uf::test::TempDirectory;
+
+UF_TEST(settings_roundtrip) {
+    TempDirectory temp;
+    const std::wstring path = temp.child(L"settings.ini");
+
+    AppSettings original;
+    original.theme = ThemeMode::Dark;
+    original.show_hidden = true;
+    original.show_system = false;
+    original.sort.key = SortKey::Size;
+    original.sort.ascending = false;
+    original.sort.folders_first = false;
+    original.window_width_dip = 1280;
+    original.window_height_dip = 800;
+    original.maximized = true;
+
+    UF_REQUIRE(save_settings(path, original));
+    const AppSettings loaded = load_settings(path);
+
+    UF_CHECK(loaded.theme == ThemeMode::Dark);
+    UF_CHECK(loaded.show_hidden);
+    UF_CHECK(!loaded.show_system);
+    UF_CHECK(loaded.sort.key == SortKey::Size);
+    UF_CHECK(!loaded.sort.ascending);
+    UF_CHECK(!loaded.sort.folders_first);
+    UF_CHECK(loaded.window_width_dip == 1280);
+    UF_CHECK(loaded.window_height_dip == 800);
+    UF_CHECK(loaded.maximized);
+}
+
+UF_TEST(settings_missing_file_returns_defaults) {
+    TempDirectory temp;
+    const AppSettings settings = load_settings(temp.child(L"absent.ini"));
+    UF_CHECK(settings.theme == ThemeMode::System);
+    UF_CHECK(!settings.show_hidden);
+    UF_CHECK(settings.sort.key == SortKey::Name);
+    UF_CHECK(settings.sort.ascending);
+    UF_CHECK(settings.sort.folders_first);
+}
+
+UF_TEST(theme_mode_ids) {
+    ThemeMode mode = ThemeMode::System;
+    UF_CHECK(theme_mode_from_id(L"dark", mode));
+    UF_CHECK(mode == ThemeMode::Dark);
+    UF_CHECK(theme_mode_from_id(L"light", mode));
+    UF_CHECK(mode == ThemeMode::Light);
+    UF_CHECK(!theme_mode_from_id(L"sepia", mode));
+    UF_CHECK(theme_mode_id(ThemeMode::System) == L"system");
+}
+
+UF_TEST(sort_key_ids) {
+    SortKey key = SortKey::Name;
+    UF_CHECK(sort_key_from_id(L"date", key));
+    UF_CHECK(key == SortKey::DateModified);
+    UF_CHECK(sort_key_from_id(L"type", key));
+    UF_CHECK(key == SortKey::Type);
+    UF_CHECK(!sort_key_from_id(L"unknown", key));
+    UF_CHECK(sort_key_id(SortKey::Size) == L"size");
+}

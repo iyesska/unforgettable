@@ -1,0 +1,47 @@
+#include "app/main_window.h"
+
+#include <windows.h>
+
+#include <objbase.h>
+#include <ole2.h>
+#include <shellapi.h>
+
+#include <memory>
+#include <string>
+#include <utility>
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+    // OLE is required for RegisterDragDrop and DoDragDrop. OleInitialize also
+    // sets up the apartment-threaded COM model used by the shell APIs.
+    const HRESULT ole_result = OleInitialize(nullptr);
+    const bool ole_initialized = SUCCEEDED(ole_result);
+
+    std::wstring initial_path;
+    int argument_count = 0;
+    LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argument_count);
+    if (arguments != nullptr) {
+        if (argument_count > 1 && arguments[1] != nullptr) {
+            initial_path = arguments[1];
+        }
+        LocalFree(arguments);
+    }
+
+    uf::app::MainWindow window;
+    std::wstring error;
+    if (!window.Create(instance, std::move(initial_path), show_command, error)) {
+        MessageBoxW(nullptr, error.empty() ? L"Unforgettable could not start." : error.c_str(),
+                    L"Unforgettable", MB_OK | MB_ICONERROR);
+        if (ole_initialized) {
+            OleUninitialize();
+        }
+        return 1;
+    }
+
+    const int result = window.Run();
+    if (ole_initialized) {
+        OleUninitialize();
+    }
+    return result;
+}

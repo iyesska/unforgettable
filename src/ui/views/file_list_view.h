@@ -1,0 +1,166 @@
+#pragma once
+
+#include "core/filesystem/directory_listing.h"
+#include "ui/rendering/renderer.h"
+#include "ui/theme/theme.h"
+#include "ui/ui_geometry.h"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+namespace uf::ui {
+
+class FileListView {
+public:
+    struct Callbacks {
+        std::function<void(const core::FileEntry&)> open_entry;
+        std::function<void(const std::vector<const core::FileEntry*>&)> context_menu;
+        std::function<void(core::SortKey)> sort_requested;
+        std::function<void()> retry;
+        std::function<void()> selection_changed;
+        std::function<void(const core::FileEntry&, const std::wstring&)> rename_committed;
+    };
+
+    /// Complete per-tab view state, including the loaded listing and the
+    /// selected names. Names are used rather than indices so that a refresh or
+    /// a resort reattaches the selection to the same entries.
+    struct Snapshot {
+        std::shared_ptr<const core::DirectoryListing> listing;
+        std::vector<std::wstring> selected_names;
+        std::wstring focus_name;
+        std::wstring anchor_name;
+        std::wstring error;
+        float scroll = 0.0f;
+        bool loading = false;
+    };
+
+    void SetCallbacks(Callbacks callbacks);
+    void SetListing(std::shared_ptr<const core::DirectoryListing> listing,
+                    bool preserve_selection = false);
+    [[nodiscard]] Snapshot TakeSnapshot() const;
+    void ApplySnapshot(Snapshot snapshot);
+    void SetLoading(bool loading);
+    void SetError(std::wstring message);
+    void SetDropDestination(const std::wstring& destination);
+    void Layout(D2D1_RECT_F bounds);
+    void Paint(Renderer& renderer, const Theme& theme);
+
+    bool OnMouseMove(float x, float y);
+    bool OnMouseDown(float x, float y, Modifiers modifiers);
+    bool OnMouseUp(float x, float y);
+    bool OnMouseDoubleClick(float x, float y);
+    bool OnMouseWheel(float x, float y, float delta, Modifiers modifiers);
+    bool OnMouseLeave();
+    bool OnKeyDown(UINT virtual_key, Modifiers modifiers);
+    bool OnRightClick(float x, float y);
+    bool OnChar(wchar_t character);
+
+    [[nodiscard]] std::wstring DropDestinationAt(float x, float y) const;
+    [[nodiscard]] bool CanStartDrag(float x, float y) const;
+
+    bool BeginRenameFocused();
+    bool BeginRenameEntry(std::uint32_t entry_index);
+    void CommitRename();
+    void CancelRename();
+    [[nodiscard]] bool IsRenaming() const noexcept;
+    [[nodiscard]] bool RenameContains(float x, float y) const;
+    void SetCaretVisible(bool visible);
+    bool SelectEntryByName(std::wstring_view name);
+
+    void ClearSelection();
+    [[nodiscard]] std::size_t selected_count() const noexcept;
+    [[nodiscard]] std::uint64_t selected_bytes() const;
+    [[nodiscard]] std::vector<const core::FileEntry*> selected_entries() const;
+    [[nodiscard]] const core::DirectoryListing* listing() const noexcept;
+    [[nodiscard]] std::shared_ptr<const core::DirectoryListing> listing_shared() const noexcept;
+    [[nodiscard]] bool has_selection() const noexcept;
+    [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
+
+private:
+    struct Column {
+        core::SortKey key = core::SortKey::Name;
+        std::wstring label;
+        D2D1_RECT_F rect{};
+        bool visible = false;
+        DWRITE_TEXT_ALIGNMENT alignment = DWRITE_TEXT_ALIGNMENT_LEADING;
+    };
+
+    void RebuildColumns();
+    void BuildRowMap();
+    void ClampScroll();
+    void NotifySelectionChanged();
+    void SelectSingle(std::uint32_t entry_index);
+    void Toggle(std::uint32_t entry_index);
+    void SelectRange(std::uint32_t from_entry, std::uint32_t to_entry);
+    void ClearSelectionInternal();
+    void ActivateRow(int row);
+    void MoveFocus(int rows, bool extend);
+    void EnsureRowVisible(std::size_t row);
+    void PaintEmptyState(Renderer& renderer, const Theme& theme);
+    void PaintHeader(Renderer& renderer, const Theme& theme);
+    void PaintScrollbar(Renderer& renderer, const Theme& theme);
+    void PaintRenameEditor(Renderer& renderer, const Theme& theme);
+    void ClearRenameState();
+    void RenameDeleteSelection();
+    void RenameInsertText(std::wstring_view text);
+    void RenameSetCaretFromX(float x);
+    void RenameEnsureCaretVisible();
+    [[nodiscard]] D2D1_RECT_F RenameEditorRect() const;
+    [[nodiscard]] DWRITE_FONT_WEIGHT RenameWeight() const;
+    [[nodiscard]] int RowAt(float x, float y) const;
+    [[nodiscard]] int HeaderAt(float x, float y) const;
+    [[nodiscard]] float MaxScroll() const;
+    [[nodiscard]] std::size_t RowFromEntry(std::uint32_t entry_index) const;
+    [[nodiscard]] bool RowVisible(std::size_t row) const;
+    [[nodiscard]] D2D1_RECT_F RetryRect() const;
+    [[nodiscard]] D2D1_RECT_F ScrollTrack() const;
+    [[nodiscard]] D2D1_RECT_F ScrollThumb() const;
+    [[nodiscard]] bool EntrySelected(std::uint32_t entry_index) const;
+
+    D2D1_RECT_F bounds_{};
+    D2D1_RECT_F list_rect_{};
+    std::shared_ptr<const core::DirectoryListing> listing_;
+    std::vector<std::uint32_t> row_by_entry_;
+    std::unordered_set<std::uint32_t> selected_;
+    std::optional<std::uint32_t> focus_entry_;
+    std::optional<std::uint32_t> anchor_entry_;
+    mutable std::vector<const core::FileEntry*> selected_cache_;
+    mutable bool cache_dirty_ = true;
+
+    std::array<Column, 4> columns_{ {
+        { core::SortKey::Name, L"Name", {}, false, DWRITE_TEXT_ALIGNMENT_LEADING },
+        { core::SortKey::Type, L"Type", {}, false, DWRITE_TEXT_ALIGNMENT_LEADING },
+        { core::SortKey::Size, L"Size", {}, false, DWRITE_TEXT_ALIGNMENT_TRAILING },
+        { core::SortKey::DateModified, L"Date modified", {}, false, DWRITE_TEXT_ALIGNMENT_LEADING },
+    } };
+
+    bool loading_ = false;
+    std::wstring error_message_;
+    Renderer* renderer_ = nullptr;
+    std::optional<std::uint32_t> renaming_entry_;
+    std::optional<std::uint32_t> drop_entry_;
+    bool drop_background_ = false;
+    std::wstring rename_buffer_;
+    std::size_t rename_caret_ = 0;
+    std::size_t rename_anchor_ = 0;
+    float rename_scroll_ = 0.0f;
+    bool caret_visible_ = true;
+    float scroll_ = 0.0f;
+    int hovered_row_ = -1;
+    int hovered_header_ = -1;
+    int pressed_header_ = -1;
+    bool retry_pressed_ = false;
+    bool retry_hovered_ = false;
+    bool scrollbar_hovered_ = false;
+    bool scrollbar_dragging_ = false;
+    float scrollbar_drag_offset_ = 0.0f;
+    float scrollbar_drag_scroll_ = 0.0f;
+    Callbacks callbacks_;
+};
+
+} // namespace uf::ui

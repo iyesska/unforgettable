@@ -1,0 +1,75 @@
+#pragma once
+
+#include "ui/rendering/icons.h"
+#include "ui/rendering/renderer.h"
+#include "ui/theme/theme.h"
+
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace uf::ui {
+
+struct MenuItem {
+    int id = 0;
+    std::wstring label;
+    std::wstring shortcut;
+    Icon icon = Icon::None;
+    bool checked = false;
+    bool enabled = true;
+    bool separator = false;
+    bool heading = false;
+    bool danger = false;
+};
+
+/// A custom-drawn popup menu. It lives inside the main window's render surface
+/// so it follows the application theme, typography and DPI exactly.
+class PopupMenu {
+public:
+    struct Callbacks {
+        std::function<void(int)> command;
+        std::function<void()> dismissed;
+    };
+
+    void SetCallbacks(Callbacks callbacks);
+
+    void Show(Renderer& renderer, std::vector<MenuItem> items, D2D1_POINT_2F anchor,
+              bool align_right = false, std::wstring heading = {}, std::wstring footer = {});
+    void Hide();
+    void Dismiss();
+
+    [[nodiscard]] bool visible() const noexcept;
+    [[nodiscard]] bool contains(float x, float y) const;
+    [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
+
+    void Paint(Renderer& renderer, const Theme& theme);
+    bool OnMouseMove(float x, float y);
+    bool OnMouseDown(float x, float y);
+    bool OnMouseUp(float x, float y);
+    bool OnKeyDown(UINT virtual_key);
+
+private:
+    struct Row {
+        MenuItem item;
+        D2D1_RECT_F rect{};
+        bool interactive = false;
+    };
+
+    void Layout(Renderer& renderer);
+    void Execute(int index);
+    void MoveSelection(int direction);
+    [[nodiscard]] int HitTest(float x, float y) const;
+
+    bool visible_ = false;
+    std::vector<Row> rows_;
+    std::wstring heading_;
+    std::wstring footer_;
+    D2D1_RECT_F bounds_{};
+    int hovered_ = -1;
+    int pressed_ = -1;
+    int keyboard_index_ = -1;
+    bool keyboard_active_ = false;
+    Callbacks callbacks_;
+};
+
+} // namespace uf::ui

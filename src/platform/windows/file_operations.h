@@ -1,0 +1,29 @@
+#pragma once
+
+#include <windows.h>
+
+#include <string>
+#include <vector>
+
+namespace uf::platform {
+
+/// Posted to the owner window when an asynchronous shell operation finishes.
+/// wParam holds the operation id and lParam the final HRESULT.
+inline constexpr UINT kFileOperationFinishedMessage = WM_APP + 21;
+
+enum class FileOperationKind { Copy, Move, Delete };
+
+bool copy_items(HWND owner, const std::vector<std::wstring>& paths,
+                const std::wstring& destination, UINT_PTR operation_id, std::wstring& error);
+
+bool move_items(HWND owner, const std::vector<std::wstring>& paths,
+                const std::wstring& destination, UINT_PTR operation_id, std::wstring& error);
+
+bool delete_items(HWND owner, const std::vector<std::wstring>& paths, bool permanent,
+                  UINT_PTR operation_id, std::wstring& error);
+
+/// Renames a single item inside its current folder. This is a metadata-only
+/// operation and completes before returning.
+bool rename_item(const std::wstring& path, const std::wstring& new_name, std::wstring& error);
+
+} // namespace uf::platform

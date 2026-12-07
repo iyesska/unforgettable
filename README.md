@@ -1,0 +1,196 @@
+# Unforgettable
+
+**Everything in its place. Nothing in your way.**
+
+A premium, lightweight file manager for Windows, built as a native C++23 application with Win32, Direct2D and DirectWrite. No Electron, no Chromium, no JavaScript runtime.
+
+![Unforgettable, dark theme](screenshots/unforgettable-dark.png)
+
+## Status
+
+Version **0.2.0** is a complete desktop file manager for daily use: it browses real folders and performs the everyday file operations — copy, cut, paste, rename, delete, new folder, drag and drop and tabbed navigation — through the Windows shell engine. It never ships fabricated or placeholder data.
+
+The UI is English-only. Light and dark themes are complete, as is a system theme that follows the Windows app theme.
+
+<p align="center">
+  <img src="screenshots/unforgettable-light.png" alt="Unforgettable, light theme" width="100%">
+</p>
+
+## What works
+
+- **Details view** with Name, Type, Size and Date modified. Sorting by any column, ascending or descending, with an optional "folders before files" rule.
+- **Real, asynchronous filesystem access.** Directory enumeration and sorting run on a worker thread; the UI thread never touches the disk. Large folders stay responsive (5,000 entries load in about 2 ms of core work).
+- **Navigation** with a real history: back, forward, up, breadcrumb segments, and an editable path field that accepts environment variables (`%TEMP%`), quotes, forward slashes and extended-length paths.
+- **Tabs** for keeping several folders open in one window. Each tab owns its history, listing, selection and scroll position, so switching away and back restores exactly where you were. Create a tab with `+`, `Ctrl`+`T` or a double-click on empty tab-strip space; close it with the tab button, a middle-click or `Ctrl`+`W`.
+- **File management** through Windows `IFileOperation`: copy, cut, paste, rename inline and delete with native progress and error reporting. Deletions go to the Recycle Bin by default; permanent deletion requires an explicit confirmation. Copying into the same folder generates Explorer-style `- Copy` names.
+- **Drag and drop** between Unforgettable and Explorer or any other shell application. Drop onto empty list space, a folder row or a sidebar place; hold `Ctrl` to copy and `Shift` to move. Internal drags highlight the exact destination, and external drags show the native Windows drag image.
+- **Places sidebar** for Home, Desktop, Downloads, Documents, Pictures, Music and Videos, plus every local drive with its actual free space.
+- **Custom window chrome** drawn with Direct2D: borderless window with native resize borders, snapping, shadow, maximize handling and taskbar icon. The supplied Unforgettable mark is used as the app icon and title-bar mark.
+- **Context menus** drawn inside the window: open, show in Windows Explorer, cut, copy, paste, rename, delete, copy path(s), new folder and the standard Windows Properties sheet.
+- **Status bar** with real data only: item and folder counts, selected size, drive free space, process working set and CPU usage.
+- **Keyboard-first operation**, with range and multi-selection plus direct path editing.
+- **Local settings** in `%LOCALAPPDATA%\Unforgettable\settings.ini`. Theme, filters, sorting, last folder and window geometry persist across restarts.
+- **No telemetry, no background services, no indexing, no elevation.** The app links only against Windows system libraries and the embedded Manrope font.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Alt`+`Left` / `Alt`+`Right` | Back / forward |
+| `Alt`+`Up` or `Backspace` | Go to parent folder |
+| `Alt`+`D` or `Ctrl`+`L` | Edit the current path |
+| `Enter` | In the path editor: navigate. In the list: open the focused item. While renaming: commit |
+| `Esc` | Cancel path editing or inline rename, close a menu, or clear the list selection |
+| `F2` | Rename the selected item inline |
+| `Delete` | Move the selection to the Recycle Bin |
+| `Shift`+`Delete` | Delete the selection permanently (confirmation required) |
+| `Ctrl`+`C` | Copy the selected files |
+| `Ctrl`+`X` | Cut the selected files |
+| `Ctrl`+`V` | Paste files into the current folder |
+| `Ctrl`+`Shift`+`C` | Copy the selected path(s) as text |
+| `Ctrl`+`Shift`+`N` | Create a new folder and rename it inline |
+| `F5` or `Ctrl`+`R` | Refresh the current folder |
+| `Ctrl`+`T` | Open a new tab in the current folder |
+| `Ctrl`+`W` | Close the active tab |
+| `Ctrl`+`Tab` / `Ctrl`+`Shift`+`Tab` | Next / previous tab |
+| `Ctrl`+`1` … `Ctrl`+`8` | Select that tab |
+| `Ctrl`+`9` | Select the last tab |
+| `Up` / `Down` | Move the selection |
+| `Page Up` / `Page Down` | Move one screen |
+| `Home` / `End` | First / last item |
+| `Shift`+arrows / `Shift`+click | Extend the selection |
+| `Ctrl`+click | Toggle one item in the selection |
+| `Ctrl`+`A` | Select all items |
+| `Ctrl`+`Shift`+`H` | Show or hide hidden items |
+| `Ctrl`+`Shift`+`S` | Show or hide protected system items |
+| `Alt`+`Enter` | Windows Properties for the selected item |
+
+Double-click opens an item. Column headers sort; clicking the active column reverses the order. A right-click on empty list space opens folder actions. Middle-click a tab to close it.
+
+Drag files with the left mouse button. The default effect is a move inside one volume and a copy across volumes; `Ctrl` forces a copy and `Shift` forces a move. Dropping a folder into itself or a descendant is rejected.
+
+## Build
+
+### Requirements
+
+- Windows 10 or Windows 11, x64
+- Visual Studio 2022 Build Tools with the **Desktop development with C++** workload (MSVC 19.38 or newer)
+- CMake 3.25 or newer and Ninja. `scripts/build.ps1` locates the copies bundled with Visual Studio.
+- PowerShell 5.1 or newer
+
+### One command
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Release -Test
+```
+
+The script imports the MSVC environment from `vcvars64.bat`, configures the `release` preset, builds and runs the test suite. The executable is written to:
+
+```
+build\release\bin\Unforgettable.exe
+```
+
+Available configurations are `Debug`, `Release` and `RelWithDebInfo`. Add `-Clean` to recreate the build directory.
+
+### Manual CMake
+
+Run these from a shell where `vcvars64.bat` has been imported:
+
+```powershell
+cmake --preset release
+cmake --build --preset release
+ctest --preset release
+```
+
+### Run
+
+```powershell
+.\build\release\bin\Unforgettable.exe
+.\build\release\bin\Unforgettable.exe "C:\Windows\System32"
+```
+
+An optional first argument sets the starting folder. Without one, the app restores the last folder from settings.
+
+## Architecture
+
+| Layer | Responsibility |
+| --- | --- |
+| `src/core` | Path normalization and breadcrumbs, directory enumeration, immutable listings and sort indices, navigation history, settings, value formatting. No UI dependencies. |
+| `src/services` | `DirectoryLoader`: one background worker per tab, coalesced navigation requests, generation tokens and cancellation, asynchronous sorting. |
+| `src/platform/windows` | Drives, known folders, shell actions, file clipboard, OLE drag and drop, `IFileOperation` file management, task dialogs, system theme, process metrics, and English Win32/HRESULT error mapping. |
+| `src/ui` | Direct2D/DirectWrite renderer, theme tokens, icons, custom title bar, tab strip, toolbar, sidebar, status bar, popup menus and the virtualized details view. |
+| `src/app` | Window creation, message loop, layout, commands and resource wiring. |
+
+Design decisions worth knowing:
+
+- **Immutable snapshots.** A completed enumeration produces a `DirectoryListing` shared by `shared_ptr`. Sorting creates a new index over the same entries rather than mutating them, so painting never observes a partially updated list.
+- **The UI thread never blocks on the filesystem.** Each tab has its own worker, so a slow folder in one tab does not delay another. Only workers enumerate or sort; results arrive as window messages. A new navigation in a tab supersedes that tab's pending work instead of queueing behind it.
+- **Custom chrome without losing native behavior.** `WM_NCCALCSIZE` removes the standard frame while `WM_NCHITTEST`, `WM_GETMINMAXINFO` and DWM preserve resize borders, snap layouts, shadows, maximizing to the work area and the taskbar icon.
+- **Shell-native file operations.** The clipboard uses `CF_HDROP` plus the Preferred DropEffect format, so items copied here paste in Explorer and vice versa. Copy, move and delete run asynchronously through `IFileOperation` with a progress sink; the UI stays responsive and refreshes when the shell finishes. Permanent deletion always requires an explicit task-dialog confirmation.
+- **Standards-based drag and drop.** Dragging publishes `CF_HDROP` through an `IDataObject` and `IDropSource`; dropping accepts the same format through an `IDropTarget`, so files move between Unforgettable and Explorer without a private protocol. The shell's `IDropTargetHelper` draws the native drag image over the app, and destinations are validated before any operation starts.
+- **One tab state, restored exactly.** Every tab keeps its own `DirectoryListing`, selected names, focused row and scroll offset. Names rather than indices are stored, so a refreshed tab reattaches the selection even if the sort order changed.
+- **One visual system.** Manrope is embedded at five static weights; color, spacing and type tokens live in `src/ui/theme`. Menus are drawn by the same renderer as the rest of the window, so light and dark themes stay consistent.
+- **Honest state.** Loading, empty and error states are distinct; errors use the actual Win32 code, mapped to stable English text. Buttons that appear are wired to real actions.
+
+### Project layout
+
+```
+assets/            Logo files, .ico, Manrope fonts and OFL license
+scripts/build.ps1  MSVC + CMake + Ninja build entry point
+src/app/           Application entry point, main window, resources
+src/core/          Filesystem, formatting, navigation and settings logic
+src/platform/      Windows-specific services
+src/services/      Background directory loader
+src/ui/            Renderer, theme, components and views
+tests/unit/        Native unit-test runner and suites
+```
+
+## Performance
+
+Measured on Windows 11, 16 logical processors, Release build, warm filesystem cache:
+
+| Metric | Result |
+| --- | --- |
+| Start to first window | 216–317 ms (3 runs) |
+| Enumerate `C:\Windows\System32` (4,997 entries) | 1.7–2.1 ms core work (5 runs) |
+| Working set / private memory after 3 s idle | ≈ 54 MB / ≈ 70 MB |
+| Idle CPU, sampled by the app | 0.1–0.4 % |
+| Executable size | 1.50 MB |
+
+These are measurements, not budgets. Enumeration and sorting stay off the UI thread, and the list is virtualized, so only visible rows are painted.
+
+## Testing
+
+The native test executable covers path normalization, listing construction and sorting, directory enumeration, formatting, file-name validation, drop destination rules, settings round-trips and navigation history. Run it with:
+
+```powershell
+ctest --preset release
+```
+
+or directly:
+
+```powershell
+.\build\release\bin\unforgettable-tests.exe
+```
+
+The suite currently has **54 cases** and passes. UI behavior — window chrome, themes, menus, path editing, keyboard navigation, inline rename, new folder, copy/cut/paste, Recycle Bin, permanent deletion, drag and drop in both directions with Explorer, and tab creation, switching, state restoration and closing — was verified manually on a disposable folder. There is no automated UI test harness yet.
+
+## Scope and limitations
+
+Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of every Explorer feature:
+
+- Drag and drop moves or copies files but does not reorder rows, spring-open folders while hovering, or create shortcuts.
+- Tabs are session-only: they do not restore after a restart, reorder by dragging, or expose a tab context menu.
+- Copy, move and delete are delegated to the Windows shell engine, so conflict, elevation and long-operation prompts are the native Windows ones. Undo is available through the Recycle Bin, not inside the app.
+- No search, indexing, split view, thumbnails, previews or per-folder view settings.
+- No custom handling for network shares, cloud placeholders or removable-media events; drives come from Windows, and enumeration reports real errors when a location is unavailable.
+- English-only interface. Windows error codes are mapped to English text rather than the system language.
+- A single window with tabs. Settings are per user. The app never requests elevation.
+- x64 is built and tested. ARM64 is kept in scope but has not been validated.
+- A very long path is passed to Win32 with the `\\?\` prefix internally; behavior still depends on what the filesystem and Windows components accept.
+
+## License
+
+**Proprietary, all rights reserved.** Copyright © 2026 iyesska. A release license has not been chosen yet; the source is available for evaluation and development with the author's permission only. See [LICENSE](LICENSE).
+
+Manrope is Copyright 2018 The Manrope Project Authors and is licensed under the SIL Open Font License 1.1; see [assets/fonts/OFL.txt](assets/fonts/OFL.txt). The Unforgettable name, logo and mark are brand assets of iyesska.

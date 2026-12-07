@@ -1,0 +1,92 @@
+#include "test_framework.h"
+
+#include "core/filesystem/path_utils.h"
+
+#include <windows.h>
+
+using namespace uf::core;
+
+UF_TEST(normalize_handles_slashes_and_trailing_separator) {
+    const std::wstring path = normalize_path(L"  C:/Windows/System32/  ");
+    UF_CHECK(path == L"C:\\Windows\\System32");
+}
+
+UF_TEST(normalize_preserves_drive_root) {
+    UF_CHECK(normalize_path(L"C:\\") == L"C:\\");
+    UF_CHECK(normalize_path(L"c:/") == L"c:\\");
+    UF_CHECK(normalize_path(L"C:") == L"C:\\");
+}
+
+UF_TEST(normalize_strips_outer_quotes) {
+    UF_CHECK(normalize_path(L"\"C:\\Windows\"") == L"C:\\Windows");
+}
+
+UF_TEST(normalize_resolves_relative_segments) {
+    UF_CHECK(normalize_path(L"C:\\Windows\\System32\\..\\Temp") == L"C:\\Windows\\Temp");
+}
+
+UF_TEST(normalize_expands_environment_variables) {
+    SetEnvironmentVariableW(L"UNFORGETTABLE_TEST_DIR", L"C:\\Windows");
+    const std::wstring path = normalize_path(L"%UNFORGETTABLE_TEST_DIR%\\System32");
+    UF_CHECK(path == L"C:\\Windows\\System32");
+    SetEnvironmentVariableW(L"UNFORGETTABLE_TEST_DIR", nullptr);
+}
+
+UF_TEST(parent_of_nested_directory) {
+    UF_CHECK(parent_path(L"C:\\Users\\Public") == L"C:\\Users");
+    UF_CHECK(parent_path(L"C:\\Users") == L"C:\\");
+    UF_CHECK(parent_path(L"C:\\") == L"C:\\");
+}
+
+UF_TEST(file_name_and_root_detection) {
+    UF_CHECK(file_name(L"C:\\Users\\Public") == L"Public");
+    UF_CHECK(is_root_path(L"C:\\"));
+    UF_CHECK(is_root_path(L"\\\\server\\share\\"));
+    UF_CHECK(!is_root_path(L"C:\\Users"));
+}
+
+UF_TEST(volume_root_is_stable) {
+    UF_CHECK(volume_root_for_path(L"C:\\Users\\Public") == L"C:\\");
+    UF_CHECK(volume_root_for_path(L"C:\\") == L"C:\\");
+}
+
+UF_TEST(join_path_avoids_duplicate_separator) {
+    UF_CHECK(join_path(L"C:\\Users", L"Public") == L"C:\\Users\\Public");
+    UF_CHECK(join_path(L"C:\\Users\\", L"Public") == L"C:\\Users\\Public");
+    UF_CHECK(join_path(L"C:\\", L"Users") == L"C:\\Users");
+}
+
+UF_TEST(paths_equal_is_case_insensitive_and_ignores_trailing_slash) {
+    UF_CHECK(paths_equal(L"C:\\Users\\Public", L"c:\\users\\public\\"));
+    UF_CHECK(!paths_equal(L"C:\\Users\\Public", L"C:\\Users\\Public2"));
+    UF_CHECK(!paths_equal(L"", L"C:\\"));
+}
+
+UF_TEST(extended_path_prefix) {
+    UF_CHECK(to_extended_path(L"C:\\Windows") == L"\\\\?\\C:\\Windows");
+    UF_CHECK(to_extended_path(L"\\\\server\\share") == L"\\\\?\\UNC\\server\\share");
+    UF_CHECK(to_extended_path(L"\\\\?\\C:\\Windows") == L"\\\\?\\C:\\Windows");
+}
+
+UF_TEST(breadcrumbs_split_nested_path) {
+    const auto segments = breadcrumb_segments(L"C:\\Users\\Public\\Documents");
+    UF_REQUIRE(segments.size() == 4);
+    UF_CHECK(segments[0].label == L"C:");
+    UF_CHECK(segments[0].path == L"C:\\");
+    UF_CHECK(segments[1].label == L"Users");
+    UF_CHECK(segments[1].path == L"C:\\Users");
+    UF_CHECK(segments[3].label == L"Documents");
+    UF_CHECK(segments[3].path == L"C:\\Users\\Public\\Documents");
+}
+
+UF_TEST(breadcrumbs_for_drive_root) {
+    const auto segments = breadcrumb_segments(L"C:\\");
+    UF_REQUIRE(segments.size() == 1);
+    UF_CHECK(segments[0].path == L"C:\\");
+}
+
+UF_TEST(breadcrumbs_for_unc_path) {
+    const auto segments = breadcrumb_segments(L"\\\\server\\share\\folder");
+    UF_REQUIRE(segments.size() >= 2);
+    UF_CHECK(segments.back().label == L"folder");
+}

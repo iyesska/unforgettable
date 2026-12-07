@@ -1,0 +1,2254 @@
+#include "app/main_window.h"
+
+#include "app/app_resources.h"
+#include "core/filesystem/drop_rules.h"
+#include "core/filesystem/format_utils.h"
+#include "core/filesystem/path_utils.h"
+#include "platform/windows/clipboard.h"
+#include "platform/windows/file_clipboard.h"
+#include "platform/windows/file_drag.h"
+#include "platform/windows/file_operations.h"
+#include "platform/windows/shell_actions.h"
+#include "platform/windows/shell_dialogs.h"
+#include "platform/windows/system_theme.h"
+#include "platform/windows/win32_error.h"
+#include "ui/rendering/icons.h"
+
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <windowsx.h>
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <optional>
+#include <unordered_set>
+#include <utility>
+
+namespace uf::app {
+namespace {
+
+constexpr wchar_t kWindowClass[] = L"Unforgettable.Native.Window";
+constexpr UINT kCaretTimerId = 1;
+constexpr UINT kMetricsTimerId = 2;
+constexpr UINT kStatusTimerId = 3;
+constexpr UINT kDropRefreshTimerId = 4;
+constexpr UINT kCaretIntervalMs = 530;
+constexpr UINT kMetricsIntervalMs = 2000;
+constexpr UINT kStatusMessageMs = 3200;
+constexpr UINT kDropRefreshDelayMs = 700;
+
+constexpr int kCommandThemeSystem = 1001;
+constexpr int kCommandThemeLight = 1002;
+constexpr int kCommandThemeDark = 1003;
+constexpr int kCommandToggleHidden = 1010;
+constexpr int kCommandToggleSystem = 1011;
+constexpr int kCommandToggleFoldersFirst = 1012;
+constexpr int kCommandOpenSettingsFolder = 1020;
+
+constexpr int kCommandContextOpen = 2001;
+constexpr int kCommandContextReveal = 2002;
+constexpr int kCommandContextCopyPath = 2003;
+constexpr int kCommandContextProperties = 2004;
+constexpr int kCommandContextCut = 2005;
+constexpr int kCommandContextCopy = 2006;
+constexpr int kCommandContextRename = 2007;
+constexpr int kCommandContextDelete = 2008;
+
+constexpr int kCommandBackgroundRefresh = 2101;
+constexpr int kCommandBackgroundReveal = 2102;
+constexpr int kCommandBackgroundCopyPath = 2103;
+constexpr int kCommandBackgroundNewFolder = 2104;
+constexpr int kCommandBackgroundPaste = 2105;
+
+constexpr DWORD kDwmUseImmersiveDarkMode = 20;
+constexpr DWORD kDwmWindowCornerPreference = 33;
+
+ui::Icon icon_for_place(const std::wstring& id) {
+    if (id == L"home") {
+        return ui::Icon::Home;
+    }
+    if (id == L"desktop") {
+        return ui::Icon::Desktop;
+    }
+    if (id == L"downloads") {
+        return ui::Icon::Downloads;
+    }
+    if (id == L"documents") {
+        return ui::Icon::Documents;
+    }
+    if (id == L"pictures") {
+        return ui::Icon::Pictures;
+    }
+    if (id == L"music") {
+        return ui::Icon::Music;
+    }
+    if (id == L"videos") {
+        return ui::Icon::Videos;
+    }
+    return ui::Icon::Folder;
+}
+
+bool register_window_class(HINSTANCE instance, std::wstring& error) {
+    WNDCLASSEXW window_class{};
+    window_class.cbSize = sizeof(window_class);
+    window_class.style = CS_DBLCLKS;
+    window_class.lpfnWndProc = &MainWindow::WindowProc;
+    window_class.hInstance = instance;
+    window_class.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_UNFORGETTABLE_ICON));
+    window_class.hIconSm = window_class.hIcon;
+    window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    window_class.lpszClassName = kWindowClass;
+
+    if (RegisterClassExW(&window_class) == 0) {
+        if (GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+            return true;
+        }
+        error = L"The window class could not be registered (";
+        error += platform::format_win32_error(GetLastError());
+        error += L").";
+        return false;
+    }
+    return true;
+}
+
+ui::Modifiers current_modifiers() {
+    return ui::Modifiers{
+        (GetKeyState(VK_SHIFT) & 0x8000) != 0,
+        (GetKeyState(VK_CONTROL) & 0x8000) != 0,
+        (GetKeyState(VK_MENU) & 0x8000) != 0,
+    };
+}
+
+std::wstring entry_full_path(const std::wstring& folder, const core::FileEntry& entry) {
+    return core::join_path(folder, entry.name);
+}
+
+std::wstring item_count_label(std::size_t count) {
+    return count == 1 ? L"1 item" : std::to_wstring(count) + L" items";
+}
+
+bool is_path_within(const std::wstring& child, const std::wstring& parent) {
+    if (child.size() <= parent.size() || parent.empty()) {
+        return false;
+    }
+    if (CompareStringOrdinal(child.c_str(), static_cast<int>(parent.size()), parent.c_str(),
+                             static_cast<int>(parent.size()), TRUE) != CSTR_EQUAL) {
+        return false;
+    }
+    return parent.back() == L'\\' || child[parent.size()] == L'\\';
+}
+
+} // namespace
+
+MainWindow::MainWindow() = default;
+
+MainWindow::~MainWindow() {
+    if (window_ != nullptr && IsWindow(window_) != FALSE) {
+        DestroyWindow(window_);
+    }
+    window_ = nullptr;
+    for (TabState& tab : tabs_) {
+        if (tab.loader) {
+            tab.loader->Stop();
+        }
+    }
+    tabs_.clear();
+}
+
+bool MainWindow::Create(HINSTANCE instance, std::wstring initial_path, int show_command,
+                        std::wstring& error) {
+    instance_ = instance;
+    initial_path_ = std::move(initial_path);
+    settings_path_ = core::default_settings_path();
+    settings_ = core::load_settings(settings_path_);
+    sort_ = settings_.sort;
+
+    if (!register_window_class(instance, error)) {
+        return false;
+    }
+
+    const UINT system_dpi = GetDpiForSystem();
+    const float scale = static_cast<float>(system_dpi) / 96.0f;
+
+    RECT work_area{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work_area, 0);
+    const int work_width = std::max(1L, work_area.right - work_area.left);
+    const int work_height = std::max(1L, work_area.bottom - work_area.top);
+
+    int width_dip = settings_.window_width_dip > 0 ? settings_.window_width_dip : 1280;
+    int height_dip = settings_.window_height_dip > 0 ? settings_.window_height_dip : 820;
+    const int available_width_dip =
+        std::max(640, static_cast<int>(static_cast<float>(work_width) / scale) - 32);
+    const int available_height_dip =
+        std::max(480, static_cast<int>(static_cast<float>(work_height) / scale) - 32);
+    width_dip = std::clamp(width_dip, 640, available_width_dip);
+    height_dip = std::clamp(height_dip, 480, available_height_dip);
+
+    const int window_width = std::max(320, MulDiv(width_dip, static_cast<int>(system_dpi), 96));
+    const int window_height = std::max(240, MulDiv(height_dip, static_cast<int>(system_dpi), 96));
+    const int window_x = work_area.left + std::max(0, (work_width - window_width) / 2);
+    const int window_y = work_area.top + std::max(0, (work_height - window_height) / 2);
+
+    // A resizable popup frame gives us native resizing, snapping, shadows and
+    // taskbar behavior without ever drawing Windows' own caption bar.
+    constexpr DWORD kWindowStyle = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX |
+                                   WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN;
+    window_ = CreateWindowExW(WS_EX_APPWINDOW, kWindowClass, L"Unforgettable", kWindowStyle,
+                              window_x, window_y, window_width, window_height, nullptr, nullptr,
+                              instance, this);
+    if (window_ == nullptr) {
+        error = L"The main window could not be created (";
+        error += platform::format_win32_error(GetLastError());
+        error += L").";
+        return false;
+    }
+
+    SetWindowLongPtrW(window_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+
+    if (!initialize(error)) {
+        DestroyWindow(window_);
+        window_ = nullptr;
+        return false;
+    }
+
+    if (settings_.maximized) {
+        ShowWindow(window_, SW_SHOWMAXIMIZED);
+    } else {
+        ShowWindow(window_, show_command == SW_SHOWDEFAULT ? SW_SHOWNORMAL : show_command);
+    }
+    UpdateWindow(window_);
+    return true;
+}
+
+int MainWindow::Run() {
+    MSG message{};
+    int result = 0;
+    while ((result = GetMessageW(&message, nullptr, 0, 0)) != 0) {
+        if (result == -1) {
+            return 1;
+        }
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return static_cast<int>(message.wParam);
+}
+
+LRESULT CALLBACK MainWindow::WindowProc(HWND window, UINT message, WPARAM wparam,
+                                        LPARAM lparam) {
+    MainWindow* self =
+        reinterpret_cast<MainWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (message == WM_NCCREATE) {
+        const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lparam);
+        self = static_cast<MainWindow*>(create->lpCreateParams);
+        if (self != nullptr) {
+            self->window_ = window;
+            SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        }
+    }
+    if (self == nullptr) {
+        return DefWindowProcW(window, message, wparam, lparam);
+    }
+    return self->HandleMessage(message, wparam, lparam);
+}
+
+bool MainWindow::initialize(std::wstring& error) {
+    if (!renderer_.Initialize(window_, error)) {
+        return false;
+    }
+
+    apply_theme();
+    places_ = platform::load_user_places();
+    drives_ = platform::enumerate_drives();
+    initialize_sidebar();
+    initialize_callbacks();
+    initialize_drag_drop();
+    metrics_.Sample();
+    layout();
+
+    TabState initial;
+    initial.loader = std::make_unique<services::DirectoryLoader>(window_, kDirectoryMessage);
+    tabs_.push_back(std::move(initial));
+    active_tab_ = 0;
+    initialized_ = true;
+
+    SetTimer(window_, kCaretTimerId, kCaretIntervalMs, nullptr);
+    SetTimer(window_, kMetricsTimerId, kMetricsIntervalMs, nullptr);
+
+    navigate_to(resolve_initial_path(), false);
+    return true;
+}
+
+void MainWindow::initialize_callbacks() {
+    ui::TitleBar::Callbacks title_callbacks;
+    title_callbacks.minimize = [this] { ShowWindow(window_, SW_MINIMIZE); };
+    title_callbacks.toggle_maximize = [this] {
+        ShowWindow(window_, IsZoomed(window_) != FALSE ? SW_RESTORE : SW_MAXIMIZE);
+    };
+    title_callbacks.close = [this] { PostMessageW(window_, WM_CLOSE, 0, 0); };
+    title_bar_.SetCallbacks(std::move(title_callbacks));
+
+    ui::TabStrip::Callbacks tab_callbacks;
+    tab_callbacks.select_tab = [this](std::size_t index) { activate_tab(index, true); };
+    tab_callbacks.close_tab = [this](std::size_t index) { close_tab(index); };
+    tab_callbacks.new_tab = [this] { create_new_tab(); };
+    tab_strip_.SetCallbacks(std::move(tab_callbacks));
+
+    ui::Toolbar::Callbacks toolbar_callbacks;
+    toolbar_callbacks.back = [this] { go_back(); };
+    toolbar_callbacks.forward = [this] { go_forward(); };
+    toolbar_callbacks.up = [this] { go_up(); };
+    toolbar_callbacks.refresh = [this] { refresh(); };
+    toolbar_callbacks.navigate = [this](const std::wstring& path) { navigate_to(path, true); };
+    toolbar_callbacks.settings = [this] { show_settings_menu(); };
+    toolbar_callbacks.editing_changed = [this](bool editing) { handle_editing_changed(editing); };
+    toolbar_.SetCallbacks(std::move(toolbar_callbacks));
+
+    ui::Sidebar::Callbacks sidebar_callbacks;
+    sidebar_callbacks.open_path = [this](const std::wstring& path) { navigate_to(path, true); };
+    sidebar_.SetCallbacks(std::move(sidebar_callbacks));
+
+    ui::FileListView::Callbacks list_callbacks;
+    list_callbacks.open_entry = [this](const core::FileEntry& entry) { open_entry(entry); };
+    list_callbacks.context_menu =
+        [this](const std::vector<const core::FileEntry*>& entries) {
+            context_entries_ = entries;
+            show_context_menu(context_anchor_);
+        };
+    list_callbacks.sort_requested = [this](core::SortKey key) { sort_by(key); };
+    list_callbacks.retry = [this] { refresh(); };
+    list_callbacks.selection_changed = [this] { invalidate_all(); };
+    list_callbacks.rename_committed =
+        [this](const core::FileEntry& entry, const std::wstring& new_name) {
+            rename_entry(entry, new_name);
+        };
+    file_list_.SetCallbacks(std::move(list_callbacks));
+
+    ui::PopupMenu::Callbacks popup_callbacks;
+    popup_callbacks.command = [this](int command) { handle_command(command); };
+    popup_callbacks.dismissed = [this] {
+        context_entries_.clear();
+        invalidate_all();
+    };
+    popup_.SetCallbacks(std::move(popup_callbacks));
+}
+
+void MainWindow::initialize_drag_drop() {
+    platform::FileDropCallbacks callbacks;
+    callbacks.resolve_target = [this](POINT screen) { return drop_target_at(screen); };
+    callbacks.hover_changed = [this](const std::wstring& destination) {
+        on_drop_hover(destination);
+    };
+    callbacks.drop = [this](const std::vector<std::wstring>& sources,
+                            const std::wstring& destination, bool move) {
+        on_files_dropped(sources, destination, move);
+    };
+
+    std::wstring error;
+    if (!platform::register_file_drop_target(window_, std::move(callbacks), error)) {
+        show_status_message(L"Drag and drop is unavailable. " + error);
+    } else {
+        drop_registered_ = true;
+    }
+}
+
+std::wstring MainWindow::drop_target_at(POINT screen) const {
+    if (window_ == nullptr || current_path_.empty()) {
+        return {};
+    }
+
+    POINT client = screen;
+    if (ScreenToClient(window_, &client) == FALSE) {
+        return {};
+    }
+    const float scale = dip_scale();
+    const D2D1_POINT_2F point = D2D1::Point2F(static_cast<float>(client.x) / scale,
+                                              static_cast<float>(client.y) / scale);
+
+    if (ui::contains(sidebar_.bounds(), point.x, point.y)) {
+        return sidebar_.PathAt(point.x, point.y);
+    }
+    if (ui::contains(file_list_.bounds(), point.x, point.y)) {
+        return file_list_.DropDestinationAt(point.x, point.y);
+    }
+    return {};
+}
+
+void MainWindow::on_drop_hover(const std::wstring& destination) {
+    if (destination == drop_destination_) {
+        return;
+    }
+    drop_destination_ = destination;
+    sidebar_.SetDropPath(drop_destination_);
+    file_list_.SetDropDestination(drop_destination_);
+    invalidate_all();
+}
+
+void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
+                                  const std::wstring& destination, bool move) {
+    drop_destination_.clear();
+    sidebar_.SetDropPath({});
+    file_list_.SetDropDestination({});
+    invalidate_all();
+
+    const std::vector<std::wstring> accepted =
+        core::filter_drop_sources(sources, destination);
+    if (accepted.empty()) {
+        return;
+    }
+
+    const UINT_PTR operation_id = next_operation_id_++;
+    const std::wstring label = item_count_label(accepted.size());
+    std::wstring error;
+    const bool started =
+        move ? platform::move_items(window_, accepted, destination, operation_id, error)
+             : platform::copy_items(window_, accepted, destination, operation_id, error);
+    if (!started) {
+        platform::show_operation_error(
+            window_, move ? L"The items could not be moved." : L"The items could not be copied.",
+            error);
+        return;
+    }
+
+    active_operations_[operation_id] = (move ? L"Moved " : L"Copied ") + label + L".";
+    show_status_message((move ? L"Moving " : L"Copying ") + label + L"...");
+}
+
+void MainWindow::start_drag_from_list() {
+    drag_pending_ = false;
+    if (drag_paths_.empty()) {
+        return;
+    }
+
+    std::vector<std::wstring> paths = std::move(drag_paths_);
+    drag_paths_.clear();
+    const DWORD effect =
+        platform::drag_files(window_, paths, DROPEFFECT_COPY | DROPEFFECT_MOVE);
+    if ((effect & DROPEFFECT_MOVE) != 0) {
+        SetTimer(window_, kDropRefreshTimerId, kDropRefreshDelayMs, nullptr);
+    }
+    invalidate_all();
+}
+
+void MainWindow::cancel_drag_candidate() {
+    drag_pending_ = false;
+    drag_paths_.clear();
+}
+
+void MainWindow::initialize_sidebar() {
+    std::vector<ui::SidebarItem> items;
+    items.reserve(places_.size() + drives_.size());
+
+    for (const platform::UserPlace& place : places_) {
+        ui::SidebarItem item;
+        item.label = place.label;
+        item.path = place.path;
+        item.icon = icon_for_place(place.id);
+        items.push_back(std::move(item));
+    }
+
+    for (const platform::DriveInfo& drive : drives_) {
+        ui::SidebarItem item;
+        item.label = drive.display_name;
+        item.path = drive.root;
+        item.icon = ui::Icon::Drive;
+        item.is_drive = true;
+        item.free_bytes = drive.free_bytes;
+        item.total_bytes = drive.total_bytes;
+        items.push_back(std::move(item));
+    }
+
+    sidebar_.SetItems(std::move(items), current_path_);
+}
+
+std::wstring MainWindow::resolve_initial_path() const {
+    auto usable_folder = [](const std::wstring& input) -> std::wstring {
+        const std::wstring normalized = core::normalize_path(input);
+        if (normalized.empty()) {
+            return {};
+        }
+        const DWORD attributes = GetFileAttributesW(normalized.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) {
+            return {};
+        }
+        if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            return normalized;
+        }
+        return core::parent_path(normalized);
+    };
+
+    if (!initial_path_.empty()) {
+        const std::wstring path = usable_folder(initial_path_);
+        if (!path.empty()) {
+            return path;
+        }
+    }
+    if (!settings_.last_path.empty()) {
+        const std::wstring path = usable_folder(settings_.last_path);
+        if (!path.empty()) {
+            return path;
+        }
+    }
+    for (const platform::UserPlace& place : places_) {
+        if (place.id == L"home" && !place.path.empty()) {
+            return place.path;
+        }
+    }
+    return L"C:\\";
+}
+
+void MainWindow::layout() {
+    if (window_ == nullptr) {
+        return;
+    }
+    const float width = renderer_.width();
+    const float height = renderer_.height();
+    if (width <= 1.0f || height <= 1.0f) {
+        return;
+    }
+
+    title_bar_.Layout(D2D1::RectF(0.0f, 0.0f, width, ui::kTitleBarHeight));
+    tab_strip_.Layout(D2D1::RectF(
+        ui::kTitleBarTabsLeft, 0.0f,
+        std::max(ui::kTitleBarTabsLeft + 80.0f, width - ui::kTitleBarControlsWidth),
+        ui::kTitleBarHeight));
+    toolbar_.Layout(renderer_,
+                    D2D1::RectF(0.0f, ui::kTitleBarHeight, width,
+                                ui::kTitleBarHeight + ui::kToolbarHeight));
+
+    const float content_top = ui::kTitleBarHeight + ui::kToolbarHeight;
+    const float content_bottom = std::max(content_top, height - ui::kStatusBarHeight);
+    const float sidebar_width = std::min(ui::kSidebarWidth, std::max(190.0f, width * 0.30f));
+    sidebar_.Layout(D2D1::RectF(0.0f, content_top, sidebar_width, content_bottom));
+    file_list_.Layout(D2D1::RectF(sidebar_width, content_top, width, content_bottom));
+    status_bar_.Layout(
+        D2D1::RectF(0.0f, height - ui::kStatusBarHeight, width, height));
+
+    if (popup_.visible()) {
+        popup_.Hide();
+    }
+}
+
+void MainWindow::paint() {
+    if (!renderer_.Begin(theme_.window)) {
+        invalidate_all();
+        return;
+    }
+
+    title_bar_.Paint(renderer_, theme_, IsZoomed(window_) != FALSE, active_);
+    tab_strip_.Paint(renderer_, theme_);
+    toolbar_.Paint(renderer_, theme_);
+    sidebar_.Paint(renderer_, theme_);
+    file_list_.Paint(renderer_, theme_);
+    status_bar_.Paint(renderer_, theme_, build_status_info());
+    popup_.Paint(renderer_, theme_);
+
+    if (!renderer_.End()) {
+        invalidate_all();
+    }
+}
+
+ui::StatusInfo MainWindow::build_status_info() const {
+    ui::StatusInfo info;
+    if (const core::DirectoryListing* listing = file_list_.listing()) {
+        info.item_count = listing->size();
+        info.folder_count = listing->folder_count;
+        info.file_count = listing->file_count;
+    }
+    info.selected_count = file_list_.selected_count();
+    info.selected_bytes = file_list_.selected_bytes();
+    info.free_bytes = free_bytes_;
+    info.total_bytes = total_bytes_;
+    info.has_free_space = has_free_space_;
+    info.working_set_bytes = metrics_.working_set_bytes();
+    info.cpu_percent = metrics_.cpu_percent();
+    info.loading = loading_;
+    info.message = status_message_;
+    return info;
+}
+
+void MainWindow::update_toolbar() {
+    ui::ToolbarState state;
+    state.can_back = history_.CanGoBack();
+    state.can_forward = history_.CanGoForward();
+    state.can_up = !current_path_.empty() && !core::is_root_path(current_path_);
+    state.loading = loading_;
+    state.path = current_path_;
+    toolbar_.SetState(std::move(state));
+    if (initialized_) {
+        toolbar_.RefreshLayout(renderer_);
+    }
+}
+
+void MainWindow::update_window_title() {
+    std::wstring title = L"Unforgettable";
+    if (!current_path_.empty()) {
+        const std::wstring name = core::file_name(current_path_);
+        if (!name.empty()) {
+            title = name + L" \u2014 Unforgettable";
+        }
+    }
+    SetWindowTextW(window_, title.c_str());
+}
+
+bool MainWindow::use_light_theme() const {
+    switch (settings_.theme) {
+    case core::ThemeMode::Light:
+        return true;
+    case core::ThemeMode::Dark:
+        return false;
+    case core::ThemeMode::System:
+        return platform::system_uses_light_theme();
+    }
+    return false;
+}
+
+void MainWindow::apply_theme() {
+    theme_ = ui::make_theme(use_light_theme());
+    if (window_ != nullptr) {
+        const BOOL dark = theme_.dark ? TRUE : FALSE;
+        DwmSetWindowAttribute(window_, kDwmUseImmersiveDarkMode, &dark, sizeof(dark));
+        const int preference = 2; // DWMWCP_ROUND
+        DwmSetWindowAttribute(window_, kDwmWindowCornerPreference, &preference,
+                              sizeof(preference));
+    }
+    if (initialized_) {
+        toolbar_.RefreshLayout(renderer_);
+    }
+    invalidate_all();
+}
+
+void MainWindow::navigate_to(std::wstring path, bool add_history) {
+    std::wstring normalized = core::normalize_path(path);
+    if (normalized.empty()) {
+        show_status_message(L"That path is not valid.");
+        return;
+    }
+
+    const bool same = !current_path_.empty() && core::paths_equal(current_path_, normalized);
+    if (same) {
+        refresh();
+        return;
+    }
+
+    pending_select_name_.clear();
+    pending_rename_name_.clear();
+
+    if (add_history) {
+        history_.Push(normalized);
+    } else if (history_.EntryCount() == 0) {
+        history_.Reset(normalized);
+    }
+
+    current_path_ = std::move(normalized);
+    status_message_.clear();
+    sidebar_.SetCurrentPath(current_path_);
+    update_window_title();
+    update_tab_strip();
+    update_toolbar();
+    start_load(false);
+}
+
+void MainWindow::start_load(bool keep_listing) {
+    services::DirectoryLoader* loader = active_loader();
+    if (loader == nullptr || tabs_.empty()) {
+        return;
+    }
+    TabState& tab = tabs_[active_tab_];
+    tab.path = current_path_;
+    if (!keep_listing) {
+        file_list_.SetListing(nullptr);
+        tab.has_free_space = false;
+        tab.free_bytes = 0;
+        tab.total_bytes = 0;
+        has_free_space_ = false;
+        free_bytes_ = 0;
+        total_bytes_ = 0;
+    }
+    file_list_.SetLoading(true);
+    loading_ = true;
+    tab.loading = true;
+    preserve_selection_on_result_ = keep_listing;
+    tab.token =
+        loader->Load(current_path_,
+                     core::EnumerationOptions{ settings_.show_hidden, settings_.show_system },
+                     sort_);
+    update_toolbar();
+    invalidate_all();
+}
+
+services::DirectoryLoader* MainWindow::active_loader() {
+    if (tabs_.empty()) {
+        return nullptr;
+    }
+    TabState& tab = tabs_[active_tab_];
+    if (!tab.loader) {
+        tab.loader = std::make_unique<services::DirectoryLoader>(window_, kDirectoryMessage);
+    }
+    return tab.loader.get();
+}
+
+void MainWindow::on_directory_result() {
+    if (tabs_.empty()) {
+        return;
+    }
+
+    for (std::size_t index = 0; index < tabs_.size(); ++index) {
+        TabState& tab = tabs_[index];
+        if (!tab.loader) {
+            continue;
+        }
+        services::DirectoryLoader::Outcome outcome;
+        if (!tab.loader->TryTake(outcome)) {
+            continue;
+        }
+        if (outcome.token != tab.token) {
+            continue;
+        }
+
+        const bool active = index == active_tab_;
+        tab.loading = false;
+
+        if (outcome.kind == services::DirectoryLoader::Outcome::Kind::Load) {
+            tab.has_free_space = outcome.has_free_space;
+            tab.free_bytes = outcome.free_bytes;
+            tab.total_bytes = outcome.total_bytes;
+            if (active) {
+                has_free_space_ = tab.has_free_space;
+                free_bytes_ = tab.free_bytes;
+                total_bytes_ = tab.total_bytes;
+            }
+
+            if (!outcome.error.empty() &&
+                (!outcome.listing || outcome.listing->size() == 0)) {
+                if (active) {
+                    loading_ = false;
+                    file_list_.SetLoading(false);
+                    file_list_.SetError(outcome.error);
+                    pending_select_name_.clear();
+                    pending_rename_name_.clear();
+                } else {
+                    tab.view.error = outcome.error;
+                    tab.view.listing.reset();
+                    tab.view.loading = false;
+                    tab.view.selected_names.clear();
+                    tab.view.focus_name.clear();
+                    tab.view.anchor_name.clear();
+                    tab.pending_select_name.clear();
+                    tab.pending_rename_name.clear();
+                }
+            } else if (outcome.listing) {
+                if (active) {
+                    loading_ = false;
+                    file_list_.SetLoading(false);
+                    file_list_.SetListing(outcome.listing, preserve_selection_on_result_);
+                    if (!outcome.error.empty()) {
+                        show_status_message(L"Some items in this folder could not be read.");
+                    }
+                    if (!pending_select_name_.empty()) {
+                        const std::wstring select_name = std::move(pending_select_name_);
+                        pending_select_name_.clear();
+                        const bool selected = file_list_.SelectEntryByName(select_name);
+                        if (selected && pending_rename_name_ == select_name) {
+                            pending_rename_name_.clear();
+                            file_list_.BeginRenameFocused();
+                        } else {
+                            pending_rename_name_.clear();
+                        }
+                    }
+                } else {
+                    tab.view.listing = outcome.listing;
+                    tab.view.error.clear();
+                    tab.view.loading = false;
+                }
+            }
+        } else if (outcome.listing) {
+            if (active) {
+                file_list_.SetListing(outcome.listing, true);
+            } else {
+                tab.view.listing = outcome.listing;
+                tab.view.error.clear();
+                tab.view.loading = false;
+            }
+        }
+
+        if (active) {
+            loading_ = false;
+            file_list_.SetLoading(false);
+            if (!drop_destination_.empty()) {
+                file_list_.SetDropDestination(drop_destination_);
+            }
+            preserve_selection_on_result_ = false;
+            update_toolbar();
+        }
+    }
+
+    invalidate_all();
+}
+
+void MainWindow::go_back() {
+    const std::optional<std::wstring> path = history_.Back();
+    if (!path) {
+        return;
+    }
+    current_path_ = *path;
+    sidebar_.SetCurrentPath(current_path_);
+    update_window_title();
+    update_tab_strip();
+    update_toolbar();
+    start_load(false);
+}
+
+void MainWindow::go_forward() {
+    const std::optional<std::wstring> path = history_.Forward();
+    if (!path) {
+        return;
+    }
+    current_path_ = *path;
+    sidebar_.SetCurrentPath(current_path_);
+    update_window_title();
+    update_tab_strip();
+    update_toolbar();
+    start_load(false);
+}
+
+void MainWindow::go_up() {
+    if (current_path_.empty() || core::is_root_path(current_path_)) {
+        MessageBeep(MB_ICONASTERISK);
+        return;
+    }
+    navigate_to(core::parent_path(current_path_), true);
+}
+
+void MainWindow::refresh() {
+    start_load(true);
+}
+
+void MainWindow::store_active_tab() {
+    if (tabs_.empty()) {
+        return;
+    }
+    TabState& tab = tabs_[active_tab_];
+    tab.path = current_path_;
+    tab.history = history_;
+    tab.view = file_list_.TakeSnapshot();
+    tab.loading = loading_;
+    tab.free_bytes = free_bytes_;
+    tab.total_bytes = total_bytes_;
+    tab.has_free_space = has_free_space_;
+    tab.pending_select_name = pending_select_name_;
+    tab.pending_rename_name = pending_rename_name_;
+}
+
+std::wstring MainWindow::tab_title(const std::wstring& path) const {
+    if (path.empty()) {
+        return L"New tab";
+    }
+    if (core::is_root_path(path)) {
+        std::wstring root = path;
+        while (!root.empty() && (root.back() == L'\\' || root.back() == L'/')) {
+            root.pop_back();
+        }
+        if (!root.empty()) {
+            return root;
+        }
+    }
+    std::wstring name = core::file_name(path);
+    if (name.empty()) {
+        name = path;
+    }
+    return name;
+}
+
+void MainWindow::update_tab_strip() {
+    std::vector<ui::TabStripItem> items;
+    items.reserve(tabs_.size());
+    for (std::size_t index = 0; index < tabs_.size(); ++index) {
+        const std::wstring& path = index == active_tab_ ? current_path_ : tabs_[index].path;
+        items.push_back({ tab_title(path), ui::Icon::Folder, index == active_tab_ });
+    }
+    tab_strip_.SetTabs(std::move(items), active_tab_);
+}
+
+void MainWindow::create_new_tab() {
+    if (tabs_.empty()) {
+        return;
+    }
+    store_active_tab();
+
+    TabState tab;
+    tab.path = current_path_.empty() ? resolve_initial_path() : current_path_;
+    tab.history.Reset(tab.path);
+    tab.loader = std::make_unique<services::DirectoryLoader>(window_, kDirectoryMessage);
+    tabs_.push_back(std::move(tab));
+
+    active_tab_ = tabs_.size() - 1;
+    activate_tab(active_tab_, false);
+}
+
+void MainWindow::activate_tab(std::size_t index, bool save_current) {
+    if (index >= tabs_.size()) {
+        return;
+    }
+    if (save_current && index == active_tab_) {
+        return;
+    }
+    if (save_current) {
+        store_active_tab();
+    }
+
+    active_tab_ = index;
+    TabState& tab = tabs_[active_tab_];
+    current_path_ = tab.path;
+    history_ = tab.history;
+    loading_ = tab.loading;
+    free_bytes_ = tab.free_bytes;
+    total_bytes_ = tab.total_bytes;
+    has_free_space_ = tab.has_free_space;
+    pending_select_name_ = tab.pending_select_name;
+    pending_rename_name_ = tab.pending_rename_name;
+
+    drop_destination_.clear();
+    sidebar_.SetDropPath({});
+    file_list_.SetDropDestination({});
+    file_list_.ApplySnapshot(tab.view);
+    sidebar_.SetCurrentPath(current_path_);
+    status_message_.clear();
+    update_window_title();
+    update_tab_strip();
+    update_toolbar();
+
+    if (!pending_select_name_.empty() && tab.view.listing) {
+        const std::wstring select_name = std::move(pending_select_name_);
+        pending_select_name_.clear();
+        const bool selected = file_list_.SelectEntryByName(select_name);
+        if (selected && pending_rename_name_ == select_name) {
+            pending_rename_name_.clear();
+            file_list_.BeginRenameFocused();
+        } else {
+            pending_rename_name_.clear();
+        }
+    }
+
+    if (!loading_) {
+        if (!tab.view.listing && tab.view.error.empty()) {
+            start_load(false);
+        } else if (tab.view.listing && !(tab.view.listing->sort == sort_)) {
+            if (services::DirectoryLoader* loader = active_loader()) {
+                tab.token = loader->Sort(tab.view.listing, sort_);
+            }
+        }
+    }
+    invalidate_all();
+}
+
+void MainWindow::close_tab(std::size_t index) {
+    if (index >= tabs_.size()) {
+        return;
+    }
+    if (tabs_.size() == 1) {
+        PostMessageW(window_, WM_CLOSE, 0, 0);
+        return;
+    }
+
+    store_active_tab();
+    tabs_.erase(tabs_.begin() + static_cast<std::ptrdiff_t>(index));
+
+    if (index < active_tab_) {
+        --active_tab_;
+    } else if (index == active_tab_ && active_tab_ >= tabs_.size()) {
+        active_tab_ = tabs_.size() - 1;
+    }
+
+    activate_tab(active_tab_, false);
+}
+
+void MainWindow::switch_tab(int direction) {
+    if (tabs_.size() < 2) {
+        return;
+    }
+    const int count = static_cast<int>(tabs_.size());
+    int next = static_cast<int>(active_tab_) + direction;
+    if (next < 0) {
+        next = count - 1;
+    } else if (next >= count) {
+        next = 0;
+    }
+    activate_tab(static_cast<std::size_t>(next), true);
+}
+
+void MainWindow::copy_selected_paths() {
+    const std::vector<const core::FileEntry*> entries = file_list_.selected_entries();
+    if (entries.empty()) {
+        return;
+    }
+
+    std::wstring text;
+    for (const core::FileEntry* entry : entries) {
+        if (entry == nullptr) {
+            continue;
+        }
+        if (!text.empty()) {
+            text += L"\r\n";
+        }
+        text += entry_full_path(current_path_, *entry);
+    }
+
+    if (platform::set_clipboard_text(window_, text)) {
+        show_status_message(entries.size() == 1 ? L"Path copied." : L"Paths copied.");
+    } else {
+        show_status_message(L"The path could not be copied.");
+    }
+}
+
+void MainWindow::copy_selection(bool move) {
+    const std::vector<const core::FileEntry*> entries = file_list_.selected_entries();
+    if (entries.empty()) {
+        return;
+    }
+
+    std::vector<std::wstring> paths;
+    paths.reserve(entries.size());
+    for (const core::FileEntry* entry : entries) {
+        if (entry != nullptr) {
+            paths.push_back(entry_full_path(current_path_, *entry));
+        }
+    }
+    if (paths.empty()) {
+        return;
+    }
+
+    if (!platform::set_file_clipboard(window_, paths, move)) {
+        show_status_message(L"The clipboard could not be updated.");
+        return;
+    }
+    show_status_message((move ? L"Cut " : L"Copied ") + item_count_label(paths.size()) + L".");
+}
+
+void MainWindow::paste_clipboard() {
+    if (current_path_.empty()) {
+        return;
+    }
+    const std::optional<platform::FileClipboard> clipboard =
+        platform::read_file_clipboard(window_);
+    if (!clipboard) {
+        show_status_message(L"There is nothing to paste.");
+        return;
+    }
+
+    std::vector<std::wstring> paths;
+    std::unordered_set<std::wstring> seen;
+    for (const std::wstring& raw_path : clipboard->paths) {
+        const std::wstring source = core::normalize_path(raw_path);
+        if (source.empty() || !seen.insert(source).second) {
+            continue;
+        }
+
+        const DWORD attributes = GetFileAttributesW(core::to_extended_path(source).c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) {
+            platform::show_operation_error(
+                window_, L"Some items could not be found.",
+                L"\"" + core::file_name(source) + L"\" is no longer available. Nothing was changed.");
+            return;
+        }
+        if (clipboard->move) {
+            if (core::paths_equal(core::parent_path(source), current_path_)) {
+                continue;
+            }
+            if (core::paths_equal(source, current_path_) ||
+                ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+                 is_path_within(current_path_, source))) {
+                platform::show_operation_error(
+                    window_, L"A folder can't be moved into itself.",
+                    L"Choose a different destination and try again.");
+                return;
+            }
+        }
+        paths.push_back(source);
+    }
+
+    if (paths.empty()) {
+        show_status_message(clipboard->move ? L"The items are already in this folder."
+                                            : L"There is nothing to paste.");
+        return;
+    }
+
+    const bool move = clipboard->move;
+    const std::wstring label = item_count_label(paths.size());
+    const UINT_PTR operation_id = next_operation_id_++;
+    std::wstring error;
+    const bool started =
+        move ? platform::move_items(window_, paths, current_path_, operation_id, error)
+             : platform::copy_items(window_, paths, current_path_, operation_id, error);
+    if (!started) {
+        platform::show_operation_error(
+            window_, move ? L"The items could not be moved." : L"The items could not be copied.",
+            error);
+        return;
+    }
+
+    active_operations_[operation_id] = (move ? L"Moved " : L"Copied ") + label + L".";
+    show_status_message((move ? L"Moving " : L"Copying ") + label + L"...");
+}
+
+void MainWindow::delete_selection(bool permanent) {
+    const std::vector<const core::FileEntry*> entries = file_list_.selected_entries();
+    if (entries.empty()) {
+        return;
+    }
+
+    std::vector<std::wstring> paths;
+    paths.reserve(entries.size());
+    for (const core::FileEntry* entry : entries) {
+        if (entry != nullptr) {
+            paths.push_back(entry_full_path(current_path_, *entry));
+        }
+    }
+    if (paths.empty()) {
+        return;
+    }
+
+    const std::wstring label = item_count_label(paths.size());
+    std::wstring instruction;
+    if (entries.size() == 1) {
+        const std::wstring quoted = L"\"" + entries.front()->name + L"\"";
+        instruction = permanent ? L"Delete " + quoted + L" permanently?"
+                                : L"Move " + quoted + L" to the Recycle Bin?";
+    } else {
+        instruction = permanent ? L"Delete " + label + L" permanently?"
+                                : L"Move " + label + L" to the Recycle Bin?";
+    }
+    const std::wstring content = permanent
+                                     ? L"This action can't be undone."
+                                     : L"You can restore the items from the Recycle Bin.";
+    const std::wstring accept = permanent ? L"Delete permanently" : L"Move to Recycle Bin";
+    if (!platform::confirm_dangerous_operation(window_, instruction, content, accept)) {
+        return;
+    }
+
+    const UINT_PTR operation_id = next_operation_id_++;
+    std::wstring error;
+    if (!platform::delete_items(window_, paths, permanent, operation_id, error)) {
+        platform::show_operation_error(window_, L"The items could not be deleted.", error);
+        return;
+    }
+
+    active_operations_[operation_id] =
+        (permanent ? L"Deleted " : L"Moved ") + label +
+        (permanent ? L"." : L" to the Recycle Bin.");
+    show_status_message(permanent ? L"Deleting " + label + L"..."
+                                  : L"Moving " + label + L" to the Recycle Bin...");
+}
+
+void MainWindow::begin_rename() {
+    if (file_list_.selected_count() != 1) {
+        show_status_message(L"Select one item to rename.");
+        return;
+    }
+    if (file_list_.BeginRenameFocused()) {
+        focus_ = FocusArea::List;
+        caret_visible_ = true;
+        invalidate_all();
+    }
+}
+
+void MainWindow::create_folder() {
+    if (current_path_.empty()) {
+        return;
+    }
+
+    std::wstring name = L"New folder";
+    std::wstring path = core::join_path(current_path_, name);
+    int suffix = 2;
+    while (GetFileAttributesW(core::to_extended_path(path).c_str()) != INVALID_FILE_ATTRIBUTES) {
+        name = L"New folder (" + std::to_wstring(suffix) + L")";
+        path = core::join_path(current_path_, name);
+        ++suffix;
+    }
+
+    if (CreateDirectoryW(core::to_extended_path(path).c_str(), nullptr) == FALSE) {
+        platform::show_operation_error(window_, L"The folder could not be created.",
+                                       platform::format_win32_error(GetLastError()));
+        return;
+    }
+
+    pending_select_name_ = name;
+    pending_rename_name_ = name;
+    focus_ = FocusArea::List;
+    show_status_message(L"Folder created.");
+    refresh();
+}
+
+void MainWindow::rename_entry(const core::FileEntry& entry, const std::wstring& new_name) {
+    const std::wstring old_path = entry_full_path(current_path_, entry);
+    std::wstring error;
+    if (!platform::rename_item(old_path, new_name, error)) {
+        platform::show_operation_error(window_, L"The item could not be renamed.", error);
+        return;
+    }
+
+    pending_select_name_ = new_name;
+    pending_rename_name_.clear();
+    show_status_message(L"Renamed to \"" + new_name + L"\".");
+    refresh();
+}
+
+void MainWindow::on_file_operation_finished(WPARAM operation_id, LPARAM result) {
+    std::wstring summary = L"The operation finished.";
+    const auto pending = active_operations_.find(static_cast<UINT_PTR>(operation_id));
+    if (pending != active_operations_.end()) {
+        summary = pending->second;
+        active_operations_.erase(pending);
+    }
+
+    const HRESULT hr = static_cast<HRESULT>(result);
+    if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+        show_status_message(L"Operation cancelled.");
+    } else if (FAILED(hr)) {
+        platform::show_operation_error(window_, L"The operation could not be completed.",
+                                       platform::format_hresult(hr));
+    } else {
+        show_status_message(std::move(summary));
+    }
+    refresh();
+}
+
+void MainWindow::open_entry(const core::FileEntry& entry) {
+    const std::wstring path = entry_full_path(current_path_, entry);
+    if (entry.is_directory) {
+        navigate_to(path, true);
+        return;
+    }
+    if (!platform::shell_open(path)) {
+        show_status_message(L"Windows could not open \"" + entry.name + L"\".");
+    }
+}
+
+void MainWindow::sort_by(core::SortKey key) {
+    if (sort_.key == key) {
+        sort_.ascending = !sort_.ascending;
+    } else {
+        sort_.key = key;
+        sort_.ascending = true;
+    }
+    apply_sort_change();
+}
+
+void MainWindow::apply_sort_change() {
+    settings_.sort = sort_;
+    save_settings();
+
+    if (loading_) {
+        start_load(true);
+        return;
+    }
+
+    const auto listing = file_list_.listing_shared();
+    services::DirectoryLoader* loader = active_loader();
+    if (listing && loader) {
+        tabs_[active_tab_].token = loader->Sort(listing, sort_);
+        invalidate_all();
+        return;
+    }
+    start_load(false);
+}
+
+void MainWindow::show_settings_menu() {
+    using ui::Icon;
+    using ui::MenuItem;
+
+    std::vector<MenuItem> items;
+    items.push_back({ kCommandThemeSystem, L"Use system theme", L"Auto", Icon::None,
+                      settings_.theme == core::ThemeMode::System, true, false, false, false });
+    items.push_back({ kCommandThemeLight, L"Light theme", L"", Icon::None,
+                      settings_.theme == core::ThemeMode::Light, true, false, false, false });
+    items.push_back({ kCommandThemeDark, L"Dark theme", L"", Icon::None,
+                      settings_.theme == core::ThemeMode::Dark, true, false, false, false });
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ 0, L"CONTENT", L"", Icon::None, false, true, false, true, false });
+    items.push_back({ kCommandToggleHidden, L"Show hidden items", L"", Icon::None,
+                      settings_.show_hidden, true, false, false, false });
+    items.push_back({ kCommandToggleSystem, L"Show protected system items", L"", Icon::None,
+                      settings_.show_system, true, false, false, false });
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ 0, L"SORTING", L"", Icon::None, false, true, false, true, false });
+    items.push_back({ kCommandToggleFoldersFirst, L"Folders before files", L"", Icon::None,
+                      sort_.folders_first, true, false, false, false });
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ kCommandOpenSettingsFolder, L"Open settings folder", L"", Icon::Gear,
+                      false, true, false, false, false });
+
+    const D2D1_RECT_F toolbar_bounds = toolbar_.bounds();
+    const D2D1_POINT_2F anchor =
+        D2D1::Point2F(toolbar_bounds.right - 16.0f, toolbar_bounds.bottom + 6.0f);
+    popup_.Show(renderer_, std::move(items), anchor, true, L"APPEARANCE",
+                L"Unforgettable 0.2.0  \u00B7  native Windows");
+    context_entries_.clear();
+    invalidate_all();
+}
+
+void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
+    using ui::Icon;
+    using ui::MenuItem;
+
+    if (context_entries_.empty()) {
+        return;
+    }
+
+    const bool single = context_entries_.size() == 1;
+    std::vector<MenuItem> items;
+    std::wstring heading;
+
+    if (single) {
+        const core::FileEntry& entry = *context_entries_.front();
+        heading = entry.name;
+        items.push_back({ kCommandContextOpen,
+                          entry.is_directory ? L"Open folder" : L"Open file", L"Enter",
+                          entry.is_directory ? Icon::Folder : Icon::File, false, true, false,
+                          false, false });
+        items.push_back({ kCommandContextReveal, L"Show in Explorer", L"", Icon::External,
+                          false, true, false, false, false });
+        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+        items.push_back({ kCommandContextCut, L"Cut", L"Ctrl+X", Icon::None, false, true, false,
+                          false, false });
+        items.push_back({ kCommandContextCopy, L"Copy", L"Ctrl+C", Icon::Copy, false, true, false,
+                          false, false });
+        items.push_back({ kCommandContextRename, L"Rename", L"F2", Icon::Pencil, false, true,
+                          false, false, false });
+        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+        items.push_back({ kCommandContextDelete, L"Delete", L"Del", Icon::None, false, true,
+                          false, false, true });
+        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+        items.push_back({ kCommandContextCopyPath, L"Copy path", L"Ctrl+Shift+C", Icon::Copy,
+                          false, true, false, false, false });
+        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+        items.push_back({ kCommandContextProperties, L"Properties", L"Alt+Enter", Icon::Info,
+                          false, true, false, false, false });
+    } else {
+        heading = std::to_wstring(context_entries_.size()) + L" items";
+        items.push_back({ kCommandContextCut, L"Cut", L"Ctrl+X", Icon::None, false, true, false,
+                          false, false });
+        items.push_back({ kCommandContextCopy, L"Copy", L"Ctrl+C", Icon::Copy, false, true, false,
+                          false, false });
+        items.push_back({ kCommandContextDelete, L"Delete", L"Del", Icon::None, false, true, false,
+                          false, true });
+        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+        items.push_back({ kCommandContextCopyPath, L"Copy paths", L"Ctrl+Shift+C", Icon::Copy,
+                          false, true, false, false, false });
+    }
+
+    popup_.Show(renderer_, std::move(items), anchor, false, heading, L"");
+    invalidate_all();
+}
+
+void MainWindow::show_background_menu(D2D1_POINT_2F anchor) {
+    using ui::Icon;
+    using ui::MenuItem;
+
+    file_list_.ClearSelection();
+    context_entries_.clear();
+    const bool can_paste = IsClipboardFormatAvailable(CF_HDROP) != FALSE;
+    std::vector<MenuItem> items;
+    items.push_back({ kCommandBackgroundNewFolder, L"New folder", L"Ctrl+Shift+N", Icon::Folder,
+                      false, true, false, false, false });
+    items.push_back({ kCommandBackgroundPaste, L"Paste", L"Ctrl+V", Icon::None, false, can_paste,
+                      false, false, false });
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ kCommandBackgroundRefresh, L"Refresh", L"F5", Icon::Refresh, false, true,
+                      false, false, false });
+    items.push_back({ kCommandBackgroundReveal, L"Show folder in Explorer", L"", Icon::External,
+                      false, true, false, false, false });
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ kCommandBackgroundCopyPath, L"Copy folder path", L"", Icon::Copy, false,
+                      true, false, false, false });
+
+    popup_.Show(renderer_, std::move(items), anchor, false, L"FOLDER", current_path_);
+    invalidate_all();
+}
+
+void MainWindow::handle_command(int command) {
+    switch (command) {
+    case kCommandThemeSystem:
+        settings_.theme = core::ThemeMode::System;
+        apply_theme();
+        save_settings();
+        break;
+    case kCommandThemeLight:
+        settings_.theme = core::ThemeMode::Light;
+        apply_theme();
+        save_settings();
+        break;
+    case kCommandThemeDark:
+        settings_.theme = core::ThemeMode::Dark;
+        apply_theme();
+        save_settings();
+        break;
+    case kCommandToggleHidden:
+        settings_.show_hidden = !settings_.show_hidden;
+        save_settings();
+        start_load(true);
+        break;
+    case kCommandToggleSystem:
+        settings_.show_system = !settings_.show_system;
+        save_settings();
+        start_load(true);
+        break;
+    case kCommandToggleFoldersFirst:
+        sort_.folders_first = !sort_.folders_first;
+        apply_sort_change();
+        break;
+    case kCommandOpenSettingsFolder: {
+        save_settings();
+        const std::filesystem::path settings_file(settings_path_);
+        const std::wstring folder = settings_file.parent_path().wstring();
+        if (!folder.empty() && !platform::shell_open(folder)) {
+            show_status_message(L"The settings folder could not be opened.");
+        }
+        break;
+    }
+    case kCommandContextOpen:
+        if (context_entries_.size() == 1) {
+            open_entry(*context_entries_.front());
+        }
+        break;
+    case kCommandContextReveal:
+        if (context_entries_.size() == 1) {
+            const std::wstring path =
+                entry_full_path(current_path_, *context_entries_.front());
+            if (!platform::reveal_in_explorer(path)) {
+                show_status_message(L"Explorer could not show this item.");
+            }
+        }
+        break;
+    case kCommandContextCut:
+        copy_selection(true);
+        break;
+    case kCommandContextCopy:
+        copy_selection(false);
+        break;
+    case kCommandContextRename:
+        begin_rename();
+        break;
+    case kCommandContextDelete:
+        delete_selection(false);
+        break;
+    case kCommandContextCopyPath: {
+        std::wstring text;
+        for (const core::FileEntry* entry : context_entries_) {
+            if (entry == nullptr) {
+                continue;
+            }
+            if (!text.empty()) {
+                text += L"\r\n";
+            }
+            text += entry_full_path(current_path_, *entry);
+        }
+        if (platform::set_clipboard_text(window_, text)) {
+            show_status_message(context_entries_.size() == 1 ? L"Path copied."
+                                                             : L"Paths copied.");
+        } else {
+            show_status_message(L"The path could not be copied.");
+        }
+        break;
+    }
+    case kCommandContextProperties:
+        if (context_entries_.size() == 1) {
+            const std::wstring path =
+                entry_full_path(current_path_, *context_entries_.front());
+            if (!platform::show_properties(window_, path)) {
+                show_status_message(L"Properties could not be opened.");
+            }
+        }
+        break;
+    case kCommandBackgroundRefresh:
+        refresh();
+        break;
+    case kCommandBackgroundNewFolder:
+        create_folder();
+        break;
+    case kCommandBackgroundPaste:
+        paste_clipboard();
+        break;
+    case kCommandBackgroundReveal:
+        if (!current_path_.empty() && !platform::reveal_in_explorer(current_path_)) {
+            show_status_message(L"Explorer could not open this folder.");
+        }
+        break;
+    case kCommandBackgroundCopyPath:
+        if (platform::set_clipboard_text(window_, current_path_)) {
+            show_status_message(L"Folder path copied.");
+        } else {
+            show_status_message(L"The path could not be copied.");
+        }
+        break;
+    default:
+        break;
+    }
+
+    context_entries_.clear();
+    invalidate_all();
+}
+
+void MainWindow::save_settings() {
+    if (settings_path_.empty()) {
+        return;
+    }
+    if (window_ != nullptr && IsWindow(window_) != FALSE) {
+        WINDOWPLACEMENT placement{};
+        placement.length = sizeof(placement);
+        if (GetWindowPlacement(window_, &placement) != FALSE) {
+            settings_.maximized = placement.showCmd == SW_SHOWMAXIMIZED;
+            const RECT& rect = placement.rcNormalPosition;
+            const int width = rect.right - rect.left;
+            const int height = rect.bottom - rect.top;
+            UINT dpi = GetDpiForWindow(window_);
+            if (dpi == 0) {
+                dpi = 96;
+            }
+            if (width > 0 && height > 0) {
+                settings_.window_width_dip = MulDiv(width, 96, static_cast<int>(dpi));
+                settings_.window_height_dip = MulDiv(height, 96, static_cast<int>(dpi));
+            }
+        }
+    }
+    settings_.sort = sort_;
+    settings_.last_path = current_path_;
+    core::save_settings(settings_path_, settings_);
+}
+
+void MainWindow::show_status_message(std::wstring message) {
+    status_message_ = std::move(message);
+    if (window_ != nullptr) {
+        KillTimer(window_, kStatusTimerId);
+        if (!status_message_.empty()) {
+            SetTimer(window_, kStatusTimerId, kStatusMessageMs, nullptr);
+        }
+    }
+    invalidate_status();
+}
+
+void MainWindow::handle_mouse_move(float x, float y) {
+    bool changed = title_bar_.OnMouseMove(x, y);
+    changed = tab_strip_.OnMouseMove(x, y) || changed;
+    changed = toolbar_.OnMouseMove(x, y) || changed;
+    changed = sidebar_.OnMouseMove(x, y) || changed;
+    changed = file_list_.OnMouseMove(x, y) || changed;
+    if (changed) {
+        invalidate_all();
+    }
+}
+
+void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
+    if (toolbar_.IsEditing() &&
+        !ui::contains(toolbar_.editor_rect(), D2D1::Point2F(x, y))) {
+        toolbar_.CancelEditing();
+        toolbar_.SetCaretVisible(false);
+    }
+    if (file_list_.IsRenaming() && !ui::contains(file_list_.bounds(), x, y)) {
+        file_list_.CommitRename();
+    }
+
+    bool changed = false;
+    cancel_drag_candidate();
+    if (ui::contains(tab_strip_.bounds(), x, y)) {
+        changed = tab_strip_.OnMouseDown(x, y);
+    } else if (ui::contains(title_bar_.bounds(), x, y)) {
+        changed = title_bar_.OnMouseDown(x, y);
+    } else if (ui::contains(toolbar_.bounds(), x, y)) {
+        changed = toolbar_.OnMouseDown(x, y);
+    } else if (ui::contains(sidebar_.bounds(), x, y)) {
+        changed = sidebar_.OnMouseDown(x, y);
+    } else if (ui::contains(file_list_.bounds(), x, y)) {
+        focus_ = FocusArea::List;
+        changed = file_list_.OnMouseDown(x, y, modifiers);
+        if (file_list_.CanStartDrag(x, y)) {
+            const std::vector<const core::FileEntry*> entries = file_list_.selected_entries();
+            drag_paths_.reserve(entries.size());
+            for (const core::FileEntry* entry : entries) {
+                if (entry != nullptr) {
+                    drag_paths_.push_back(entry_full_path(current_path_, *entry));
+                }
+            }
+            if (!drag_paths_.empty()) {
+                drag_pending_ = true;
+                drag_origin_ = D2D1::Point2F(x, y);
+            }
+        }
+    }
+    if (changed) {
+        invalidate_all();
+    }
+}
+
+void MainWindow::handle_mouse_up(float x, float y) {
+    title_bar_.OnMouseUp(x, y);
+    tab_strip_.OnMouseUp(x, y);
+    toolbar_.OnMouseUp(x, y);
+    sidebar_.OnMouseUp(x, y);
+    file_list_.OnMouseUp(x, y);
+    cancel_drag_candidate();
+    invalidate_all();
+}
+
+void MainWindow::handle_middle_click(float x, float y) {
+    if (tab_strip_.OnMiddleClick(x, y)) {
+        invalidate_all();
+    }
+}
+
+void MainWindow::handle_right_click(float x, float y) {
+    if (!ui::contains(file_list_.bounds(), x, y)) {
+        return;
+    }
+    context_anchor_ = D2D1::Point2F(x, y);
+    if (!file_list_.OnRightClick(x, y)) {
+        if (y >= file_list_.bounds().top + ui::kListHeaderHeight) {
+            show_background_menu(context_anchor_);
+        }
+    }
+}
+
+void MainWindow::handle_mouse_wheel(float x, float y, float delta) {
+    if (ui::contains(tab_strip_.bounds(), x, y) && tab_strip_.OnMouseWheel(delta)) {
+        invalidate_all();
+        return;
+    }
+    if (file_list_.OnMouseWheel(x, y, delta, current_modifiers())) {
+        invalidate_all();
+    }
+}
+
+void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
+    if (popup_.visible()) {
+        popup_.OnKeyDown(key);
+        invalidate_all();
+        return;
+    }
+    if (file_list_.IsRenaming()) {
+        if (file_list_.OnKeyDown(key, modifiers)) {
+            invalidate_all();
+        }
+        return;
+    }
+    if (toolbar_.IsEditing()) {
+        toolbar_.OnKeyDown(key, modifiers.ctrl, modifiers.shift, modifiers.alt);
+        invalidate_all();
+        return;
+    }
+
+    if (key == VK_F5 || (modifiers.ctrl && key == 'R')) {
+        refresh();
+        return;
+    }
+    if (modifiers.ctrl && key == 'T') {
+        create_new_tab();
+        return;
+    }
+    if (modifiers.ctrl && key == 'W') {
+        close_tab(active_tab_);
+        return;
+    }
+    if (modifiers.ctrl && key == VK_TAB) {
+        switch_tab(modifiers.shift ? -1 : 1);
+        return;
+    }
+    if (modifiers.ctrl && key >= '1' && key <= '8') {
+        const std::size_t index = static_cast<std::size_t>(key - '1');
+        if (index < tabs_.size()) {
+            activate_tab(index, true);
+        }
+        return;
+    }
+    if (modifiers.ctrl && key == '9' && !tabs_.empty()) {
+        activate_tab(tabs_.size() - 1, true);
+        return;
+    }
+    if (modifiers.ctrl && key == 'L') {
+        toolbar_.FocusPathForEditing();
+        focus_ = FocusArea::Path;
+        caret_visible_ = true;
+        toolbar_.SetCaretVisible(true);
+        invalidate_all();
+        return;
+    }
+    if (modifiers.ctrl && modifiers.shift && key == 'H') {
+        handle_command(kCommandToggleHidden);
+        return;
+    }
+    if (modifiers.ctrl && modifiers.shift && key == 'S') {
+        handle_command(kCommandToggleSystem);
+        return;
+    }
+    if (modifiers.ctrl && modifiers.shift && key == 'C') {
+        copy_selected_paths();
+        return;
+    }
+    if (modifiers.ctrl && !modifiers.shift && key == 'C') {
+        copy_selection(false);
+        return;
+    }
+    if (modifiers.ctrl && !modifiers.shift && key == 'X') {
+        copy_selection(true);
+        return;
+    }
+    if (modifiers.ctrl && !modifiers.shift && key == 'V') {
+        paste_clipboard();
+        return;
+    }
+    if (modifiers.ctrl && modifiers.shift && key == 'N') {
+        create_folder();
+        return;
+    }
+    if (key == VK_F2) {
+        begin_rename();
+        return;
+    }
+    if (key == VK_DELETE) {
+        delete_selection(modifiers.shift);
+        return;
+    }
+    if (key == VK_BACK) {
+        go_up();
+        return;
+    }
+    if (file_list_.OnKeyDown(key, modifiers)) {
+        invalidate_all();
+    }
+}
+
+void MainWindow::handle_sys_key_down(UINT key, ui::Modifiers modifiers) {
+    if (!modifiers.alt) {
+        return;
+    }
+    switch (key) {
+    case VK_LEFT:
+        go_back();
+        return;
+    case VK_RIGHT:
+        go_forward();
+        return;
+    case VK_UP:
+        go_up();
+        return;
+    case 'D':
+        toolbar_.FocusPathForEditing();
+        focus_ = FocusArea::Path;
+        caret_visible_ = true;
+        toolbar_.SetCaretVisible(true);
+        invalidate_all();
+        return;
+    case VK_RETURN:
+        if (file_list_.selected_count() == 1) {
+            context_entries_ = file_list_.selected_entries();
+            handle_command(kCommandContextProperties);
+        }
+        return;
+    default:
+        break;
+    }
+    DefWindowProcW(window_, WM_SYSKEYDOWN, key, 0);
+}
+
+void MainWindow::handle_editing_changed(bool editing) {
+    focus_ = editing ? FocusArea::Path : FocusArea::List;
+    caret_visible_ = true;
+    toolbar_.SetCaretVisible(true);
+    invalidate_all();
+}
+
+void MainWindow::invalidate_all() {
+    if (window_ != nullptr) {
+        InvalidateRect(window_, nullptr, FALSE);
+    }
+}
+
+void MainWindow::invalidate_status() {
+    if (window_ == nullptr) {
+        return;
+    }
+    RECT client{};
+    GetClientRect(window_, &client);
+    UINT dpi = GetDpiForWindow(window_);
+    if (dpi == 0) {
+        dpi = 96;
+    }
+    const int height = MulDiv(static_cast<int>(ui::kStatusBarHeight), static_cast<int>(dpi), 96);
+    RECT status_rect = client;
+    status_rect.top = std::max(status_rect.top, status_rect.bottom - height - 1);
+    InvalidateRect(window_, &status_rect, FALSE);
+}
+
+D2D1_POINT_2F MainWindow::client_to_dip(LPARAM lparam) const {
+    const float scale = dip_scale();
+    return D2D1::Point2F(static_cast<float>(GET_X_LPARAM(lparam)) / scale,
+                         static_cast<float>(GET_Y_LPARAM(lparam)) / scale);
+}
+
+D2D1_POINT_2F MainWindow::screen_to_dip(LPARAM lparam) const {
+    POINT point{ GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
+    ScreenToClient(window_, &point);
+    const float scale = dip_scale();
+    return D2D1::Point2F(static_cast<float>(point.x) / scale,
+                         static_cast<float>(point.y) / scale);
+}
+
+float MainWindow::dip_scale() const {
+    if (initialized_) {
+        return std::max(1.0f, renderer_.dpi() / 96.0f);
+    }
+    UINT dpi = window_ != nullptr ? GetDpiForWindow(window_) : 96;
+    if (dpi == 0) {
+        dpi = 96;
+    }
+    return static_cast<float>(dpi) / 96.0f;
+}
+
+LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
+    switch (message) {
+    case WM_NCCALCSIZE:
+        if (wparam != FALSE) {
+            auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
+            if (params == nullptr) {
+                return 0;
+            }
+            if (IsZoomed(window_) != FALSE) {
+                MONITORINFO monitor{};
+                monitor.cbSize = sizeof(monitor);
+                if (GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST),
+                                    &monitor) != FALSE) {
+                    params->rgrc[0] = monitor.rcWork;
+                }
+            }
+            return 0;
+        }
+        return DefWindowProcW(window_, message, wparam, lparam);
+
+    case WM_NCHITTEST: {
+        POINT screen{ GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
+        RECT window_rect{};
+        GetWindowRect(window_, &window_rect);
+        const UINT dpi = GetDpiForWindow(window_);
+        const int frame = std::max(
+            4, GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) +
+                   GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi));
+        const int width = window_rect.right - window_rect.left;
+        const int height = window_rect.bottom - window_rect.top;
+        const int x = screen.x - window_rect.left;
+        const int y = screen.y - window_rect.top;
+        const bool left = x < frame;
+        const bool right = x >= width - frame;
+        const bool top = y < frame;
+        const bool bottom = y >= height - frame;
+
+        if (IsZoomed(window_) == FALSE) {
+            if (top && left) {
+                return HTTOPLEFT;
+            }
+            if (top && right) {
+                return HTTOPRIGHT;
+            }
+            if (bottom && left) {
+                return HTBOTTOMLEFT;
+            }
+            if (bottom && right) {
+                return HTBOTTOMRIGHT;
+            }
+            if (left) {
+                return HTLEFT;
+            }
+            if (right) {
+                return HTRIGHT;
+            }
+            if (top) {
+                return HTTOP;
+            }
+            if (bottom) {
+                return HTBOTTOM;
+            }
+        }
+
+        POINT client = screen;
+        ScreenToClient(window_, &client);
+        const float scale = dip_scale();
+        const D2D1_POINT_2F point =
+            D2D1::Point2F(static_cast<float>(client.x) / scale,
+                          static_cast<float>(client.y) / scale);
+        if (!ui::contains(tab_strip_.bounds(), point) &&
+            title_bar_.IsCaptionPoint(point.x, point.y)) {
+            return HTCAPTION;
+        }
+        return HTCLIENT;
+    }
+
+    case WM_GETMINMAXINFO: {
+        auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+        UINT dpi = GetDpiForWindow(window_);
+        if (dpi == 0) {
+            dpi = 96;
+        }
+        info->ptMinTrackSize.x = MulDiv(960, static_cast<int>(dpi), 96);
+        info->ptMinTrackSize.y = MulDiv(620, static_cast<int>(dpi), 96);
+
+        // A popup frame would otherwise maximize over the taskbar. Pin the
+        // maximized bounds to the monitor's work area.
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        if (GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST),
+                            &monitor) != FALSE) {
+            info->ptMaxPosition.x = monitor.rcWork.left - monitor.rcMonitor.left;
+            info->ptMaxPosition.y = monitor.rcWork.top - monitor.rcMonitor.top;
+            info->ptMaxSize.x = monitor.rcWork.right - monitor.rcWork.left;
+            info->ptMaxSize.y = monitor.rcWork.bottom - monitor.rcWork.top;
+        }
+        return 0;
+    }
+
+    case WM_SIZE:
+        if (wparam != SIZE_MINIMIZED) {
+            UINT dpi = GetDpiForWindow(window_);
+            if (dpi == 0) {
+                dpi = 96;
+            }
+            renderer_.Resize(LOWORD(lparam), HIWORD(lparam), static_cast<float>(dpi));
+            if (initialized_) {
+                layout();
+                invalidate_all();
+            }
+        }
+        return 0;
+
+    case WM_DPICHANGED: {
+        const auto* suggested = reinterpret_cast<const RECT*>(lparam);
+        if (suggested != nullptr) {
+            SetWindowPos(window_, nullptr, suggested->left, suggested->top,
+                         suggested->right - suggested->left,
+                         suggested->bottom - suggested->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        return 0;
+    }
+
+    case WM_ERASEBKGND:
+        return 1;
+
+    case WM_PAINT: {
+        PAINTSTRUCT paint_struct{};
+        BeginPaint(window_, &paint_struct);
+        if (initialized_) {
+            paint();
+        }
+        EndPaint(window_, &paint_struct);
+        return 0;
+    }
+
+    case WM_ACTIVATE:
+        active_ = LOWORD(wparam) != WA_INACTIVE;
+        if (!active_) {
+            title_bar_.OnMouseLeave();
+            tab_strip_.OnMouseLeave();
+            toolbar_.OnMouseLeave();
+            sidebar_.OnMouseLeave();
+            file_list_.OnMouseLeave();
+            if (popup_.visible()) {
+                popup_.Dismiss();
+            }
+        }
+        invalidate_all();
+        return 0;
+
+    case WM_SETTINGCHANGE:
+        if (settings_.theme == core::ThemeMode::System) {
+            if (lparam == 0 ||
+                wcscmp(reinterpret_cast<LPCWSTR>(lparam), L"ImmersiveColorSet") == 0) {
+                apply_theme();
+            }
+        }
+        return 0;
+
+    case WM_THEMECHANGED:
+        if (settings_.theme == core::ThemeMode::System) {
+            apply_theme();
+        }
+        return 0;
+
+    case WM_TIMER:
+        if (wparam == kCaretTimerId) {
+            if (toolbar_.IsEditing() && active_) {
+                caret_visible_ = !caret_visible_;
+                toolbar_.SetCaretVisible(caret_visible_);
+                invalidate_all();
+            } else if (file_list_.IsRenaming() && active_) {
+                caret_visible_ = !caret_visible_;
+                file_list_.SetCaretVisible(caret_visible_);
+                invalidate_all();
+            }
+        } else if (wparam == kMetricsTimerId) {
+            metrics_.Sample();
+            invalidate_status();
+        } else if (wparam == kStatusTimerId) {
+            KillTimer(window_, kStatusTimerId);
+            status_message_.clear();
+            invalidate_status();
+        } else if (wparam == kDropRefreshTimerId) {
+            KillTimer(window_, kDropRefreshTimerId);
+            refresh();
+        }
+        return 0;
+
+    case WM_MOUSEMOVE: {
+        if (!initialized_) {
+            return 0;
+        }
+        if (!tracking_mouse_) {
+            TRACKMOUSEEVENT track{};
+            track.cbSize = sizeof(track);
+            track.dwFlags = TME_LEAVE;
+            track.hwndTrack = window_;
+            TrackMouseEvent(&track);
+            tracking_mouse_ = true;
+        }
+        const D2D1_POINT_2F point = client_to_dip(lparam);
+        if (popup_.visible()) {
+            if (popup_.OnMouseMove(point.x, point.y)) {
+                invalidate_all();
+            }
+            return 0;
+        }
+        if (drag_pending_) {
+            if ((GetKeyState(VK_LBUTTON) & 0x8000) == 0) {
+                cancel_drag_candidate();
+            } else {
+                const float scale = dip_scale();
+                const float dx = (point.x - drag_origin_.x) * scale;
+                const float dy = (point.y - drag_origin_.y) * scale;
+                if (std::abs(dx) >= GetSystemMetrics(SM_CXDRAG) ||
+                    std::abs(dy) >= GetSystemMetrics(SM_CYDRAG)) {
+                    start_drag_from_list();
+                    return 0;
+                }
+            }
+        }
+        handle_mouse_move(point.x, point.y);
+        return 0;
+    }
+
+    case WM_NCMOUSEMOVE: {
+        if (!nc_tracking_mouse_) {
+            TRACKMOUSEEVENT track{};
+            track.cbSize = sizeof(track);
+            track.dwFlags = TME_LEAVE | TME_NONCLIENT;
+            track.hwndTrack = window_;
+            TrackMouseEvent(&track);
+            nc_tracking_mouse_ = true;
+        }
+        const D2D1_POINT_2F point = screen_to_dip(lparam);
+        if (title_bar_.OnMouseMove(point.x, point.y)) {
+            invalidate_all();
+        }
+        return 0;
+    }
+
+    case WM_NCMOUSELEAVE:
+        nc_tracking_mouse_ = false;
+        title_bar_.OnMouseLeave();
+        invalidate_all();
+        return 0;
+
+    case WM_MOUSELEAVE:
+        tracking_mouse_ = false;
+        title_bar_.OnMouseLeave();
+        tab_strip_.OnMouseLeave();
+        toolbar_.OnMouseLeave();
+        sidebar_.OnMouseLeave();
+        file_list_.OnMouseLeave();
+        if (popup_.visible()) {
+            popup_.OnMouseMove(-1.0f, -1.0f);
+        }
+        invalidate_all();
+        return 0;
+
+    case WM_LBUTTONDOWN: {
+        if (!initialized_) {
+            return 0;
+        }
+        SetFocus(window_);
+        SetCapture(window_);
+        const D2D1_POINT_2F point = client_to_dip(lparam);
+        if (popup_.visible()) {
+            popup_.OnMouseDown(point.x, point.y);
+            invalidate_all();
+            return 0;
+        }
+        handle_mouse_down(point.x, point.y, current_modifiers());
+        return 0;
+    }
+
+    case WM_LBUTTONUP: {
+        const D2D1_POINT_2F point = client_to_dip(lparam);
+        if (popup_.visible()) {
+            popup_.OnMouseUp(point.x, point.y);
+        } else {
+            handle_mouse_up(point.x, point.y);
+        }
+        if (GetCapture() == window_) {
+            ReleaseCapture();
+        }
+        invalidate_all();
+        return 0;
+    }
+
+    case WM_LBUTTONDBLCLK: {
+        if (popup_.visible() || !initialized_) {
+            return 0;
+        }
+        const D2D1_POINT_2F point = client_to_dip(lparam);
+        if (ui::contains(tab_strip_.bounds(), point)) {
+            tab_strip_.OnDoubleClick(point.x, point.y);
+            invalidate_all();
+        } else if (ui::contains(file_list_.bounds(), point)) {
+            focus_ = FocusArea::List;
+            file_list_.OnMouseDoubleClick(point.x, point.y);
+            invalidate_all();
+        }
+        return 0;
+    }
+
+    case WM_MBUTTONDOWN: {
+        if (!initialized_ || popup_.visible()) {
+            return 0;
+        }
+        SetFocus(window_);
+        const D2D1_POINT_2F point = client_to_dip(lparam);
+        handle_middle_click(point.x, point.y);
+        return 0;
+    }
+
+    case WM_RBUTTONUP: {
+        if (!initialized_) {
+            return 0;
+        }
+        if (popup_.visible()) {
+            popup_.Dismiss();
+            invalidate_all();
+            return 0;
+        }
+        SetFocus(window_);
+        const D2D1_POINT_2F point = client_to_dip(lparam);
+        handle_right_click(point.x, point.y);
+        return 0;
+    }
+
+    case WM_MOUSEWHEEL: {
+        if (!initialized_ || popup_.visible()) {
+            return 0;
+        }
+        const D2D1_POINT_2F point = screen_to_dip(lparam);
+        const float delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam));
+        handle_mouse_wheel(point.x, point.y, delta);
+        return 0;
+    }
+
+    case WM_SETCURSOR:
+        if (LOWORD(lparam) == HTCLIENT) {
+            POINT cursor{};
+            GetCursorPos(&cursor);
+            ScreenToClient(window_, &cursor);
+            const float scale = dip_scale();
+            const float x = static_cast<float>(cursor.x) / scale;
+            const float y = static_cast<float>(cursor.y) / scale;
+            if (!popup_.visible() && toolbar_.WantsTextCursor(x, y)) {
+                SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
+                return TRUE;
+            }
+        }
+        return DefWindowProcW(window_, message, wparam, lparam);
+
+    case WM_KEYDOWN:
+        if (!initialized_) {
+            return 0;
+        }
+        handle_key_down(static_cast<UINT>(wparam), current_modifiers());
+        return 0;
+
+    case WM_SYSKEYDOWN: {
+        const ui::Modifiers modifiers = current_modifiers();
+        if (modifiers.alt) {
+            handle_sys_key_down(static_cast<UINT>(wparam), modifiers);
+            return 0;
+        }
+        return DefWindowProcW(window_, message, wparam, lparam);
+    }
+
+    case WM_CHAR:
+        if (initialized_ && toolbar_.IsEditing()) {
+            toolbar_.OnChar(static_cast<wchar_t>(wparam));
+            invalidate_all();
+        } else if (initialized_ && file_list_.IsRenaming()) {
+            if (file_list_.OnChar(static_cast<wchar_t>(wparam))) {
+                invalidate_all();
+            }
+        }
+        return 0;
+
+    case WM_SYSCHAR:
+        return 0;
+
+    case WM_SETFOCUS:
+        if (toolbar_.IsEditing()) {
+            caret_visible_ = true;
+            toolbar_.SetCaretVisible(true);
+            invalidate_all();
+        }
+        return 0;
+
+    case WM_KILLFOCUS:
+        toolbar_.SetCaretVisible(false);
+        invalidate_all();
+        return 0;
+
+    case kDirectoryMessage:
+        on_directory_result();
+        return 0;
+
+    case platform::kFileOperationFinishedMessage:
+        on_file_operation_finished(wparam, lparam);
+        return 0;
+
+    case WM_CLOSE:
+        save_settings();
+        DestroyWindow(window_);
+        return 0;
+
+    case WM_DESTROY:
+        KillTimer(window_, kCaretTimerId);
+        KillTimer(window_, kMetricsTimerId);
+        KillTimer(window_, kStatusTimerId);
+        KillTimer(window_, kDropRefreshTimerId);
+        cancel_drag_candidate();
+        if (drop_registered_) {
+            platform::revoke_file_drop_target(window_);
+            drop_registered_ = false;
+        }
+        for (TabState& tab : tabs_) {
+            if (tab.loader) {
+                tab.loader->Stop();
+                tab.loader.reset();
+            }
+        }
+        tabs_.clear();
+        initialized_ = false;
+        renderer_.Shutdown();
+        window_ = nullptr;
+        PostQuitMessage(0);
+        return 0;
+
+    case WM_NCDESTROY:
+        SetWindowLongPtrW(window_, GWLP_USERDATA, 0);
+        return DefWindowProcW(window_, message, wparam, lparam);
+
+    default:
+        return DefWindowProcW(window_, message, wparam, lparam);
+    }
+}
+
+} // namespace uf::app

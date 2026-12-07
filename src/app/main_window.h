@@ -1,0 +1,192 @@
+#pragma once
+
+#include "core/navigation/navigation_history.h"
+#include "core/storage/settings.h"
+#include "platform/windows/drives.h"
+#include "platform/windows/known_folders.h"
+#include "platform/windows/process_metrics.h"
+#include "services/directory_loader.h"
+#include "ui/components/popup_menu.h"
+#include "ui/components/sidebar.h"
+#include "ui/components/status_bar.h"
+#include "ui/components/tab_strip.h"
+#include "ui/components/title_bar.h"
+#include "ui/components/toolbar.h"
+#include "ui/rendering/renderer.h"
+#include "ui/theme/theme.h"
+#include "ui/views/file_list_view.h"
+
+#include <windows.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace uf::app {
+
+class MainWindow {
+public:
+    MainWindow();
+    ~MainWindow();
+
+    MainWindow(const MainWindow&) = delete;
+    MainWindow& operator=(const MainWindow&) = delete;
+
+    bool Create(HINSTANCE instance, std::wstring initial_path, int show_command,
+                std::wstring& error);
+    int Run();
+
+    static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
+
+private:
+    enum class FocusArea {
+        List,
+        Path,
+    };
+
+    struct TabState {
+        std::wstring path;
+        core::NavigationHistory history;
+        ui::FileListView::Snapshot view;
+        std::unique_ptr<services::DirectoryLoader> loader;
+        std::uint64_t token = 0;
+        bool loading = false;
+        std::uint64_t free_bytes = 0;
+        std::uint64_t total_bytes = 0;
+        bool has_free_space = false;
+        std::wstring pending_select_name;
+        std::wstring pending_rename_name;
+    };
+
+    static constexpr UINT kDirectoryMessage = WM_APP + 1;
+
+    LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
+
+    bool initialize(std::wstring& error);
+    void initialize_callbacks();
+    void initialize_sidebar();
+    void initialize_drag_drop();
+    std::wstring resolve_initial_path() const;
+
+    void layout();
+    void paint();
+    ui::StatusInfo build_status_info() const;
+    void update_toolbar();
+    void update_window_title();
+    void apply_theme();
+    [[nodiscard]] bool use_light_theme() const;
+
+    void navigate_to(std::wstring path, bool add_history);
+    void start_load(bool keep_listing);
+    void on_directory_result();
+    void go_back();
+    void go_forward();
+    void go_up();
+    void refresh();
+
+    void create_new_tab();
+    void activate_tab(std::size_t index, bool save_current);
+    void close_tab(std::size_t index);
+    void switch_tab(int direction);
+    void store_active_tab();
+    void update_tab_strip();
+    [[nodiscard]] services::DirectoryLoader* active_loader();
+    [[nodiscard]] std::wstring tab_title(const std::wstring& path) const;
+
+    void copy_selected_paths();
+    void copy_selection(bool move);
+    void paste_clipboard();
+    void delete_selection(bool permanent);
+    void begin_rename();
+    void create_folder();
+    void rename_entry(const core::FileEntry& entry, const std::wstring& new_name);
+    void on_file_operation_finished(WPARAM operation_id, LPARAM result);
+    void open_entry(const core::FileEntry& entry);
+    void sort_by(core::SortKey key);
+    void apply_sort_change();
+
+    std::wstring drop_target_at(POINT screen) const;
+    void on_drop_hover(const std::wstring& destination);
+    void on_files_dropped(std::vector<std::wstring> sources, const std::wstring& destination,
+                          bool move);
+    void start_drag_from_list();
+    void cancel_drag_candidate();
+
+    void show_settings_menu();
+    void show_context_menu(D2D1_POINT_2F anchor);
+    void show_background_menu(D2D1_POINT_2F anchor);
+    void handle_command(int command);
+    void save_settings();
+    void show_status_message(std::wstring message);
+
+    void handle_mouse_move(float x, float y);
+    void handle_mouse_down(float x, float y, ui::Modifiers modifiers);
+    void handle_mouse_up(float x, float y);
+    void handle_middle_click(float x, float y);
+    void handle_right_click(float x, float y);
+    void handle_mouse_wheel(float x, float y, float delta);
+    void handle_key_down(UINT key, ui::Modifiers modifiers);
+    void handle_sys_key_down(UINT key, ui::Modifiers modifiers);
+    void handle_editing_changed(bool editing);
+
+    void invalidate_all();
+    void invalidate_status();
+    [[nodiscard]] D2D1_POINT_2F client_to_dip(LPARAM lparam) const;
+    [[nodiscard]] D2D1_POINT_2F screen_to_dip(LPARAM lparam) const;
+    [[nodiscard]] float dip_scale() const;
+
+    HINSTANCE instance_ = nullptr;
+    HWND window_ = nullptr;
+    bool active_ = true;
+    bool initialized_ = false;
+    bool tracking_mouse_ = false;
+    bool nc_tracking_mouse_ = false;
+    bool caret_visible_ = true;
+    FocusArea focus_ = FocusArea::List;
+
+    ui::Renderer renderer_;
+    ui::Theme theme_;
+    ui::TitleBar title_bar_;
+    ui::TabStrip tab_strip_;
+    ui::Toolbar toolbar_;
+    ui::Sidebar sidebar_;
+    ui::FileListView file_list_;
+    ui::StatusBar status_bar_;
+    ui::PopupMenu popup_;
+
+    core::AppSettings settings_;
+    std::wstring settings_path_;
+    std::wstring initial_path_;
+    std::vector<TabState> tabs_;
+    std::size_t active_tab_ = 0;
+    core::NavigationHistory history_;
+    std::wstring current_path_;
+    core::SortSpec sort_;
+    std::vector<platform::UserPlace> places_;
+    std::vector<platform::DriveInfo> drives_;
+    platform::ProcessMetrics metrics_;
+
+    bool loading_ = false;
+    bool preserve_selection_on_result_ = false;
+    std::uint64_t free_bytes_ = 0;
+    std::uint64_t total_bytes_ = 0;
+    bool has_free_space_ = false;
+
+    std::vector<const core::FileEntry*> context_entries_;
+    D2D1_POINT_2F context_anchor_{};
+    std::wstring status_message_;
+    std::wstring pending_select_name_;
+    std::wstring pending_rename_name_;
+    std::unordered_map<UINT_PTR, std::wstring> active_operations_;
+    UINT_PTR next_operation_id_ = 1;
+
+    bool drop_registered_ = false;
+    bool drag_pending_ = false;
+    D2D1_POINT_2F drag_origin_{};
+    std::vector<std::wstring> drag_paths_;
+    std::wstring drop_destination_;
+};
+
+} // namespace uf::app

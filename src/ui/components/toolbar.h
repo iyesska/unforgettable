@@ -1,0 +1,122 @@
+#pragma once
+
+#include "ui/rendering/renderer.h"
+#include "ui/theme/theme.h"
+#include "ui/ui_geometry.h"
+
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace uf::ui {
+
+struct ToolbarState {
+    bool can_back = false;
+    bool can_forward = false;
+    bool can_up = false;
+    bool loading = false;
+    std::wstring path;
+};
+
+class Toolbar {
+public:
+    struct Callbacks {
+        std::function<void()> back;
+        std::function<void()> forward;
+        std::function<void()> up;
+        std::function<void()> refresh;
+        std::function<void(const std::wstring&)> navigate;
+        std::function<void()> settings;
+        std::function<void(bool)> editing_changed;
+    };
+
+    void SetCallbacks(Callbacks callbacks);
+    void SetState(ToolbarState state);
+    void Layout(Renderer& renderer, D2D1_RECT_F bounds);
+    void Paint(Renderer& renderer, const Theme& theme);
+
+    bool OnMouseMove(float x, float y);
+    bool OnMouseDown(float x, float y);
+    bool OnMouseUp(float x, float y);
+    void OnMouseLeave();
+    bool OnKeyDown(UINT virtual_key, bool ctrl, bool shift, bool alt);
+    bool OnChar(wchar_t character);
+
+    void SetCaretVisible(bool visible);
+    void CancelEditing();
+    void FocusPathForEditing();
+    void RefreshLayout(Renderer& renderer);
+
+    [[nodiscard]] bool IsEditing() const noexcept;
+    [[nodiscard]] bool WantsTextCursor(float x, float y) const;
+    [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
+    [[nodiscard]] D2D1_RECT_F editor_rect() const noexcept;
+
+private:
+    enum class TargetType {
+        None,
+        Back,
+        Forward,
+        Up,
+        Refresh,
+        Crumb,
+        Pill,
+        Pencil,
+        Gear,
+    };
+
+    struct Target {
+        TargetType type = TargetType::None;
+        int index = -1;
+
+        [[nodiscard]] bool operator==(const Target&) const = default;
+    };
+
+    struct Crumb {
+        std::wstring label;
+        std::wstring path;
+        D2D1_RECT_F rect{};
+        bool ellipsis = false;
+    };
+
+    void RebuildLayout(Renderer& renderer);
+    Target HitTest(float x, float y) const;
+    [[nodiscard]] bool IsEnabled(Target target) const;
+    void BeginEditing(bool select_all);
+    void CommitEditing();
+    void NotifyEditingChanged(bool editing);
+    void SetCaretFromX(float x);
+    void DeleteSelection();
+    void InsertText(std::wstring_view text);
+    void EnsureCaretVisible(Renderer& renderer);
+    [[nodiscard]] std::wstring SelectedText() const;
+    [[nodiscard]] float MeasurePrefix(const Renderer& renderer, std::size_t length) const;
+
+    Renderer* renderer_ = nullptr;
+    D2D1_RECT_F bounds_{};
+    ToolbarState state_;
+    Callbacks callbacks_;
+
+    D2D1_RECT_F back_rect_{};
+    D2D1_RECT_F forward_rect_{};
+    D2D1_RECT_F up_rect_{};
+    D2D1_RECT_F refresh_rect_{};
+    D2D1_RECT_F pill_rect_{};
+    D2D1_RECT_F text_rect_{};
+    D2D1_RECT_F pencil_rect_{};
+    D2D1_RECT_F gear_rect_{};
+    std::vector<Crumb> crumbs_;
+
+    Target hovered_{};
+    Target pressed_{};
+
+    bool editing_ = false;
+    bool caret_visible_ = true;
+    std::wstring edit_buffer_;
+    std::size_t caret_ = 0;
+    std::size_t anchor_ = 0;
+    float edit_scroll_ = 0.0f;
+    float last_dpi_ = 96.0f;
+};
+
+} // namespace uf::ui
