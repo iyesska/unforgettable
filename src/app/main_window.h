@@ -6,6 +6,7 @@
 #include "platform/windows/known_folders.h"
 #include "platform/windows/process_metrics.h"
 #include "services/directory_loader.h"
+#include "services/directory_watcher.h"
 #include "ui/components/popup_menu.h"
 #include "ui/components/sidebar.h"
 #include "ui/components/status_bar.h"
@@ -61,6 +62,7 @@ private:
     };
 
     static constexpr UINT kDirectoryMessage = WM_APP + 1;
+    static constexpr UINT kDirectoryChangedMessage = WM_APP + 2;
 
     LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
@@ -164,6 +166,7 @@ private:
     std::size_t active_tab_ = 0;
     core::NavigationHistory history_;
     std::wstring current_path_;
+    std::unique_ptr<services::DirectoryWatcher> watcher_;
     core::SortSpec sort_;
     std::vector<platform::UserPlace> places_;
     std::vector<platform::DriveInfo> drives_;

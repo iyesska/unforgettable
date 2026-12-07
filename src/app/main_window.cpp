@@ -33,10 +33,12 @@ constexpr UINT kCaretTimerId = 1;
 constexpr UINT kMetricsTimerId = 2;
 constexpr UINT kStatusTimerId = 3;
 constexpr UINT kDropRefreshTimerId = 4;
+constexpr UINT kWatchTimerId = 5;
 constexpr UINT kCaretIntervalMs = 530;
 constexpr UINT kMetricsIntervalMs = 2000;
 constexpr UINT kStatusMessageMs = 3200;
 constexpr UINT kDropRefreshDelayMs = 700;
+constexpr UINT kWatchDebounceMs = 350;
 
 constexpr int kCommandThemeSystem = 1001;
 constexpr int kCommandThemeLight = 1002;
@@ -269,6 +271,7 @@ bool MainWindow::initialize(std::wstring& error) {
     TabState initial;
     initial.loader = std::make_unique<services::DirectoryLoader>(window_, kDirectoryMessage);
     tabs_.push_back(std::move(initial));
+    watcher_ = std::make_unique<services::DirectoryWatcher>(window_, kDirectoryChangedMessage);
     active_tab_ = 0;
     initialized_ = true;
 
@@ -669,6 +672,9 @@ void MainWindow::start_load(bool keep_listing) {
     }
     TabState& tab = tabs_[active_tab_];
     tab.path = current_path_;
+    if (watcher_) {
+        watcher_->Watch(current_path_);
+    }
     if (!keep_listing) {
         file_list_.SetListing(nullptr);
         tab.has_free_space = false;
@@ -919,6 +925,9 @@ void MainWindow::activate_tab(std::size_t index, bool save_current) {
     active_tab_ = index;
     TabState& tab = tabs_[active_tab_];
     current_path_ = tab.path;
+    if (watcher_) {
+        watcher_->Watch(current_path_);
+    }
     history_ = tab.history;
     loading_ = tab.loading;
     free_bytes_ = tab.free_bytes;
@@ -2034,6 +2043,15 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         } else if (wparam == kDropRefreshTimerId) {
             KillTimer(window_, kDropRefreshTimerId);
             refresh();
+        } else if (wparam == kWatchTimerId) {
+            KillTimer(window_, kWatchTimerId);
+            if (initialized_ && !current_path_.empty()) {
+                if (loading_ || file_list_.IsRenaming()) {
+                    SetTimer(window_, kWatchTimerId, kWatchDebounceMs, nullptr);
+                } else {
+                    refresh();
+                }
+            }
         }
         return 0;
 
@@ -2252,6 +2270,10 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         on_directory_result();
         return 0;
 
+    case kDirectoryChangedMessage:
+        SetTimer(window_, kWatchTimerId, kWatchDebounceMs, nullptr);
+        return 0;
+
     case platform::kFileOperationFinishedMessage:
         on_file_operation_finished(wparam, lparam);
         return 0;
@@ -2266,6 +2288,10 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         KillTimer(window_, kMetricsTimerId);
         KillTimer(window_, kStatusTimerId);
         KillTimer(window_, kDropRefreshTimerId);
+        KillTimer(window_, kWatchTimerId);
+        if (watcher_) {
+            watcher_->Stop();
+        }
         cancel_drag_candidate();
         if (drop_registered_) {
             platform::revoke_file_drop_target(window_);

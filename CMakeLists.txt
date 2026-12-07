@@ -61,6 +61,8 @@ add_library(unforgettable_core STATIC
     src/platform/windows/win32_error.h
     src/services/directory_loader.cpp
     src/services/directory_loader.h
+    src/services/directory_watcher.cpp
+    src/services/directory_watcher.h
 )
 
 target_include_directories(unforgettable_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
