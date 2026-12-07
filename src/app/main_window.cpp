@@ -58,6 +58,10 @@ constexpr int kCommandContextRename = 2007;
 constexpr int kCommandContextDelete = 2008;
 constexpr int kCommandContextFavorite = 2009;
 constexpr int kCommandContextUnfavorite = 2010;
+constexpr int kCommandContextOpenTab = 2011;
+constexpr int kCommandContextOpenWith = 2012;
+constexpr int kCommandContextShortcut = 2013;
+constexpr int kCommandContextDeletePermanent = 2014;
 
 constexpr int kCommandBackgroundRefresh = 2101;
 constexpr int kCommandBackgroundReveal = 2102;
@@ -66,6 +70,8 @@ constexpr int kCommandBackgroundNewFolder = 2104;
 constexpr int kCommandBackgroundPaste = 2105;
 constexpr int kCommandBackgroundFavorite = 2106;
 constexpr int kCommandBackgroundUnfavorite = 2107;
+constexpr int kCommandBackgroundNewTextFile = 2108;
+constexpr int kCommandBackgroundOpenTab = 2109;
 
 constexpr int kCommandSidebarOpenTab = 2201;
 constexpr int kCommandSidebarFavorite = 2202;
@@ -1331,6 +1337,64 @@ void MainWindow::create_folder() {
     refresh();
 }
 
+void MainWindow::create_text_file() {
+    if (current_path_.empty()) {
+        return;
+    }
+
+    std::wstring name = L"New text document.txt";
+    std::wstring path = core::join_path(current_path_, name);
+    int suffix = 2;
+    while (GetFileAttributesW(core::to_extended_path(path).c_str()) != INVALID_FILE_ATTRIBUTES) {
+        name = L"New text document (" + std::to_wstring(suffix) + L").txt";
+        path = core::join_path(current_path_, name);
+        ++suffix;
+    }
+
+    const HANDLE file =
+        CreateFileW(core::to_extended_path(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        platform::show_operation_error(window_, L"The file could not be created.",
+                                       platform::format_win32_error(GetLastError()));
+        return;
+    }
+    CloseHandle(file);
+
+    pending_select_name_ = name;
+    pending_rename_name_ = name;
+    focus_ = FocusArea::List;
+    show_status_message(L"Text file created.");
+    refresh();
+}
+
+void MainWindow::create_shortcut_for_entry(const core::FileEntry& entry) {
+    const std::wstring target = entry_full_path(current_path_, entry);
+    if (target.empty() || current_path_.empty()) {
+        return;
+    }
+
+    std::wstring base = entry.name + L" - Shortcut";
+    std::wstring shortcut = core::join_path(current_path_, base + L".lnk");
+    int suffix = 2;
+    while (GetFileAttributesW(core::to_extended_path(shortcut).c_str()) !=
+           INVALID_FILE_ATTRIBUTES) {
+        base = entry.name + L" - Shortcut (" + std::to_wstring(suffix) + L")";
+        shortcut = core::join_path(current_path_, base + L".lnk");
+        ++suffix;
+    }
+
+    std::wstring error;
+    if (!platform::create_shortcut(target, shortcut, error)) {
+        platform::show_operation_error(window_, L"The shortcut could not be created.", error);
+        return;
+    }
+
+    pending_select_name_ = base + L".lnk";
+    show_status_message(L"Shortcut created.");
+    refresh();
+}
+
 void MainWindow::rename_entry(const core::FileEntry& entry, const std::wstring& new_name) {
     const std::wstring old_path = entry_full_path(current_path_, entry);
     std::wstring error;
@@ -1522,6 +1586,13 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                           entry.is_directory ? L"Open folder" : L"Open file", L"Enter",
                           entry.is_directory ? Icon::Folder : Icon::File, false, true, false,
                           false, false });
+        if (entry.is_directory) {
+            items.push_back({ kCommandContextOpenTab, L"Open in new tab", L"Middle-click",
+                              Icon::External, false, true, false, false, false });
+        } else {
+            items.push_back({ kCommandContextOpenWith, L"Open with\u2026", L"", Icon::External,
+                              false, true, false, false, false });
+        }
         items.push_back({ kCommandContextReveal, L"Show in Explorer", L"", Icon::External,
                           false, true, false, false, false });
         if (entry.is_directory) {
@@ -1541,7 +1612,11 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
         items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         items.push_back({ kCommandContextDelete, L"Delete", L"Del", Icon::None, false, true,
                           false, false, true });
+        items.push_back({ kCommandContextDeletePermanent, L"Delete permanently", L"Shift+Del",
+                          Icon::None, false, true, false, false, true });
         items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+        items.push_back({ kCommandContextShortcut, L"Create shortcut", L"", Icon::External, false,
+                          true, false, false, false });
         items.push_back({ kCommandContextCopyPath, L"Copy path", L"Ctrl+Shift+C", Icon::Copy,
                           false, true, false, false, false });
         items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
@@ -1553,8 +1628,11 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                           false, false });
         items.push_back({ kCommandContextCopy, L"Copy", L"Ctrl+C", Icon::Copy, false, true, false,
                           false, false });
+        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         items.push_back({ kCommandContextDelete, L"Delete", L"Del", Icon::None, false, true, false,
                           false, true });
+        items.push_back({ kCommandContextDeletePermanent, L"Delete permanently", L"Shift+Del",
+                          Icon::None, false, true, false, false, true });
         items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         items.push_back({ kCommandContextCopyPath, L"Copy paths", L"Ctrl+Shift+C", Icon::Copy,
                           false, true, false, false, false });
@@ -1574,11 +1652,15 @@ void MainWindow::show_background_menu(D2D1_POINT_2F anchor) {
     std::vector<MenuItem> items;
     items.push_back({ kCommandBackgroundNewFolder, L"New folder", L"Ctrl+Shift+N", Icon::Folder,
                       false, true, false, false, false });
+    items.push_back({ kCommandBackgroundNewTextFile, L"New text file", L"", Icon::File, false,
+                      true, false, false, false });
     items.push_back({ kCommandBackgroundPaste, L"Paste", L"Ctrl+V", Icon::None, false, can_paste,
                       false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     items.push_back({ kCommandBackgroundRefresh, L"Refresh", L"F5", Icon::Refresh, false, true,
                       false, false, false });
+    items.push_back({ kCommandBackgroundOpenTab, L"Open in new tab", L"", Icon::External, false,
+                      true, false, false, false });
     items.push_back({ kCommandBackgroundReveal, L"Show folder in Explorer", L"", Icon::External,
                       false, true, false, false, false });
     const bool favorite = is_favorite(current_path_);
@@ -1638,6 +1720,23 @@ void MainWindow::handle_command(int command) {
             open_entry(*context_entries_.front());
         }
         break;
+    case kCommandContextOpenTab:
+        if (context_entries_.size() == 1) {
+            open_in_new_tab(
+                entry_full_path(current_path_, *context_entries_.front()));
+        }
+        break;
+    case kCommandContextOpenWith:
+        if (context_entries_.size() == 1) {
+            platform::open_with(window_,
+                                entry_full_path(current_path_, *context_entries_.front()));
+        }
+        break;
+    case kCommandContextShortcut:
+        if (context_entries_.size() == 1) {
+            create_shortcut_for_entry(*context_entries_.front());
+        }
+        break;
     case kCommandContextReveal:
         if (context_entries_.size() == 1) {
             const std::wstring path =
@@ -1658,6 +1757,9 @@ void MainWindow::handle_command(int command) {
         break;
     case kCommandContextDelete:
         delete_selection(false);
+        break;
+    case kCommandContextDeletePermanent:
+        delete_selection(true);
         break;
     case kCommandContextCopyPath: {
         std::wstring text;
@@ -1705,8 +1807,16 @@ void MainWindow::handle_command(int command) {
     case kCommandBackgroundNewFolder:
         create_folder();
         break;
+    case kCommandBackgroundNewTextFile:
+        create_text_file();
+        break;
     case kCommandBackgroundPaste:
         paste_clipboard();
+        break;
+    case kCommandBackgroundOpenTab:
+        if (!current_path_.empty()) {
+            open_in_new_tab(current_path_);
+        }
         break;
     case kCommandBackgroundReveal:
         if (!current_path_.empty() && !platform::reveal_in_explorer(current_path_)) {

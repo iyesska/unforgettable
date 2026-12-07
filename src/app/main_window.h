@@ -112,6 +112,8 @@ private:
     void delete_selection(bool permanent);
     void begin_rename();
     void create_folder();
+    void create_text_file();
+    void create_shortcut_for_entry(const core::FileEntry& entry);
     void rename_entry(const core::FileEntry& entry, const std::wstring& new_name);
     void on_file_operation_finished(WPARAM operation_id, LPARAM result);
     void open_entry(const core::FileEntry& entry);
