@@ -17,6 +17,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 add_library(unforgettable_core STATIC
+    src/core/filesystem/batch_rename.cpp
+    src/core/filesystem/batch_rename.h
     src/core/filesystem/directory_enumerator.cpp
     src/core/filesystem/directory_enumerator.h
     src/core/filesystem/directory_listing.cpp
@@ -172,6 +174,7 @@ if(UNFORGETTABLE_BUILD_TESTS)
         tests/unit/test_framework.h
         tests/unit/test_helpers.h
         tests/unit/path_tests.cpp
+        tests/unit/batch_rename_tests.cpp
         tests/unit/listing_tests.cpp
         tests/unit/enumeration_tests.cpp
         tests/unit/filter_tests.cpp
