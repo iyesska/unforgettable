@@ -2262,6 +2262,24 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         return 0;
     }
 
+    case WM_XBUTTONDOWN: {
+        if (!initialized_) {
+            return 0;
+        }
+        if (popup_.visible()) {
+            popup_.Dismiss();
+            invalidate_all();
+            return TRUE;
+        }
+        const WORD button = GET_XBUTTON_WPARAM(wparam);
+        if (button == XBUTTON1) {
+            go_back();
+        } else if (button == XBUTTON2) {
+            go_forward();
+        }
+        return TRUE;
+    }
+
     case WM_RBUTTONUP: {
         if (!initialized_) {
             return 0;
