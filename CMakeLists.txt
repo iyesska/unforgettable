@@ -137,6 +137,8 @@ add_executable(unforgettable WIN32
     src/ui/components/status_bar.h
     src/ui/components/popup_menu.cpp
     src/ui/components/popup_menu.h
+    src/ui/components/quick_look.cpp
+    src/ui/components/quick_look.h
 
     src/ui/views/file_list_view.cpp
     src/ui/views/file_list_view.h

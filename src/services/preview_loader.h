@@ -17,6 +17,7 @@ namespace uf::services {
 enum class PreviewKind {
     None,
     Image,
+    Thumbnail,
     Text,
     Unavailable,
 };

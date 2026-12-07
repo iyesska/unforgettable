@@ -1,0 +1,416 @@
+#include "ui/components/quick_look.h"
+
+#include "core/filesystem/format_utils.h"
+#include "ui/rendering/icons.h"
+#include "ui/ui_geometry.h"
+
+#include <algorithm>
+#include <string_view>
+#include <utility>
+
+namespace uf::ui {
+namespace {
+
+std::wstring ellipsize(Renderer& renderer, std::wstring text, float size,
+                       DWRITE_FONT_WEIGHT weight, float max_width) {
+    if (max_width <= 0.0f) {
+        return {};
+    }
+    if (renderer.measure_text(text, size, weight) <= max_width) {
+        return text;
+    }
+    constexpr std::wstring_view kEllipsis = L"\u2026";
+    while (!text.empty() &&
+           renderer.measure_text(text + std::wstring(kEllipsis), size, weight) > max_width) {
+        text.pop_back();
+    }
+    text += kEllipsis;
+    return text;
+}
+
+} // namespace
+
+void QuickLook::ShowEntry(const core::FileEntry& entry, std::wstring full_path) {
+    visible_ = true;
+    loading_ = true;
+    is_directory_ = entry.is_directory;
+    selection_summary_ = false;
+    close_hovered_ = false;
+    title_ = entry.name;
+    subtitle_ = entry.is_directory ? L"Folder" : entry.type_label();
+    if (!entry.is_directory) {
+        subtitle_ += L"  \u00B7  " + core::format_file_size(entry.size);
+    }
+    subtitle_ += L"  \u00B7  " + core::format_filetime(entry.last_write_ticks);
+    path_ = std::move(full_path);
+    detail_.clear();
+    text_.clear();
+    kind_ = services::PreviewKind::None;
+    image_width_ = 0;
+    image_height_ = 0;
+    width_ = 0;
+    height_ = 0;
+    stride_ = 0;
+    pixels_.clear();
+    bitmap_.Reset();
+    bitmap_failed_ = false;
+    summary_bytes_ = 0;
+}
+
+void QuickLook::ShowSelection(std::size_t count, std::uint64_t bytes) {
+    visible_ = true;
+    loading_ = false;
+    is_directory_ = false;
+    selection_summary_ = true;
+    close_hovered_ = false;
+    title_ = core::format_item_count(count) + L" selected";
+    subtitle_ = L"Selection summary";
+    path_.clear();
+    detail_.clear();
+    text_.clear();
+    kind_ = services::PreviewKind::None;
+    image_width_ = 0;
+    image_height_ = 0;
+    width_ = 0;
+    height_ = 0;
+    stride_ = 0;
+    pixels_.clear();
+    bitmap_.Reset();
+    bitmap_failed_ = false;
+    summary_bytes_ = bytes;
+}
+
+void QuickLook::SetPreview(services::PreviewResult result) {
+    if (!visible_ || result.path != path_) {
+        return;
+    }
+    loading_ = false;
+    kind_ = result.kind;
+    detail_ = result.detail;
+    text_ = std::move(result.text);
+    image_width_ = result.image_width;
+    image_height_ = result.image_height;
+    width_ = result.width;
+    height_ = result.height;
+    stride_ = result.stride;
+    pixels_ = std::move(result.pixels);
+    bitmap_.Reset();
+    bitmap_failed_ = false;
+    if (kind_ == services::PreviewKind::Image && image_width_ > 0 && image_height_ > 0) {
+        subtitle_ += L"  \u00B7  " + std::to_wstring(image_width_) + L" \u00D7 " +
+                     std::to_wstring(image_height_);
+    }
+}
+
+void QuickLook::Hide() {
+    visible_ = false;
+    loading_ = false;
+    selection_summary_ = false;
+    close_hovered_ = false;
+    title_.clear();
+    subtitle_.clear();
+    path_.clear();
+    detail_.clear();
+    text_.clear();
+    pixels_.clear();
+    bitmap_.Reset();
+    bitmap_failed_ = false;
+    kind_ = services::PreviewKind::None;
+}
+
+bool QuickLook::visible() const noexcept {
+    return visible_;
+}
+
+const std::wstring& QuickLook::path() const noexcept {
+    return path_;
+}
+
+void QuickLook::Layout(D2D1_RECT_F content) {
+    content_ = content;
+    const float available_width = std::max(240.0f, rect_width(content_) - 48.0f);
+    const float available_height = std::max(160.0f, rect_height(content_) - 40.0f);
+    const float width = std::min(800.0f, available_width);
+    const float height = std::min(540.0f, available_height);
+    const float left = content_.left + (rect_width(content_) - width) * 0.5f;
+    const float top = content_.top + (rect_height(content_) - height) * 0.5f;
+    panel_ = D2D1::RectF(left, top, left + width, top + height);
+    close_rect_ = D2D1::RectF(panel_.right - 44.0f, panel_.top + 14.0f,
+                              panel_.right - 16.0f, panel_.top + 42.0f);
+    body_ = D2D1::RectF(panel_.left + 24.0f, panel_.top + 88.0f, panel_.right - 24.0f,
+                        panel_.bottom - 56.0f);
+}
+
+void QuickLook::Paint(Renderer& renderer, const Theme& theme) {
+    if (!visible_ || content_.right <= content_.left || panel_.right <= panel_.left) {
+        return;
+    }
+    ID2D1HwndRenderTarget* target = renderer.target();
+    if (target == nullptr) {
+        return;
+    }
+
+    if (ID2D1SolidColorBrush* dim =
+            renderer.brush(D2D1::ColorF(0.0f, 0.0f, 0.0f, theme.dark ? 0.55f : 0.30f))) {
+        target->FillRectangle(content_, dim);
+    }
+
+    for (int layer = 8; layer >= 1; --layer) {
+        const float spread = static_cast<float>(layer) * 2.4f + 3.0f;
+        const float alpha = theme.shadow.a * (0.035f + 0.010f * static_cast<float>(8 - layer));
+        D2D1_COLOR_F shadow_color = theme.shadow;
+        shadow_color.a = alpha;
+        if (ID2D1SolidColorBrush* shadow = renderer.brush(shadow_color)) {
+            const D2D1_ROUNDED_RECT ring =
+                D2D1::RoundedRect(D2D1::RectF(panel_.left - spread, panel_.top - spread,
+                                              panel_.right + spread, panel_.bottom + spread),
+                                  16.0f + spread * 0.4f, 16.0f + spread * 0.4f);
+            target->FillRoundedRectangle(ring, shadow);
+        }
+    }
+
+    if (ID2D1SolidColorBrush* fill = renderer.brush(theme.raised)) {
+        target->FillRoundedRectangle(D2D1::RoundedRect(panel_, 16.0f, 16.0f), fill);
+    }
+    if (ID2D1SolidColorBrush* border = renderer.brush(theme.border_strong)) {
+        target->DrawRoundedRectangle(D2D1::RoundedRect(panel_, 16.0f, 16.0f), border, 1.0f);
+    }
+
+    PaintHeader(renderer, theme);
+    PaintBody(renderer, theme);
+    PaintFooter(renderer, theme);
+}
+
+void QuickLook::PaintHeader(Renderer& renderer, const Theme& theme) {
+    ID2D1HwndRenderTarget* target = renderer.target();
+    if (target == nullptr) {
+        return;
+    }
+
+    const D2D1_RECT_F tile =
+        D2D1::RectF(panel_.left + 24.0f, panel_.top + 20.0f, panel_.left + 58.0f,
+                    panel_.top + 54.0f);
+    if (ID2D1SolidColorBrush* soft = renderer.brush(theme.accent_soft)) {
+        target->FillRoundedRectangle(D2D1::RoundedRect(tile, 9.0f, 9.0f), soft);
+    }
+    const Icon icon = selection_summary_ ? Icon::Info : (is_directory_ ? Icon::Folder : Icon::File);
+    draw_icon(renderer, icon, D2D1::RectF(tile.left + 10.0f, tile.top + 10.0f,
+                                          tile.right - 10.0f, tile.bottom - 10.0f),
+              theme.accent, 1.35f);
+
+    const float title_left = tile.right + 14.0f;
+    const float title_right = close_rect_.left - 12.0f;
+    renderer.draw_text(ellipsize(renderer, title_, 15.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                 title_right - title_left),
+                       D2D1::RectF(title_left, panel_.top + 17.0f, title_right,
+                                   panel_.top + 39.0f),
+                       15.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text,
+                       DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    renderer.draw_text(ellipsize(renderer, subtitle_, 11.5f, DWRITE_FONT_WEIGHT_NORMAL,
+                                 title_right - title_left),
+                       D2D1::RectF(title_left, panel_.top + 40.0f, title_right,
+                                   panel_.top + 60.0f),
+                       11.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
+                       DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+    if (close_hovered_) {
+        if (ID2D1SolidColorBrush* hover = renderer.brush(theme.hover)) {
+            target->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(close_rect_.left + 1.0f, close_rect_.top + 1.0f,
+                                              close_rect_.right - 1.0f, close_rect_.bottom - 1.0f),
+                                  7.0f, 7.0f),
+                hover);
+        }
+    }
+    draw_icon(renderer, Icon::Close,
+              D2D1::RectF(close_rect_.left + 8.0f, close_rect_.top + 8.0f,
+                          close_rect_.right - 8.0f, close_rect_.bottom - 8.0f),
+              close_hovered_ ? theme.text : theme.text_muted, 1.2f);
+
+    if (ID2D1SolidColorBrush* border = renderer.brush(theme.border)) {
+        target->DrawLine(D2D1::Point2F(panel_.left + 24.0f, panel_.top + 76.0f),
+                         D2D1::Point2F(panel_.right - 24.0f, panel_.top + 76.0f), border, 1.0f);
+    }
+}
+
+void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
+    ID2D1HwndRenderTarget* target = renderer.target();
+    if (target == nullptr || body_.right <= body_.left || body_.bottom <= body_.top) {
+        return;
+    }
+
+    if (selection_summary_) {
+        const std::wstring hero = core::format_file_size(summary_bytes_);
+        const float center_y = (body_.top + body_.bottom) * 0.5f;
+        renderer.draw_text(hero, D2D1::RectF(body_.left, center_y - 34.0f, body_.right,
+                                             center_y + 10.0f),
+                           32.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text,
+                           DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        renderer.draw_text(L"total size", D2D1::RectF(body_.left, center_y + 14.0f,
+                                                      body_.right, center_y + 38.0f),
+                           11.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
+                           DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        return;
+    }
+
+    if (loading_) {
+        const float center_x = (body_.left + body_.right) * 0.5f;
+        const float center_y = (body_.top + body_.bottom) * 0.5f;
+        draw_icon(renderer, is_directory_ ? Icon::Folder : Icon::File,
+                  D2D1::RectF(center_x - 24.0f, center_y - 52.0f, center_x + 24.0f,
+                              center_y - 4.0f),
+                  theme.text_muted, 1.2f);
+        renderer.draw_text(L"Loading preview\u2026",
+                           D2D1::RectF(body_.left, center_y + 12.0f, body_.right,
+                                       center_y + 36.0f),
+                           11.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
+                           DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        return;
+    }
+
+    if (kind_ == services::PreviewKind::Text && !text_.empty()) {
+        const D2D1_RECT_F card =
+            D2D1::RectF(body_.left, body_.top, body_.right, body_.bottom);
+        if (ID2D1SolidColorBrush* fill = renderer.brush(theme.content)) {
+            target->FillRoundedRectangle(D2D1::RoundedRect(card, 10.0f, 10.0f), fill);
+        }
+        if (ID2D1SolidColorBrush* border = renderer.brush(theme.border)) {
+            target->DrawRoundedRectangle(D2D1::RoundedRect(card, 10.0f, 10.0f), border, 1.0f);
+        }
+        const D2D1_RECT_F inset =
+            D2D1::RectF(card.left + 18.0f, card.top + 16.0f, card.right - 18.0f,
+                        card.bottom - 14.0f);
+        renderer.push_clip(inset);
+        renderer.draw_text(text_, inset, 11.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text,
+                           DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+                           true);
+        renderer.pop_clip();
+        return;
+    }
+
+    if ((kind_ == services::PreviewKind::Image ||
+         kind_ == services::PreviewKind::Thumbnail) &&
+        !pixels_.empty() && width_ > 0 && height_ > 0) {
+        ID2D1Bitmap* bitmap = EnsureBitmap(renderer);
+        if (bitmap == nullptr) {
+            bitmap_failed_ = true;
+        } else {
+            const bool thumbnail = kind_ == services::PreviewKind::Thumbnail;
+            const float max_width = rect_width(body_) - 16.0f;
+            const float max_height = rect_height(body_) - 16.0f;
+            float scale = std::min(max_width / static_cast<float>(width_),
+                                   max_height / static_cast<float>(height_));
+            if (thumbnail) {
+                scale = std::min(scale, 210.0f / static_cast<float>(std::max(width_, height_)));
+                const D2D1_RECT_F tile = D2D1::RectF(
+                    (body_.left + body_.right) * 0.5f - 118.0f,
+                    (body_.top + body_.bottom) * 0.5f - 118.0f,
+                    (body_.left + body_.right) * 0.5f + 118.0f,
+                    (body_.top + body_.bottom) * 0.5f + 118.0f);
+                if (ID2D1SolidColorBrush* fill = renderer.brush(theme.content)) {
+                    target->FillRoundedRectangle(D2D1::RoundedRect(tile, 18.0f, 18.0f), fill);
+                }
+                if (ID2D1SolidColorBrush* border = renderer.brush(theme.border)) {
+                    target->DrawRoundedRectangle(D2D1::RoundedRect(tile, 18.0f, 18.0f),
+                                                 border, 1.0f);
+                }
+            } else {
+                scale = std::min(scale, 1.0f);
+            }
+            const float draw_width = static_cast<float>(width_) * scale;
+            const float draw_height = static_cast<float>(height_) * scale;
+            const float left = (body_.left + body_.right) * 0.5f - draw_width * 0.5f;
+            const float top = (body_.top + body_.bottom) * 0.5f - draw_height * 0.5f;
+            const D2D1_RECT_F destination =
+                D2D1::RectF(left, top, left + draw_width, top + draw_height);
+            target->DrawBitmap(bitmap, destination, 1.0f,
+                               D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            if (!thumbnail) {
+                if (ID2D1SolidColorBrush* border = renderer.brush(theme.border)) {
+                    target->DrawRectangle(destination, border, 1.0f);
+                }
+            }
+            return;
+        }
+    }
+
+    const float center_x = (body_.left + body_.right) * 0.5f;
+    const float center_y = (body_.top + body_.bottom) * 0.5f;
+    const std::wstring message =
+        bitmap_failed_ ? L"This preview could not be shown."
+                       : (detail_.empty() ? (is_directory_ ? L"" : L"No preview available.")
+                                          : detail_);
+    const bool has_message = !message.empty();
+    draw_icon(renderer, is_directory_ ? Icon::Folder : Icon::File,
+              D2D1::RectF(center_x - 28.0f, has_message ? center_y - 70.0f : center_y - 34.0f,
+                          center_x + 28.0f,
+                          has_message ? center_y - 14.0f : center_y + 34.0f),
+              theme.text_muted, 1.1f);
+    if (has_message) {
+        renderer.draw_text(message,
+                           D2D1::RectF(body_.left + 24.0f, center_y + 2.0f, body_.right - 24.0f,
+                                       center_y + 54.0f),
+                           11.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
+                           DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                           true);
+    }
+}
+
+void QuickLook::PaintFooter(Renderer& renderer, const Theme& theme) {
+    ID2D1HwndRenderTarget* target = renderer.target();
+    if (target == nullptr) {
+        return;
+    }
+    if (ID2D1SolidColorBrush* border = renderer.brush(theme.border)) {
+        target->DrawLine(D2D1::Point2F(panel_.left + 24.0f, panel_.bottom - 46.0f),
+                         D2D1::Point2F(panel_.right - 24.0f, panel_.bottom - 46.0f), border,
+                         1.0f);
+    }
+    const float footer_top = panel_.bottom - 40.0f;
+    if (!path_.empty()) {
+        const float path_right = panel_.right - 176.0f;
+        renderer.draw_text(
+            ellipsize(renderer, path_, 10.5f, DWRITE_FONT_WEIGHT_NORMAL,
+                      path_right - panel_.left - 24.0f),
+            D2D1::RectF(panel_.left + 24.0f, footer_top, path_right, panel_.bottom - 12.0f),
+            10.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
+            DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
+    renderer.draw_text(L"Space / Esc to close",
+                       D2D1::RectF(panel_.right - 176.0f, footer_top, panel_.right - 24.0f,
+                                   panel_.bottom - 12.0f),
+                       10.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
+                       DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+}
+
+ID2D1Bitmap* QuickLook::EnsureBitmap(Renderer& renderer) {
+    if (!bitmap_ || bitmap_generation_ != renderer.target_generation()) {
+        bitmap_ = renderer.create_bitmap_from_pixels(pixels_.data(), width_, height_, stride_);
+        bitmap_generation_ = renderer.target_generation();
+    }
+    return bitmap_.Get();
+}
+
+bool QuickLook::OnMouseMove(float x, float y) {
+    if (!visible_) {
+        return false;
+    }
+    const bool hovered = contains(close_rect_, x, y);
+    if (hovered == close_hovered_) {
+        return false;
+    }
+    close_hovered_ = hovered;
+    return true;
+}
+
+bool QuickLook::OnMouseDown(float x, float y) {
+    if (!visible_ || !contains(content_, x, y)) {
+        return false;
+    }
+    if (contains(close_rect_, x, y) || !contains(panel_, x, y)) {
+        Hide();
+    }
+    return true;
+}
+
+} // namespace uf::ui

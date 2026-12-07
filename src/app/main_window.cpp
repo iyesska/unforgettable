@@ -67,6 +67,7 @@ constexpr int kCommandContextOpenWith = 2012;
 constexpr int kCommandContextShortcut = 2013;
 constexpr int kCommandContextDeletePermanent = 2014;
 constexpr int kCommandContextOpenSplit = 2015;
+constexpr int kCommandContextQuickLook = 2016;
 
 constexpr int kCommandBackgroundRefresh = 2101;
 constexpr int kCommandBackgroundReveal = 2102;
@@ -319,6 +320,7 @@ bool MainWindow::initialize(std::wstring& error) {
     watcher_ = std::make_unique<services::DirectoryWatcher>(window_, kDirectoryChangedMessage);
     secondary_watcher_ =
         std::make_unique<services::DirectoryWatcher>(window_, kSecondaryDirectoryChangedMessage);
+    preview_loader_ = std::make_unique<services::PreviewLoader>(window_, kPreviewReadyMessage);
     active_tab_ = 0;
     const std::size_t restored_active =
         std::min(static_cast<std::size_t>(std::max(0, settings_.active_tab)),
@@ -396,7 +398,7 @@ void MainWindow::configure_list_callbacks(ui::FileListView& list, Pane pane) {
         };
     list_callbacks.sort_requested = [this, pane](core::SortKey key) { sort_by(pane, key); };
     list_callbacks.retry = [this, pane] { refresh_pane(pane); };
-    list_callbacks.selection_changed = [this] { invalidate_all(); };
+    list_callbacks.selection_changed = [this, pane] { on_selection_changed(pane); };
     list_callbacks.rename_committed =
         [this, pane](const core::FileEntry& entry, const std::wstring& new_name) {
             rename_entry(pane, entry, new_name);
@@ -406,6 +408,64 @@ void MainWindow::configure_list_callbacks(ui::FileListView& list, Pane pane) {
             remember_folder_view(path_for(pane), widths);
         };
     list.SetCallbacks(std::move(list_callbacks));
+}
+
+void MainWindow::on_selection_changed(Pane pane) {
+    if (quick_look_.visible() && pane == focused_pane()) {
+        update_quick_look();
+    }
+    invalidate_all();
+}
+
+void MainWindow::open_quick_look() {
+    ui::FileListView& list = list_for(focused_pane());
+    if (!list.has_selection()) {
+        show_status_message(L"Select a file or folder to preview.");
+        return;
+    }
+    update_quick_look();
+}
+
+void MainWindow::close_quick_look() {
+    if (!quick_look_.visible()) {
+        return;
+    }
+    quick_look_.Hide();
+    ++preview_generation_;
+    if (preview_loader_) {
+        preview_loader_->Cancel();
+    }
+    invalidate_all();
+}
+
+void MainWindow::update_quick_look() {
+    ui::FileListView& list = list_for(focused_pane());
+    const std::vector<const core::FileEntry*> entries = list.selected_entries();
+    if (entries.empty()) {
+        close_quick_look();
+        return;
+    }
+    if (entries.size() > 1) {
+        quick_look_.ShowSelection(entries.size(), list.selected_bytes());
+        ++preview_generation_;
+        if (preview_loader_) {
+            preview_loader_->Cancel();
+        }
+        invalidate_all();
+        return;
+    }
+
+    const core::FileEntry& entry = *entries.front();
+    std::wstring path = entry_full_path(path_for(focused_pane()), entry);
+    if (quick_look_.path() == path) {
+        return;
+    }
+    quick_look_.ShowEntry(entry, path);
+    ++preview_generation_;
+    if (preview_loader_) {
+        preview_loader_->Request(std::move(path), entry.is_directory, preview_generation_);
+    }
+    invalidate_all();
 }
 
 void MainWindow::initialize_drag_drop() {
@@ -681,6 +741,7 @@ void MainWindow::layout() {
 
     status_bar_.Layout(
         D2D1::RectF(0.0f, height - ui::kStatusBarHeight, width, height));
+    quick_look_.Layout(D2D1::RectF(0.0f, content_top, width, content_bottom));
 
     if (popup_.visible()) {
         popup_.Hide();
@@ -766,6 +827,7 @@ void MainWindow::paint() {
         secondary_list_.Paint(renderer_, theme_);
     }
     status_bar_.Paint(renderer_, theme_, build_status_info());
+    quick_look_.Paint(renderer_, theme_);
     popup_.Paint(renderer_, theme_);
 
     if (!renderer_.End()) {
@@ -869,6 +931,7 @@ void MainWindow::navigate_to(std::wstring path, bool add_history) {
 }
 
 void MainWindow::navigate_primary_to(std::wstring path, bool add_history) {
+    close_quick_look();
     std::wstring normalized = core::normalize_path(path);
     if (normalized.empty()) {
         show_status_message(L"That path is not valid.");
@@ -907,6 +970,7 @@ void MainWindow::navigate_secondary_to(std::wstring path, bool add_history) {
     if (!split_visible_) {
         return;
     }
+    close_quick_look();
     std::wstring normalized = core::normalize_path(path);
     if (normalized.empty()) {
         show_status_message(L"That path is not valid.");
@@ -943,6 +1007,7 @@ void MainWindow::navigate_secondary_to(std::wstring path, bool add_history) {
 }
 
 void MainWindow::toggle_split() {
+    close_quick_look();
     split_visible_ = !split_visible_;
     if (split_visible_) {
         if (secondary_path_.empty()) {
@@ -1343,6 +1408,7 @@ void MainWindow::refresh() {
 }
 
 void MainWindow::refresh_pane(Pane pane) {
+    close_quick_look();
     if (pane == Pane::Secondary) {
         if (split_visible_) {
             start_load_secondary(true);
@@ -1438,6 +1504,7 @@ void MainWindow::reopen_closed_tab() {
 }
 
 void MainWindow::activate_tab(std::size_t index, bool save_current) {
+    close_quick_look();
     if (index >= tabs_.size()) {
         return;
     }
@@ -2040,6 +2107,8 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                           entry.is_directory ? L"Open folder" : L"Open file", L"Enter",
                           entry.is_directory ? Icon::Folder : Icon::File, false, true, false,
                           false, false });
+        items.push_back({ kCommandContextQuickLook, L"Quick Look", L"Space", Icon::Info, false,
+                          true, false, false, false });
         if (entry.is_directory) {
             items.push_back({ kCommandContextOpenTab, L"Open in new tab", L"Middle-click",
                               Icon::External, false, true, false, false, false });
@@ -2189,6 +2258,9 @@ void MainWindow::handle_command(int command) {
         if (context_entries_.size() == 1) {
             open_entry(context_pane_, *context_entries_.front());
         }
+        break;
+    case kCommandContextQuickLook:
+        open_quick_look();
         break;
     case kCommandContextOpenTab:
         if (context_entries_.size() == 1) {
@@ -2391,6 +2463,17 @@ void MainWindow::show_status_message(std::wstring message) {
 }
 
 void MainWindow::handle_mouse_move(float x, float y) {
+    if (quick_look_.visible()) {
+        bool changed = title_bar_.OnMouseMove(x, y);
+        changed = tab_strip_.OnMouseMove(x, y) || changed;
+        changed = toolbar_.OnMouseMove(x, y) || changed;
+        changed = quick_look_.OnMouseMove(x, y) || changed;
+        if (changed) {
+            invalidate_all();
+        }
+        return;
+    }
+
     bool changed = title_bar_.OnMouseMove(x, y);
     changed = tab_strip_.OnMouseMove(x, y) || changed;
     changed = toolbar_.OnMouseMove(x, y) || changed;
@@ -2419,6 +2502,15 @@ void MainWindow::handle_mouse_move(float x, float y) {
 }
 
 void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
+    if (quick_look_.visible()) {
+        if (quick_look_.OnMouseDown(x, y)) {
+            quick_look_click_ = true;
+            invalidate_all();
+            return;
+        }
+        close_quick_look();
+    }
+
     if (toolbar_.IsEditing() &&
         !ui::contains(toolbar_.editor_rect(), D2D1::Point2F(x, y))) {
         if (toolbar_.IsFiltering()) {
@@ -2491,6 +2583,11 @@ void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
 }
 
 void MainWindow::handle_mouse_up(float x, float y) {
+    if (quick_look_click_) {
+        quick_look_click_ = false;
+        invalidate_all();
+        return;
+    }
     title_bar_.OnMouseUp(x, y);
     tab_strip_.OnMouseUp(x, y);
     toolbar_.OnMouseUp(x, y);
@@ -2527,6 +2624,10 @@ void MainWindow::handle_middle_click(float x, float y) {
 }
 
 void MainWindow::handle_right_click(float x, float y) {
+    if (quick_look_.visible()) {
+        close_quick_look();
+        return;
+    }
     if (ui::contains(sidebar_.bounds(), x, y)) {
         sidebar_.OnRightClick(x, y);
         invalidate_all();
@@ -2552,6 +2653,9 @@ void MainWindow::handle_right_click(float x, float y) {
 }
 
 void MainWindow::handle_mouse_wheel(float x, float y, float delta) {
+    if (quick_look_.visible()) {
+        return;
+    }
     if (ui::contains(tab_strip_.bounds(), x, y) && tab_strip_.OnMouseWheel(delta)) {
         invalidate_all();
         return;
@@ -2584,12 +2688,23 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         invalidate_all();
         return;
     }
+    if (quick_look_.visible()) {
+        if (key == VK_ESCAPE || key == VK_SPACE) {
+            close_quick_look();
+            return;
+        }
+    } else if (key == VK_SPACE && !modifiers.ctrl && !modifiers.alt &&
+               focus_ == FocusArea::List) {
+        open_quick_look();
+        return;
+    }
 
     if (key == VK_F5 || (modifiers.ctrl && key == 'R')) {
         refresh();
         return;
     }
     if (key == VK_F6 && split_visible_) {
+        close_quick_look();
         set_focused_pane(active_pane_ == Pane::Primary ? Pane::Secondary : Pane::Primary);
         return;
     }
@@ -3258,6 +3373,22 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         on_secondary_result();
         return 0;
 
+    case kPreviewReadyMessage: {
+        if (!initialized_ || !preview_loader_ || !quick_look_.visible()) {
+            return 0;
+        }
+        const std::uint64_t generation = static_cast<std::uint64_t>(wparam);
+        if (generation != preview_generation_) {
+            return 0;
+        }
+        services::PreviewResult result;
+        if (preview_loader_->TryTake(generation, result)) {
+            quick_look_.SetPreview(std::move(result));
+            invalidate_all();
+        }
+        return 0;
+    }
+
     case kDirectoryChangedMessage:
         SetTimer(window_, kWatchTimerId, kWatchDebounceMs, nullptr);
         return 0;
@@ -3292,6 +3423,11 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             secondary_loader_->Stop();
             secondary_loader_.reset();
         }
+        if (preview_loader_) {
+            preview_loader_->Stop();
+            preview_loader_.reset();
+        }
+        quick_look_.Hide();
         cancel_drag_candidate();
         if (drop_registered_) {
             platform::revoke_file_drop_target(window_);

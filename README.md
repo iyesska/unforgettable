@@ -31,6 +31,7 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 - **Status bar** with real data only: item and folder counts, selected size, drive free space, process working set and CPU usage.
 - **Keyboard-first operation**, with range and multi-selection plus direct path editing.
 - **Marquee selection**: drag a rectangle over empty list space to select every row it touches, or hold `Ctrl` to add those rows to the current selection.
+- **Quick Look**: press `Space` on a selection to preview it without opening anything. Text files show their first lines, images decode at full quality, and other files use the Windows shell thumbnail. Selecting several items shows their combined size. Close with `Space`, `Esc`, a click outside the card or the close button.
 - **Local settings** in `%LOCALAPPDATA%\Unforgettable\settings.ini`. Theme, sorting, last folder, open tabs, favorites, per-folder column widths and window geometry persist across restarts.
 - **No telemetry, no background services, no indexing, no elevation.** The app links only against Windows system libraries and the embedded Manrope font.
 
@@ -42,7 +43,8 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 | `Alt`+`Up` or `Backspace` | Go to parent folder |
 | `Alt`+`D` or `Ctrl`+`L` | Edit the current path |
 | `Enter` | In the path editor: navigate. In the list: open the focused item. While renaming: commit |
-| `Esc` | Cancel path editing or inline rename, close a menu, or clear the list selection |
+| `Esc` | Cancel path editing or inline rename, close a menu or Quick Look, or clear the list selection |
+| `Space` | Open or close Quick Look for the current selection |
 | `F2` | Rename the selected item inline |
 | `Delete` | Move the selection to the Recycle Bin |
 | `Shift`+`Delete` | Delete the selection permanently (confirmation required) |
@@ -165,7 +167,7 @@ These are measurements, not budgets. Enumeration and sorting stay off the UI thr
 
 ## Testing
 
-The native test executable covers path normalization, listing construction and sorting, directory enumeration, formatting, file-name validation, drop destination rules, settings round-trips and navigation history. Run it with:
+The native test executable covers path normalization, listing construction and sorting, directory enumeration, formatting, file-name validation, drop destination rules, settings round-trips, navigation history and preview classification. Run it with:
 
 ```powershell
 ctest --preset release
@@ -177,7 +179,7 @@ or directly:
 .\build\release\bin\unforgettable-tests.exe
 ```
 
-The suite currently has **63 cases** and passes. UI behavior — window chrome, themes, menus, path editing, keyboard navigation, inline rename, new folder, copy/cut/paste, Recycle Bin, permanent deletion, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, tab creation, switching, session restoration and closing, and split view — was verified manually on a disposable folder. There is no automated UI test harness yet.
+The suite currently has **69 cases** and passes. UI behavior - window chrome, themes, menus, path editing, keyboard navigation, inline rename, new folder, copy/cut/paste, Recycle Bin, permanent deletion, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, Quick Look previews, tab creation, switching, session restoration and closing, and split view - was verified manually on a disposable folder. There is no automated UI test harness yet.
 
 ## Scope and limitations
 

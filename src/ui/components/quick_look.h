@@ -1,0 +1,71 @@
+#pragma once
+
+#include "core/filesystem/file_entry.h"
+#include "services/preview_loader.h"
+#include "ui/rendering/renderer.h"
+#include "ui/theme/theme.h"
+
+#include <d2d1.h>
+#include <wrl/client.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace uf::ui {
+
+/// A Quick Look overlay: one large, quiet card over the file area with the
+/// selected item's shell thumbnail, image, readable text or metadata summary.
+class QuickLook {
+public:
+    void ShowEntry(const core::FileEntry& entry, std::wstring full_path);
+    void ShowSelection(std::size_t count, std::uint64_t bytes);
+    void SetPreview(services::PreviewResult result);
+    void Hide();
+
+    [[nodiscard]] bool visible() const noexcept;
+    [[nodiscard]] const std::wstring& path() const noexcept;
+
+    void Layout(D2D1_RECT_F content);
+    void Paint(Renderer& renderer, const Theme& theme);
+
+    bool OnMouseMove(float x, float y);
+    bool OnMouseDown(float x, float y);
+
+private:
+    [[nodiscard]] ID2D1Bitmap* EnsureBitmap(Renderer& renderer);
+    void PaintHeader(Renderer& renderer, const Theme& theme);
+    void PaintBody(Renderer& renderer, const Theme& theme);
+    void PaintFooter(Renderer& renderer, const Theme& theme);
+
+    bool visible_ = false;
+    bool loading_ = false;
+    bool is_directory_ = false;
+    bool selection_summary_ = false;
+    bool close_hovered_ = false;
+
+    std::wstring title_;
+    std::wstring subtitle_;
+    std::wstring path_;
+    std::wstring detail_;
+    std::wstring text_;
+    std::uint64_t summary_bytes_ = 0;
+
+    services::PreviewKind kind_ = services::PreviewKind::None;
+    std::uint32_t image_width_ = 0;
+    std::uint32_t image_height_ = 0;
+    std::uint32_t width_ = 0;
+    std::uint32_t height_ = 0;
+    std::uint32_t stride_ = 0;
+    std::vector<std::uint8_t> pixels_;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap_;
+    std::uint64_t bitmap_generation_ = 0;
+    bool bitmap_failed_ = false;
+
+    D2D1_RECT_F content_{};
+    D2D1_RECT_F panel_{};
+    D2D1_RECT_F close_rect_{};
+    D2D1_RECT_F body_{};
+};
+
+} // namespace uf::ui

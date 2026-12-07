@@ -7,7 +7,9 @@
 #include "platform/windows/process_metrics.h"
 #include "services/directory_loader.h"
 #include "services/directory_watcher.h"
+#include "services/preview_loader.h"
 #include "ui/components/popup_menu.h"
+#include "ui/components/quick_look.h"
 #include "ui/components/sidebar.h"
 #include "ui/components/status_bar.h"
 #include "ui/components/tab_strip.h"
@@ -76,6 +78,7 @@ private:
     static constexpr UINT kDirectoryMessage = WM_APP + 1;
     static constexpr UINT kDirectoryChangedMessage = WM_APP + 2;
     static constexpr UINT kSecondaryDirectoryChangedMessage = WM_APP + 3;
+    static constexpr UINT kPreviewReadyMessage = WM_APP + 4;
 
     LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
@@ -103,6 +106,11 @@ private:
     void start_load(bool keep_listing);
     void start_load_secondary(bool keep_listing);
     void on_secondary_result();
+
+    void on_selection_changed(Pane pane);
+    void open_quick_look();
+    void close_quick_look();
+    void update_quick_look();
 
     void go_back();
     void go_forward();
@@ -203,6 +211,7 @@ private:
     ui::FileListView secondary_list_;
     ui::StatusBar status_bar_;
     ui::PopupMenu popup_;
+    ui::QuickLook quick_look_;
 
     core::AppSettings settings_;
     std::wstring settings_path_;
@@ -213,12 +222,15 @@ private:
     core::NavigationHistory history_;
     std::wstring current_path_;
     std::unique_ptr<services::DirectoryWatcher> watcher_;
+    std::unique_ptr<services::PreviewLoader> preview_loader_;
+    std::uint64_t preview_generation_ = 0;
 
     bool split_visible_ = false;
     Pane active_pane_ = Pane::Primary;
     float split_ratio_ = 0.5f;
     bool split_dragging_ = false;
     bool split_hovered_ = false;
+    bool quick_look_click_ = false;
     D2D1_RECT_F primary_pane_bar_{};
     D2D1_RECT_F secondary_pane_bar_{};
     D2D1_RECT_F split_divider_rect_{};

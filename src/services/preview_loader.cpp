@@ -300,6 +300,10 @@ PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t 
     result.path = path;
     result.kind = preview_kind_for(path, is_directory);
 
+    if (is_directory) {
+        return result;
+    }
+
     if (result.kind == PreviewKind::Text) {
         std::string bytes;
         std::wstring detail;
@@ -322,7 +326,7 @@ PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t 
     }
 
     if (load_shell_image(path, result)) {
-        result.kind = PreviewKind::Image;
+        result.kind = PreviewKind::Thumbnail;
         result.detail.clear();
         return result;
     }
