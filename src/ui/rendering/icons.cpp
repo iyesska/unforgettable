@@ -280,6 +280,10 @@ void draw_icon(Renderer& renderer, Icon icon, D2D1_RECT_F bounds, D2D1_COLOR_F c
     case Icon::Refresh:
         draw_refresh(paint, line_width);
         break;
+    case Icon::Search:
+        paint.ellipse(10.6f, 10.6f, 6.3f, 6.3f, line_width);
+        paint.line(15.2f, 15.2f, 20.0f, 20.0f, line_width);
+        break;
     case Icon::ChevronRight:
         paint.polyline({ paint.p(9.2f, 5.6f), paint.p(15.4f, 12.0f), paint.p(9.2f, 18.4f) },
                        line_width);

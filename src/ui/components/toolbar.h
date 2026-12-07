@@ -16,6 +16,7 @@ struct ToolbarState {
     bool can_up = false;
     bool loading = false;
     std::wstring path;
+    std::wstring filter;
 };
 
 class Toolbar {
@@ -28,6 +29,7 @@ public:
         std::function<void(const std::wstring&)> navigate;
         std::function<void()> settings;
         std::function<void(bool)> editing_changed;
+        std::function<void(const std::wstring&)> filter_changed;
     };
 
     void SetCallbacks(Callbacks callbacks);
@@ -45,9 +47,14 @@ public:
     void SetCaretVisible(bool visible);
     void CancelEditing();
     void FocusPathForEditing();
+    void FocusFilter();
+    void CommitFilterEditing();
+    void ClearFilter();
     void RefreshLayout(Renderer& renderer);
 
     [[nodiscard]] bool IsEditing() const noexcept;
+    [[nodiscard]] bool IsFiltering() const noexcept;
+    [[nodiscard]] bool HasActiveFilter() const noexcept;
     [[nodiscard]] bool WantsTextCursor(float x, float y) const;
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
     [[nodiscard]] D2D1_RECT_F editor_rect() const noexcept;
@@ -62,6 +69,7 @@ private:
         Crumb,
         Pill,
         Pencil,
+        ClearFilter,
         Gear,
     };
 
@@ -82,8 +90,11 @@ private:
     void RebuildLayout(Renderer& renderer);
     Target HitTest(float x, float y) const;
     [[nodiscard]] bool IsEnabled(Target target) const;
+    [[nodiscard]] bool FilterDisplay() const noexcept;
     void BeginEditing(bool select_all);
+    void BeginFilter();
     void CommitEditing();
+    void AfterFilterEdit();
     void NotifyEditingChanged(bool editing);
     void SetCaretFromX(float x);
     void DeleteSelection();
@@ -111,6 +122,7 @@ private:
     Target pressed_{};
 
     bool editing_ = false;
+    bool filtering_ = false;
     bool caret_visible_ = true;
     std::wstring edit_buffer_;
     std::size_t caret_ = 0;

@@ -22,6 +22,7 @@ enum class Icon {
     Forward,
     Up,
     Refresh,
+    Search,
     ChevronRight,
     ChevronDown,
     ChevronUp,
