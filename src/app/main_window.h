@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/filesystem/rename_history.h"
 #include "core/navigation/navigation_history.h"
 #include "core/storage/settings.h"
 #include "platform/windows/drives.h"
@@ -157,6 +158,10 @@ private:
     void rename_entry(Pane pane, const core::FileEntry& entry, const std::wstring& new_name);
     void batch_rename_entries(Pane pane, const std::vector<const core::FileEntry*>& entries,
                               const std::wstring& base, const std::wstring& anchor_name);
+    void undo_rename();
+    void redo_rename();
+    bool apply_rename_record(const core::RenameRecord& record, bool undo, std::wstring& error);
+    void refresh_after_rename_record(const std::wstring& folder, const std::wstring& select_name);
     void on_file_operation_finished(WPARAM operation_id, LPARAM result);
     void open_entry(Pane pane, const core::FileEntry& entry);
 
@@ -222,6 +227,7 @@ private:
     std::vector<ClosedTab> closed_tabs_;
     std::size_t active_tab_ = 0;
     core::NavigationHistory history_;
+    core::RenameHistory rename_history_;
     std::wstring current_path_;
     std::unique_ptr<services::DirectoryWatcher> watcher_;
     std::unique_ptr<services::PreviewLoader> preview_loader_;

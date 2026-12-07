@@ -556,6 +556,7 @@ void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
         return;
     }
 
+    rename_history_.Clear();
     active_operations_[operation_id] = (move ? L"Moved " : L"Copied ") + label + L".";
     show_status_message((move ? L"Moving " : L"Copying ") + label + L"...");
 }
@@ -581,7 +582,8 @@ void MainWindow::cancel_drag_candidate() {
     drag_paths_.clear();
 }
 
-void MainWindow::initialize_sidebar() {    std::vector<ui::SidebarItem> items;
+void MainWindow::initialize_sidebar() {
+    std::vector<ui::SidebarItem> items;
     items.reserve(places_.size() + drives_.size());
 
     for (const platform::UserPlace& place : places_) {
@@ -1723,6 +1725,7 @@ void MainWindow::paste_clipboard(Pane pane) {
         return;
     }
 
+    rename_history_.Clear();
     active_operations_[operation_id] = (move ? L"Moved " : L"Copied ") + label + L".";
     show_status_message((move ? L"Moving " : L"Copying ") + label + L"...");
 }
@@ -1770,6 +1773,7 @@ void MainWindow::delete_selection(Pane pane, bool permanent) {
         return;
     }
 
+    rename_history_.Clear();
     active_operations_[operation_id] =
         (permanent ? L"Deleted " : L"Moved ") + label +
         (permanent ? L"." : L" to the Recycle Bin.");
@@ -1898,11 +1902,18 @@ void MainWindow::create_shortcut_for_entry(Pane pane, const core::FileEntry& ent
 
 void MainWindow::rename_entry(Pane pane, const core::FileEntry& entry,
                               const std::wstring& new_name) {
-    const std::wstring old_path = entry_full_path(path_for(pane), entry);
+    const std::wstring folder = path_for(pane);
+    const std::wstring old_path = entry_full_path(folder, entry);
     std::wstring error;
     if (!platform::rename_item(old_path, new_name, error)) {
         platform::show_operation_error(window_, L"The item could not be renamed.", error);
         return;
+    }
+
+    bool recorded = false;
+    if (entry.name != new_name) {
+        rename_history_.Push({ folder, { { entry.name, new_name } } });
+        recorded = true;
     }
 
     if (pane == Pane::Secondary) {
@@ -1912,7 +1923,8 @@ void MainWindow::rename_entry(Pane pane, const core::FileEntry& entry,
         pending_select_name_ = new_name;
         pending_rename_name_.clear();
     }
-    show_status_message(L"Renamed to \"" + new_name + L"\".");
+    show_status_message(L"Renamed to \"" + new_name + L"\"" +
+                        (recorded ? L". Ctrl+Z to undo." : L"."));
     refresh_pane(pane);
 }
 
@@ -1948,6 +1960,8 @@ void MainWindow::batch_rename_entries(Pane pane,
     std::size_t renamed = 0;
     std::wstring selected_name;
     std::wstring first_error;
+    std::vector<std::pair<std::wstring, std::wstring>> applied;
+    applied.reserve(plan.items.size());
     for (const core::BatchRenameItem& item : plan.items) {
         if (item.old_name == anchor_name) {
             selected_name = item.new_name;
@@ -1959,9 +1973,14 @@ void MainWindow::batch_rename_entries(Pane pane,
         if (platform::rename_item(core::join_path(folder, item.old_name), item.new_name,
                                   error)) {
             ++renamed;
+            applied.emplace_back(item.old_name, item.new_name);
         } else if (first_error.empty()) {
             first_error = std::move(error);
         }
+    }
+
+    if (!applied.empty()) {
+        rename_history_.Push({ folder, std::move(applied) });
     }
 
     if (!selected_name.empty()) {
@@ -1977,13 +1996,137 @@ void MainWindow::batch_rename_entries(Pane pane,
         platform::show_operation_error(window_, L"Some items could not be renamed.",
                                        first_error);
     }
+    const std::wstring undo_hint = renamed > 0 ? L" Ctrl+Z to undo." : L"";
     if (renamed == plan.items.size()) {
-        show_status_message(L"Renamed " + core::format_item_count(renamed) + L".");
+        show_status_message(L"Renamed " + core::format_item_count(renamed) + L"." + undo_hint);
     } else if (renamed > 0) {
         show_status_message(L"Renamed " + std::to_wstring(renamed) + L" of " +
-                            std::to_wstring(plan.items.size()) + L" items.");
+                            std::to_wstring(plan.items.size()) + L" items." + undo_hint);
     } else if (!first_error.empty()) {
         show_status_message(L"No items were renamed.");
+    }
+}
+
+void MainWindow::undo_rename() {
+    close_quick_look();
+    const core::RenameRecord* record = rename_history_.UndoRecord();
+    if (record == nullptr) {
+        show_status_message(L"Nothing to undo.");
+        return;
+    }
+
+    const core::RenameRecord snapshot = *record;
+    std::wstring error;
+    if (!apply_rename_record(snapshot, true, error)) {
+        rename_history_.DiscardUndo();
+        refresh_after_rename_record(snapshot.folder, {});
+        platform::show_operation_error(window_, L"The rename could not be undone.", error);
+        return;
+    }
+
+    rename_history_.CommitUndo();
+    refresh_after_rename_record(snapshot.folder, snapshot.items.front().first);
+    show_status_message(snapshot.items.size() == 1
+                            ? L"Undid the rename."
+                            : L"Undid the rename of " +
+                                  core::format_item_count(snapshot.items.size()) + L".");
+}
+
+void MainWindow::redo_rename() {
+    close_quick_look();
+    const core::RenameRecord* record = rename_history_.RedoRecord();
+    if (record == nullptr) {
+        show_status_message(L"Nothing to redo.");
+        return;
+    }
+
+    const core::RenameRecord snapshot = *record;
+    std::wstring error;
+    if (!apply_rename_record(snapshot, false, error)) {
+        rename_history_.DiscardRedo();
+        refresh_after_rename_record(snapshot.folder, {});
+        platform::show_operation_error(window_, L"The rename could not be redone.", error);
+        return;
+    }
+
+    rename_history_.CommitRedo();
+    refresh_after_rename_record(snapshot.folder, snapshot.items.front().second);
+    show_status_message(snapshot.items.size() == 1
+                            ? L"Redid the rename."
+                            : L"Redid the rename of " +
+                                  core::format_item_count(snapshot.items.size()) + L".");
+}
+
+bool MainWindow::apply_rename_record(const core::RenameRecord& record, bool undo,
+                                     std::wstring& error) {
+    struct PendingRename {
+        std::wstring source;
+        std::wstring target;
+    };
+
+    std::vector<PendingRename> pending;
+    pending.reserve(record.items.size());
+    for (const auto& [old_name, new_name] : record.items) {
+        if (old_name == new_name) {
+            continue;
+        }
+        const std::wstring& source_name = undo ? new_name : old_name;
+        const std::wstring& target_name = undo ? old_name : new_name;
+        const std::wstring source = core::join_path(record.folder, source_name);
+        if (GetFileAttributesW(core::to_extended_path(source).c_str()) ==
+            INVALID_FILE_ATTRIBUTES) {
+            error = L"\"" + source_name + L"\" is no longer there.";
+            return false;
+        }
+        const std::wstring target = core::join_path(record.folder, target_name);
+        if (GetFileAttributesW(core::to_extended_path(target).c_str()) !=
+            INVALID_FILE_ATTRIBUTES) {
+            error = L"\"" + target_name + L"\" already exists.";
+            return false;
+        }
+        pending.push_back({ source_name, target_name });
+    }
+
+    for (const PendingRename& item : pending) {
+        std::wstring item_error;
+        if (!platform::rename_item(core::join_path(record.folder, item.source), item.target,
+                                   item_error)) {
+            error = std::move(item_error);
+            return false;
+        }
+    }
+    return true;
+}
+
+void MainWindow::refresh_after_rename_record(const std::wstring& folder,
+                                             const std::wstring& select_name) {
+    bool refreshed = false;
+    if (core::paths_equal(current_path_, folder)) {
+        if (!select_name.empty()) {
+            pending_select_name_ = select_name;
+        }
+        refresh_pane(Pane::Primary);
+        refreshed = true;
+    }
+    if (split_visible_ && core::paths_equal(secondary_path_, folder)) {
+        if (!select_name.empty()) {
+            secondary_pending_select_name_ = select_name;
+        }
+        refresh_pane(Pane::Secondary);
+        refreshed = true;
+    }
+    for (std::size_t index = 0; index < tabs_.size(); ++index) {
+        if (index == active_tab_) {
+            continue;
+        }
+        if (core::paths_equal(tabs_[index].path, folder)) {
+            tabs_[index].view.listing.reset();
+            tabs_[index].view.error.clear();
+            refreshed = true;
+        }
+    }
+    if (!refreshed) {
+        invalidate_all();
     }
 }
 
@@ -2788,6 +2931,18 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
 
     if (key == VK_F5 || (modifiers.ctrl && key == 'R')) {
         refresh();
+        return;
+    }
+    if (modifiers.ctrl && !modifiers.alt && key == 'Z') {
+        if (modifiers.shift) {
+            redo_rename();
+        } else {
+            undo_rename();
+        }
+        return;
+    }
+    if (modifiers.ctrl && !modifiers.alt && key == 'Y') {
+        redo_rename();
         return;
     }
     if (key == VK_F6 && split_visible_) {
