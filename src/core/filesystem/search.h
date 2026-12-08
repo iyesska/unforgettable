@@ -40,6 +40,14 @@ struct SearchResult {
 bool MatchesSearchQuery(std::wstring_view name, std::wstring_view relative,
                         std::wstring_view query);
 
+/// True when a file name has an extension or well-known name that the optional
+/// content search indexes.
+[[nodiscard]] bool LooksLikeTextFileName(std::wstring_view name);
+
+/// Decodes UTF-8, ANSI or UTF-16 content and checks every query term. Returns
+/// false for empty or binary input.
+bool TextContentMatches(const std::vector<char>& bytes, std::wstring_view query);
+
 /// Recursively searches a directory tree for names or relative paths matching
 /// every whitespace-separated term in `query`. Reparse points are listed but
 /// never followed. This function performs blocking I/O and must be called on a

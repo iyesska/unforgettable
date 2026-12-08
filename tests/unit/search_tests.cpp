@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 using namespace uf::core;
 using uf::test::TempDirectory;
@@ -184,4 +185,26 @@ UF_TEST(search_content_skips_files_over_the_limit) {
     const SearchResult result = SearchDirectoryTree(temp.path(), L"pineapple", options);
     UF_REQUIRE(result.entries.size() == 1);
     UF_CHECK(result.entries.front().name == L"small.txt");
+}
+
+UF_TEST(search_content_helper_decodes_text_and_rejects_binary) {
+    const std::string text = "The pineapple report is ready.";
+    const std::vector<char> bytes(text.begin(), text.end());
+    UF_CHECK(TextContentMatches(bytes, L"pineapple"));
+    UF_CHECK(TextContentMatches(bytes, L"PINEAPPLE report"));
+    UF_CHECK(!TextContentMatches(bytes, L"bananas"));
+
+    std::string binary = "pineapple";
+    binary.push_back('\0');
+    binary.append("hidden");
+    const std::vector<char> binary_bytes(binary.begin(), binary.end());
+    UF_CHECK(!TextContentMatches(binary_bytes, L"pineapple"));
+}
+
+UF_TEST(search_recognizes_text_file_names) {
+    UF_CHECK(LooksLikeTextFileName(L"notes.TXT"));
+    UF_CHECK(LooksLikeTextFileName(L"README"));
+    UF_CHECK(LooksLikeTextFileName(L"src\\main.cpp"));
+    UF_CHECK(!LooksLikeTextFileName(L"photo.png"));
+    UF_CHECK(!LooksLikeTextFileName(L"archive.zip"));
 }

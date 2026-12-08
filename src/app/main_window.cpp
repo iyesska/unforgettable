@@ -3320,6 +3320,8 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
                                 Icon::Search, false, true, false, false, false }
                     : MenuItem{ kCommandBackgroundSearch, core::tr(L"Search this archive"),
                                 L"Ctrl+Shift+F", Icon::Search, false, true, false, false, false });
+            items.push_back({ kCommandBackgroundSearchContents, core::tr(L"Search file contents"), L"",
+                              Icon::File, settings_.search_contents, true, false, false, false });
         }
         items.push_back({ kCommandBackgroundOpenTab, core::tr(L"Open in new tab"), L"", Icon::External,
                           false, true, false, false, false });

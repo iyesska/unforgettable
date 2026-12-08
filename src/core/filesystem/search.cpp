@@ -212,8 +212,7 @@ bool content_matches(const std::wstring& path, std::wstring_view query) {
         return false;
     }
 
-    std::wstring text;
-    return decode_text(bytes, text) && matches_filter(text, query);
+    return TextContentMatches(bytes, query);
 }
 
 bool has_multiple_terms(std::wstring_view query) {
@@ -257,6 +256,15 @@ bool matches_query(std::wstring_view name, std::wstring_view relative, std::wstr
 bool MatchesSearchQuery(std::wstring_view name, std::wstring_view relative,
                         std::wstring_view query) {
     return matches_query(name, relative, query);
+}
+
+bool LooksLikeTextFileName(std::wstring_view name) {
+    return looks_like_text(name);
+}
+
+bool TextContentMatches(const std::vector<char>& bytes, std::wstring_view query) {
+    std::wstring text;
+    return decode_text(bytes, text) && matches_filter(text, query);
 }
 
 SearchResult SearchDirectoryTree(const std::wstring& root, const std::wstring& query,

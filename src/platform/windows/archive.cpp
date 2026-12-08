@@ -12,6 +12,7 @@
 #include <shobjidl.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <chrono>
 #include <memory>
@@ -110,6 +111,43 @@ ArchiveStamp archive_stamp(const std::wstring& archive) {
     write.LowPart = data.ftLastWriteTime.dwLowDateTime;
     write.HighPart = data.ftLastWriteTime.dwHighDateTime;
     return { size.QuadPart, write.QuadPart };
+}
+
+bool read_archive_text(const std::wstring& virtual_path, std::vector<char>& bytes) {
+    bytes.clear();
+    ComPtr<IShellItem> item;
+    if (FAILED(SHCreateItemFromParsingName(virtual_path.c_str(), nullptr,
+                                           IID_PPV_ARGS(item.GetAddressOf()))) ||
+        item == nullptr) {
+        return false;
+    }
+
+    ComPtr<IStream> stream;
+    if (FAILED(item->BindToHandler(nullptr, BHID_Stream,
+                                   IID_PPV_ARGS(stream.GetAddressOf()))) ||
+        stream == nullptr) {
+        return false;
+    }
+
+    STATSTG stat{};
+    if (FAILED(stream->Stat(&stat, STATFLAG_NONAME)) || stat.cbSize.QuadPart == 0 ||
+        stat.cbSize.QuadPart > core::kMaxContentBytes) {
+        return false;
+    }
+
+    bytes.resize(static_cast<std::size_t>(stat.cbSize.QuadPart));
+    std::size_t total = 0;
+    while (total < bytes.size()) {
+        ULONG read = 0;
+        const ULONG request = static_cast<ULONG>(
+            std::min<std::size_t>(bytes.size() - total, 64U * 1024U));
+        if (FAILED(stream->Read(bytes.data() + total, request, &read)) || read == 0) {
+            break;
+        }
+        total += read;
+    }
+    bytes.resize(total);
+    return !bytes.empty();
 }
 
 void pump_pending_messages() {
@@ -286,6 +324,8 @@ core::SearchResult SearchArchiveTree(const std::wstring& virtual_root, const std
     if (query.find_first_not_of(L" \t\r\n") == std::wstring::npos) {
         return result;
     }
+    const bool search_contents =
+        options.search_contents && query.find_first_of(L"\\/") == std::wstring::npos;
 
     struct PendingDirectory {
         std::wstring virtual_path;
@@ -336,7 +376,20 @@ core::SearchResult SearchArchiveTree(const std::wstring& virtual_root, const std
             const std::wstring name = entry.name;
             const bool is_directory = entry.is_directory;
             const std::wstring relative = child_relative_path(directory.relative_path, name);
-            if (core::MatchesSearchQuery(name, relative, query)) {
+            bool matched = core::MatchesSearchQuery(name, relative, query);
+            if (!matched && search_contents && !is_directory &&
+                (entry.size == 0 || entry.size <= core::kMaxContentBytes) &&
+                core::LooksLikeTextFileName(name)) {
+                std::vector<char> bytes;
+                if (read_archive_text(core::join_path(directory.virtual_path, name), bytes)) {
+                    matched = core::TextContentMatches(bytes, query);
+                }
+                if (is_canceled && is_canceled()) {
+                    result.canceled = true;
+                    break;
+                }
+            }
+            if (matched) {
                 entry.name = relative;
                 result.entries.push_back(std::move(entry));
                 if (result.entries.size() >= options.max_results) {
