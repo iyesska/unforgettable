@@ -44,6 +44,8 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     { L"Try a different word or search another folder.",
       L"Prueba otra palabra o busca en otra carpeta." },
     { L"Exit search to rename items.", L"Sal de la búsqueda para cambiar el nombre." },
+    { L"Exit search to rename multiple items.",
+      L"Sal de la búsqueda para cambiar el nombre de varios elementos." },
     { L"Exit search to paste items.", L"Sal de la búsqueda para pegar elementos." },
     { L"Exit search to create items.", L"Sal de la búsqueda para crear elementos." },
     { L"Select a folder", L"Selecciona una carpeta" },

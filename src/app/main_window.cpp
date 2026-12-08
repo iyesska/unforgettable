@@ -2139,8 +2139,22 @@ void MainWindow::delete_selection(Pane pane, bool permanent) {
 
 void MainWindow::begin_rename() {
     if (search_active_for(focused_pane())) {
-        show_status_message(core::tr(L"Exit search to rename items."));
-        return;
+        const std::vector<const core::FileEntry*> selection =
+            list_for(focused_pane()).selected_entries();
+        if (selection.size() != 1) {
+            show_status_message(core::tr(L"Exit search to rename multiple items."));
+            return;
+        }
+        const std::wstring& relative = selection.front()->name;
+        if (relative.find(L'\\') != std::wstring::npos) {
+            const std::wstring full = core::join_path(path_for(focused_pane()), relative);
+            const std::wstring parent = core::parent_path(full);
+            const std::wstring name = core::file_name(full);
+            navigate_primary_to(parent, true);
+            pending_select_name_ = name;
+            pending_rename_name_ = name;
+            return;
+        }
     }
     if (pane_in_archive(focused_pane())) {
         show_status_message(core::tr(
@@ -3103,7 +3117,7 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
             items.push_back({ kCommandContextCopy, core::tr(L"Copy"), L"Ctrl+C", Icon::Copy, false, true,
                               false, false, false });
             items.push_back({ kCommandContextRename, core::tr(L"Rename"), L"F2", Icon::Pencil, false,
-                              !searching, false, false, false });
+                              !searching || single, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
             items.push_back({ kCommandContextDelete, core::tr(L"Delete"), L"Del", Icon::None, false, true,
                               false, false, true });
