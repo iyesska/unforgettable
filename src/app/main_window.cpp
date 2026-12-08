@@ -443,11 +443,6 @@ void MainWindow::on_selection_changed(Pane pane) {
 }
 
 void MainWindow::open_quick_look() {
-    if (pane_in_archive(focused_pane())) {
-        show_status_message(
-            L"Quick Look isn't available inside archives yet. Extract the item to preview it.");
-        return;
-    }
     ui::FileListView& list = list_for(focused_pane());
     if (!list.has_selection()) {
         show_status_message(L"Select a file or folder to preview.");
@@ -2571,7 +2566,7 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                                              : (zip ? L"Open archive" : L"Open file"),
                           L"Enter", container ? Icon::Folder : Icon::File, false, true, false,
                           false, false });
-        if (!in_archive && !zip) {
+        if (!container) {
             items.push_back({ kCommandContextQuickLook, L"Quick Look", L"Space", Icon::Info,
                               false, true, false, false, false });
         }
@@ -2628,14 +2623,14 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
         }
     } else {
         heading = std::to_wstring(context_entries_.size()) + L" items";
+        items.push_back({ kCommandContextQuickLook, L"Quick Look", L"Space", Icon::Info,
+                          false, true, false, false, false });
+        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         if (in_archive) {
             items.push_back({ kCommandContextExtractItems, L"Extract next to archive", L"",
                               Icon::Folder, false, true, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         } else {
-            items.push_back({ kCommandContextQuickLook, L"Quick Look", L"Space", Icon::Info,
-                              false, true, false, false, false });
-            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
             items.push_back({ kCommandContextCut, L"Cut", L"Ctrl+X", Icon::None, false, true,
                               false, false, false });
             items.push_back({ kCommandContextCopy, L"Copy", L"Ctrl+C", Icon::Copy, false, true,

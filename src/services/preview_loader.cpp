@@ -1,8 +1,12 @@
 #include "services/preview_loader.h"
 
+#include "platform/windows/archive.h"
+
 #include <windows.h>
 
-#include <shobjidl_core.h>
+#include <shlwapi.h>
+#include <shobjidl.h>
+#include <shlguid.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
@@ -22,6 +26,7 @@ using Microsoft::WRL::ComPtr;
 
 constexpr std::uint32_t kMaxImageDimension = 1280;
 constexpr std::size_t kMaxTextRead = 64 * 1024;
+constexpr std::size_t kMaxArchiveImageBytes = 128 * 1024 * 1024;
 
 constexpr std::array<std::wstring_view, 16> kImageExtensions{
     L"png", L"jpg", L"jpeg", L"jpe", L"jfif", L"bmp", L"gif", L"tif",
@@ -181,17 +186,56 @@ bool read_file_head(const std::wstring& path, std::string& bytes, std::wstring& 
     return true;
 }
 
-bool decode_image(const std::wstring& path, PreviewResult& result) {
-    ComPtr<IWICImagingFactory> factory;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(&factory)))) {
+bool read_shell_item_stream(const std::wstring& path, std::size_t max_bytes, std::string& bytes,
+                            std::wstring& detail, bool& truncated) {
+    truncated = false;
+    ComPtr<IShellItem> item;
+    if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr,
+                                           IID_PPV_ARGS(item.GetAddressOf())))) {
+        detail = L"The file could not be opened.";
         return false;
     }
-    ComPtr<IWICBitmapDecoder> decoder;
-    if (FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
-                                                  WICDecodeMetadataCacheOnLoad, &decoder))) {
+    ComPtr<IStream> stream;
+    if (FAILED(item->BindToHandler(nullptr, BHID_Stream,
+                                   IID_PPV_ARGS(stream.GetAddressOf())))) {
+        detail = L"The file could not be read.";
         return false;
     }
+    ULARGE_INTEGER size{};
+    STATSTG stat{};
+    if (SUCCEEDED(stream->Stat(&stat, STATFLAG_NONAME))) {
+        size = stat.cbSize;
+    }
+    if (size.QuadPart == 0) {
+        detail = L"This file is empty.";
+        return false;
+    }
+    const std::uint64_t available =
+        size.QuadPart == 0 ? static_cast<std::uint64_t>(max_bytes) : size.QuadPart;
+    const std::size_t read_size =
+        static_cast<std::size_t>(std::min<std::uint64_t>(available, max_bytes));
+    bytes.resize(read_size);
+    std::size_t total = 0;
+    while (total < read_size) {
+        ULONG chunk = 0;
+        const HRESULT hr = stream->Read(bytes.data() + total,
+                                        static_cast<ULONG>(read_size - total), &chunk);
+        if (FAILED(hr) || chunk == 0) {
+            break;
+        }
+        total += chunk;
+    }
+    bytes.resize(total);
+    truncated = size.QuadPart > max_bytes;
+    if (total == 0) {
+        detail = L"The file could not be read.";
+        return false;
+    }
+    return true;
+}
+
+bool decode_frame(IWICImagingFactory* factory, IWICBitmapDecoder* decoder,
+                  PreviewResult& result) {
     ComPtr<IWICBitmapFrameDecode> frame;
     if (FAILED(decoder->GetFrame(0, &frame))) {
         return false;
@@ -233,6 +277,35 @@ bool decode_image(const std::wstring& path, PreviewResult& result) {
         return false;
     }
     return true;
+}
+
+bool decode_image(const std::wstring& path, PreviewResult& result) {
+    ComPtr<IWICImagingFactory> factory;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(factory.GetAddressOf())))) {
+        return false;
+    }
+    ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                  WICDecodeMetadataCacheOnLoad,
+                                                  decoder.GetAddressOf()))) {
+        return false;
+    }
+    return decode_frame(factory.Get(), decoder.Get(), result);
+}
+
+bool decode_image_stream(IStream* stream, PreviewResult& result) {
+    ComPtr<IWICImagingFactory> factory;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(factory.GetAddressOf())))) {
+        return false;
+    }
+    ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(factory->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnLoad,
+                                                decoder.GetAddressOf()))) {
+        return false;
+    }
+    return decode_frame(factory.Get(), decoder.Get(), result);
 }
 
 bool load_shell_image(const std::wstring& path, PreviewResult& result) {
@@ -304,10 +377,16 @@ PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t 
         return result;
     }
 
+    const bool in_archive = platform::locate_archive(path).valid();
+
     if (result.kind == PreviewKind::Text) {
         std::string bytes;
         std::wstring detail;
-        if (read_file_head(path, bytes, detail) && !looks_binary(bytes)) {
+        bool truncated = false;
+        const bool read =
+            in_archive ? read_shell_item_stream(path, kMaxTextRead, bytes, detail, truncated)
+                       : read_file_head(path, bytes, detail);
+        if (read && !looks_binary(bytes)) {
             result.text = make_text_snippet(bytes);
         }
         if (!result.text.empty()) {
@@ -317,7 +396,22 @@ PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t 
         result.detail = std::move(detail);
     }
 
-    if (result.kind == PreviewKind::Image) {
+    if (result.kind == PreviewKind::Image && in_archive) {
+        std::string bytes;
+        std::wstring detail;
+        bool truncated = false;
+        if (read_shell_item_stream(path, kMaxArchiveImageBytes, bytes, detail, truncated) &&
+            !truncated) {
+            ComPtr<IStream> stream;
+            stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(bytes.data()),
+                                            static_cast<UINT>(bytes.size())));
+            if (stream != nullptr && decode_image_stream(stream.Get(), result)) {
+                result.kind = PreviewKind::Image;
+                return result;
+            }
+        }
+        result.detail = L"This image could not be decoded.";
+    } else if (result.kind == PreviewKind::Image) {
         if (decode_image(path, result)) {
             result.kind = PreviewKind::Image;
             return result;

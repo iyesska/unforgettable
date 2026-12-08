@@ -35,7 +35,7 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 - **Status bar** with real data only: item and folder counts, selected size, drive free space, process working set and CPU usage.
 - **Keyboard-first operation**, with range and multi-selection plus direct path editing.
 - **Marquee selection**: drag a rectangle over empty list space to select every row it touches, or hold `Ctrl` to add those rows to the current selection.
-- **Quick Look**: press `Space` on a selection to preview it without opening anything. Text files show their first lines, images decode at full quality, and other files use the Windows shell thumbnail. Selecting several items shows their combined size. Close with `Space`, `Esc`, a click outside the card or the close button.
+- **Quick Look**: press `Space` on a selection to preview it without opening anything. Text files show their first lines, images decode at full quality, and other files use the Windows shell thumbnail. Works inside ZIP archives too: the entry is read through the shell stream, so nothing is extracted. Selecting several items shows their combined size. Close with `Space`, `Esc`, a click outside the card or the close button.
 - **Local settings** in `%LOCALAPPDATA%\Unforgettable\settings.ini`. Theme, sorting, last folder, open tabs, favorites, per-folder column widths and window geometry persist across restarts.
 - **No telemetry, no background services, no indexing, no elevation.** The app links only against Windows system libraries and the embedded Manrope font.
 
@@ -212,7 +212,7 @@ Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of e
 - Tabs do not reorder by dragging and do not expose a tab context menu.
 - Copy, move and delete are delegated to the Windows shell engine, so conflict, elevation and long-operation prompts are the native Windows ones. In-app undo and redo cover renames only; deleted items are restored from the Recycle Bin.
 - No search or indexing. Quick Look previews text and images, but the list uses shell icons rather than thumbnail tiles.
-- ZIP archives are browsable and extractable, but read-only: creating, editing, renaming or deleting entries, dragging files into or out of an archive, browsing a ZIP inside another ZIP, and Quick Look inside archives are later phases. Opening an archived file hands it to its default app.
+- ZIP archives are browsable, previewable and extractable, but read-only: creating, editing, renaming or deleting entries, dragging files into or out of an archive, and browsing a ZIP inside another ZIP are later phases. Opening an archived file hands it to its default app.
 - Network shares and cloud placeholders go through the same Windows filesystem APIs as local folders: mapped drives appear in the sidebar, UNC paths work in the path bar, and opening a placeholder hydrates it through its provider. Credential and provider prompts are the Windows ones. Arrival and removal of removable media is not watched.
 - English-only interface. Windows error codes are mapped to English text rather than the system language.
 - Windows open as independent processes with tabs. Settings are per user and shared between windows; secondary windows never replace the primary session or write the settings file. The app never requests elevation.
