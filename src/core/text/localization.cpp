@@ -111,6 +111,7 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     { L"SEARCH RESULTS", L"RESULTADOS DE BÚSQUEDA" },
     { L"ARCHIVE", L"ZIP" },
     { L"Open folder", L"Abrir carpeta" },
+    { L"Open containing folder", L"Abrir carpeta contenedora" },
     { L"Open archive", L"Abrir archivo comprimido" },
     { L"Open file", L"Abrir archivo" },
     { L"Quick Look", L"Vista rápida" },

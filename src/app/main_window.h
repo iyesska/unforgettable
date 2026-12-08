@@ -301,6 +301,8 @@ private:
     D2D1_POINT_2F context_anchor_{};
     Pane context_pane_ = Pane::Primary;
     std::wstring context_base_path_;
+    std::wstring context_open_parent_;
+    std::wstring context_open_name_;
     std::wstring sidebar_context_path_;
     std::wstring status_message_;
     std::wstring pending_select_name_;

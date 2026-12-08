@@ -76,6 +76,7 @@ constexpr int kCommandContextFavorite = 2009;
 constexpr int kCommandContextUnfavorite = 2010;
 constexpr int kCommandContextOpenTab = 2011;
 constexpr int kCommandContextOpenWith = 2012;
+constexpr int kCommandContextOpenParent = 2019;
 constexpr int kCommandContextShortcut = 2013;
 constexpr int kCommandContextDeletePermanent = 2014;
 constexpr int kCommandContextOpenSplit = 2015;
@@ -3038,6 +3039,8 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
     const bool single = context_entries_.size() == 1;
     const bool in_archive = platform::locate_archive(context_base_path_).valid();
     const bool searching = search_active_for(context_pane_);
+    context_open_parent_.clear();
+    context_open_name_.clear();
     std::vector<MenuItem> items;
     std::wstring heading;
 
@@ -3055,6 +3058,14 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
         if (!container) {
             items.push_back({ kCommandContextQuickLook, core::tr(L"Quick Look"), L"Space", Icon::Info,
                               false, true, false, false, false });
+        }
+        if (searching && entry.name.find(L'\\') != std::wstring::npos) {
+            const std::wstring full = core::join_path(context_base_path_, entry.name);
+            context_open_parent_ = core::parent_path(full);
+            context_open_name_ = core::file_name(full);
+            items.push_back({ kCommandContextOpenParent, core::tr(L"Open containing folder"), L"",
+                              Icon::Folder, false, !context_open_parent_.empty(), false, false,
+                              false });
         }
         if (container) {
             items.push_back({ kCommandContextOpenTab, core::tr(L"Open in new tab"), L"Middle-click",
@@ -3337,6 +3348,17 @@ void MainWindow::handle_command(int command) {
         if (context_entries_.size() == 1) {
             platform::open_with(
                 window_, entry_full_path(context_base_path_, *context_entries_.front()));
+        }
+        break;
+    case kCommandContextOpenParent:
+        if (!context_open_parent_.empty()) {
+            if (context_pane_ == Pane::Secondary) {
+                navigate_secondary_to(context_open_parent_, true);
+                secondary_pending_select_name_ = context_open_name_;
+            } else {
+                navigate_primary_to(context_open_parent_, true);
+                pending_select_name_ = context_open_name_;
+            }
         }
         break;
     case kCommandContextExtract:
