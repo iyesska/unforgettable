@@ -6,6 +6,11 @@
 
 namespace uf::platform {
 
+/// Shows a native file dialog in folder-picking mode. Returns false when the
+/// user cancels; `selected` is then untouched.
+bool pick_folder(HWND owner, const std::wstring& title, const std::wstring& initial_folder,
+                 std::wstring& selected);
+
 /// Shows a native task dialog with a destructive action and a cancel button.
 /// Returns true only when the user explicitly accepts.
 bool confirm_dangerous_operation(HWND owner, const std::wstring& instruction,

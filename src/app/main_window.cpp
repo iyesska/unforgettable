@@ -77,6 +77,8 @@ constexpr int kCommandContextUnfavorite = 2010;
 constexpr int kCommandContextOpenTab = 2011;
 constexpr int kCommandContextOpenWith = 2012;
 constexpr int kCommandContextOpenParent = 2019;
+constexpr int kCommandContextExtractTo = 2020;
+constexpr int kCommandContextExtractItemsTo = 2021;
 constexpr int kCommandContextShortcut = 2013;
 constexpr int kCommandContextDeletePermanent = 2014;
 constexpr int kCommandContextOpenSplit = 2015;
@@ -98,6 +100,7 @@ constexpr int kCommandBackgroundNewWindow = 2111;
 constexpr int kCommandBackgroundSearch = 2113;
 constexpr int kCommandBackgroundExitSearch = 2114;
 constexpr int kCommandBackgroundSearchContents = 2115;
+constexpr int kCommandBackgroundExtractAllTo = 2116;
 constexpr int kCommandBackgroundExtractAll = 2112;
 
 constexpr int kCommandSidebarOpenTab = 2201;
@@ -2377,6 +2380,71 @@ void MainWindow::extract_current_archive(Pane pane) {
     extract_archive_to_new_folder(location.archive, pane);
 }
 
+void MainWindow::extract_archive_to_chosen_folder(const std::wstring& archive, Pane pane) {
+    if (archive.empty()) {
+        return;
+    }
+    std::wstring destination;
+    if (!platform::pick_folder(window_, core::tr(L"Select a destination folder"),
+                               core::parent_path(archive), destination)) {
+        return;
+    }
+
+    const UINT_PTR operation_id = next_operation_id_++;
+    std::wstring error;
+    if (!platform::extract_archive(window_, archive, destination, operation_id, error)) {
+        platform::show_operation_error(window_, core::tr(L"The archive could not be extracted."),
+                                       error);
+        return;
+    }
+
+    const std::wstring name = core::file_name(archive);
+    active_operations_[operation_id] = core::tr(L"Extracted {}.", { name });
+    show_status_message(core::tr(L"Extracting {}…", { name }));
+    refresh_pane(pane);
+}
+
+void MainWindow::extract_archive_selection_to_chosen_folder(Pane pane) {
+    const platform::ArchiveLocation location = platform::locate_archive(path_for(pane));
+    if (!location.valid()) {
+        return;
+    }
+    const std::vector<const core::FileEntry*> entries = list_for(pane).selected_entries();
+    if (entries.empty()) {
+        return;
+    }
+
+    std::vector<std::wstring> items;
+    items.reserve(entries.size());
+    for (const core::FileEntry* entry : entries) {
+        if (entry != nullptr) {
+            items.push_back(entry_full_path(path_for(pane), *entry));
+        }
+    }
+    if (items.empty()) {
+        return;
+    }
+
+    std::wstring destination;
+    if (!platform::pick_folder(window_, core::tr(L"Select a destination folder"),
+                               core::parent_path(location.archive), destination)) {
+        return;
+    }
+
+    const UINT_PTR operation_id = next_operation_id_++;
+    std::wstring error;
+    if (!platform::extract_archive_items(window_, items, destination, operation_id, error)) {
+        platform::show_operation_error(window_, core::tr(L"The items could not be extracted."),
+                                       error);
+        return;
+    }
+
+    active_operations_[operation_id] =
+        core::count_message(items.size(), L"1 item extracted.", L"{} items extracted.");
+    show_status_message(core::count_message(items.size(), L"Extracting 1 item…",
+                                            L"Extracting {} items…"));
+}
+
 void MainWindow::extract_archive_selection(Pane pane) {
     const platform::ArchiveLocation location = platform::locate_archive(path_for(pane));
     if (!location.valid()) {
@@ -3097,6 +3165,8 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
         if (in_archive) {
             items.push_back({ kCommandContextExtractItems, core::tr(L"Extract next to archive"), L"",
                               Icon::Folder, false, true, false, false, false });
+            items.push_back({ kCommandContextExtractItemsTo, core::tr(L"Extract to…"), L"",
+                              Icon::Folder, false, true, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
             items.push_back({ kCommandContextCopyPath, core::tr(L"Copy path"), L"Ctrl+Shift+C", Icon::Copy,
                               false, true, false, false, false });
@@ -3104,6 +3174,8 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
             if (zip) {
                 items.push_back({ kCommandContextExtract, core::tr(L"Extract here"), L"", Icon::Folder,
                                   false, true, false, false, false });
+                items.push_back({ kCommandContextExtractTo, core::tr(L"Extract to…"), L"",
+                                  Icon::Folder, false, true, false, false, false });
             }
             items.push_back({ kCommandContextReveal, core::tr(L"Show in Explorer"), L"", Icon::External,
                               false, true, false, false, false });
@@ -3143,6 +3215,8 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
         if (in_archive) {
             items.push_back({ kCommandContextExtractItems, core::tr(L"Extract next to archive"), L"",
                               Icon::Folder, false, true, false, false, false });
+            items.push_back({ kCommandContextExtractItemsTo, core::tr(L"Extract to…"), L"",
+                              Icon::Folder, false, true, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         } else {
             items.push_back({ kCommandContextCut, core::tr(L"Cut"), L"Ctrl+X", Icon::None, false, true,
@@ -3179,6 +3253,8 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     if (platform::locate_archive(context_base_path_).valid()) {
         items.push_back({ kCommandBackgroundExtractAll, core::tr(L"Extract all"), L"", Icon::Folder, false,
                           true, false, false, false });
+        items.push_back({ kCommandBackgroundExtractAllTo, core::tr(L"Extract all to…"), L"",
+                          Icon::Folder, false, true, false, false, false });
         items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         items.push_back({ kCommandBackgroundRefresh, core::tr(L"Refresh"), L"F5", Icon::Refresh, false,
                           true, false, false, false });
@@ -3393,8 +3469,17 @@ void MainWindow::handle_command(int command) {
             extract_zip_entry(context_pane_, *context_entries_.front());
         }
         break;
+    case kCommandContextExtractTo:
+        if (context_entries_.size() == 1) {
+            extract_archive_to_chosen_folder(
+                entry_full_path(context_base_path_, *context_entries_.front()), context_pane_);
+        }
+        break;
     case kCommandContextExtractItems:
         extract_archive_selection(context_pane_);
+        break;
+    case kCommandContextExtractItemsTo:
+        extract_archive_selection_to_chosen_folder(context_pane_);
         break;
     case kCommandContextShortcut:
         if (context_entries_.size() == 1) {
@@ -3498,6 +3583,13 @@ void MainWindow::handle_command(int command) {
         break;
     case kCommandBackgroundExtractAll:
         extract_current_archive(context_pane_);
+        break;
+    case kCommandBackgroundExtractAllTo:
+        if (const platform::ArchiveLocation location =
+                platform::locate_archive(path_for(context_pane_));
+            location.valid()) {
+            extract_archive_to_chosen_folder(location.archive, context_pane_);
+        }
         break;
     case kCommandBackgroundOpenTab:
         if (!context_base_path_.empty()) {

@@ -1,12 +1,16 @@
 #include "platform/windows/shell_dialogs.h"
 
 #include <commctrl.h>
+#include <shobjidl.h>
+#include <wrl/client.h>
 
 #include <iterator>
 #include <string>
 
 namespace uf::platform {
 namespace {
+
+using Microsoft::WRL::ComPtr;
 
 constexpr int kAcceptButton = 100;
 
@@ -23,6 +27,47 @@ TASKDIALOGCONFIG base_config(HWND owner, const std::wstring& instruction,
 }
 
 } // namespace
+
+bool pick_folder(HWND owner, const std::wstring& title, const std::wstring& initial_folder,
+                 std::wstring& selected) {
+    ComPtr<IFileOpenDialog> dialog;
+    HRESULT result =
+        CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                         IID_PPV_ARGS(dialog.GetAddressOf()));
+    if (FAILED(result) || dialog == nullptr) {
+        return false;
+    }
+
+    DWORD options = 0;
+    if (SUCCEEDED(dialog->GetOptions(&options))) {
+        dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    }
+    if (!title.empty()) {
+        dialog->SetTitle(title.c_str());
+    }
+    if (!initial_folder.empty()) {
+        ComPtr<IShellItem> folder;
+        if (SUCCEEDED(SHCreateItemFromParsingName(initial_folder.c_str(), nullptr,
+                                                  IID_PPV_ARGS(folder.GetAddressOf())))) {
+            dialog->SetFolder(folder.Get());
+        }
+    }
+    if (FAILED(dialog->Show(owner))) {
+        return false;
+    }
+
+    ComPtr<IShellItem> item;
+    if (FAILED(dialog->GetResult(item.GetAddressOf())) || item == nullptr) {
+        return false;
+    }
+    PWSTR path = nullptr;
+    if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || path == nullptr) {
+        return false;
+    }
+    selected.assign(path);
+    CoTaskMemFree(path);
+    return !selected.empty();
+}
 
 bool confirm_dangerous_operation(HWND owner, const std::wstring& instruction,
                                  const std::wstring& content,
