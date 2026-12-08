@@ -33,6 +33,12 @@ bool extract_archive_items(HWND owner, const std::vector<std::wstring>& items,
                            const std::wstring& destination, UINT_PTR operation_id,
                            std::wstring& error);
 
+/// Copies real filesystem items into a folder inside a ZIP archive. Existing
+/// names are rejected. Runs detached and posts kFileOperationFinishedMessage.
+bool paste_into_archive(HWND owner, const std::wstring& virtual_folder,
+                        const std::vector<std::wstring>& paths, UINT_PTR operation_id,
+                        std::wstring& error);
+
 /// Renames a single item inside its current folder. This is a metadata-only
 /// operation and completes before returning.
 bool rename_item(const std::wstring& path, const std::wstring& new_name, std::wstring& error);

@@ -42,4 +42,11 @@ core::SearchResult SearchArchiveTree(const std::wstring& virtual_root, const std
                                      const core::SearchOptions& options,
                                      const std::function<bool()>& is_canceled = {});
 
+/// Copies real filesystem items into a folder inside a ZIP archive through the
+/// shell automation namespace. Existing names are rejected before anything is
+/// copied. Blocking; call from a worker thread with COM initialized. Returns
+/// S_OK or a failure HRESULT suitable for format_hresult.
+HRESULT copy_into_archive(const std::wstring& virtual_folder,
+                          const std::vector<std::wstring>& paths);
+
 } // namespace uf::platform

@@ -2003,10 +2003,7 @@ void MainWindow::paste_clipboard(Pane pane) {
         show_status_message(core::tr(L"Exit search to paste items."));
         return;
     }
-    if (pane_in_archive(pane)) {
-        show_status_message(core::tr(L"Pasting into an archive isn't supported yet."));
-        return;
-    }
+    const bool in_archive = pane_in_archive(pane);
     const std::wstring destination = path_for(pane);
     if (destination.empty()) {
         return;
@@ -2015,6 +2012,11 @@ void MainWindow::paste_clipboard(Pane pane) {
         platform::read_file_clipboard(window_);
     if (!clipboard) {
         show_status_message(core::tr(L"There is nothing to paste."));
+        return;
+    }
+    if (in_archive && clipboard->move) {
+        show_status_message(core::tr(
+            L"Moving into an archive isn't supported. Copy the items instead."));
         return;
     }
 
@@ -2056,12 +2058,54 @@ void MainWindow::paste_clipboard(Pane pane) {
         return;
     }
 
+    if (in_archive) {
+        const core::DirectoryListing* listing = list_for(pane).listing();
+        std::vector<std::wstring> planned_names;
+        planned_names.reserve(paths.size());
+        const auto same_name = [](std::wstring_view left, std::wstring_view right) {
+            if (left.size() != right.size()) {
+                return false;
+            }
+            return CompareStringOrdinal(left.data(), static_cast<int>(left.size()),
+                                        right.data(), static_cast<int>(right.size()), TRUE) ==
+                   CSTR_EQUAL;
+        };
+        for (const std::wstring& path : paths) {
+            const std::wstring name = core::file_name(path);
+            bool exists = false;
+            if (listing != nullptr && listing->entries != nullptr) {
+                for (const core::FileEntry& entry : *listing->entries) {
+                    if (same_name(entry.name, name)) {
+                        exists = true;
+                        break;
+                    }
+                }
+            }
+            if (!exists) {
+                for (const std::wstring& planned : planned_names) {
+                    if (same_name(planned, name)) {
+                        exists = true;
+                        break;
+                    }
+                }
+            }
+            if (exists) {
+                show_status_message(
+                    core::tr(L"\"{}\" already exists in the archive.", { name }));
+                return;
+            }
+            planned_names.push_back(name);
+        }
+    }
+
     const bool move = clipboard->move;
     const UINT_PTR operation_id = next_operation_id_++;
     std::wstring error;
     const bool started =
-        move ? platform::move_items(window_, paths, destination, operation_id, error)
-             : platform::copy_items(window_, paths, destination, operation_id, error);
+        in_archive
+            ? platform::paste_into_archive(window_, destination, paths, operation_id, error)
+            : move ? platform::move_items(window_, paths, destination, operation_id, error)
+                   : platform::copy_items(window_, paths, destination, operation_id, error);
     if (!started) {
         platform::show_operation_error(
             window_,
@@ -3260,6 +3304,8 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     std::vector<MenuItem> items;
 
     if (platform::locate_archive(context_base_path_).valid()) {
+        items.push_back({ kCommandBackgroundPaste, core::tr(L"Paste"), L"Ctrl+V", Icon::None, false,
+                          IsClipboardFormatAvailable(CF_HDROP) != FALSE, false, false, false });
         items.push_back({ kCommandBackgroundExtractAll, core::tr(L"Extract all"), L"", Icon::Folder, false,
                           true, false, false, false });
         items.push_back({ kCommandBackgroundExtractAllTo, core::tr(L"Extract all to…"), L"",

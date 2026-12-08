@@ -6,8 +6,10 @@
 
 #include <propsys.h>
 #include <propkey.h>
-#include <shobjidl.h>
+#include <shellapi.h>
+#include <shldisp.h>
 #include <shlguid.h>
+#include <shobjidl.h>
 #include <wrl/client.h>
 
 #include <cstdint>
@@ -79,6 +81,51 @@ std::wstring child_relative_path(const std::wstring& parent, std::wstring_view n
     result.append(name);
     return result;
 }
+
+bool same_name(std::wstring_view left, std::wstring_view right) {
+    if (left.size() != right.size()) {
+        return false;
+    }
+    return CompareStringOrdinal(left.data(), static_cast<int>(left.size()), right.data(),
+                                static_cast<int>(right.size()), TRUE) == CSTR_EQUAL;
+}
+
+struct ArchiveStamp {
+    ULONGLONG size = 0;
+    ULONGLONG write_ticks = 0;
+
+    [[nodiscard]] bool operator==(const ArchiveStamp&) const = default;
+};
+
+ArchiveStamp archive_stamp(const std::wstring& archive) {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (GetFileAttributesExW(core::to_extended_path(archive).c_str(), GetFileExInfoStandard,
+                             &data) == FALSE) {
+        return {};
+    }
+    ULARGE_INTEGER size{};
+    size.LowPart = data.nFileSizeLow;
+    size.HighPart = data.nFileSizeHigh;
+    ULARGE_INTEGER write{};
+    write.LowPart = data.ftLastWriteTime.dwLowDateTime;
+    write.HighPart = data.ftLastWriteTime.dwHighDateTime;
+    return { size.QuadPart, write.QuadPart };
+}
+
+void pump_pending_messages() {
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+}
+
+struct ExpectedArchiveItem {
+    std::wstring name;
+    std::uint64_t size = 0;
+    bool is_directory = false;
+    bool size_known = false;
+};
 
 } // namespace
 
@@ -308,6 +355,156 @@ core::SearchResult SearchArchiveTree(const std::wstring& virtual_root, const std
         std::chrono::duration_cast<std::chrono::microseconds>(clock::now() - started)
             .count());
     return result;
+}
+
+HRESULT copy_into_archive(const std::wstring& virtual_folder,
+                          const std::vector<std::wstring>& paths) {
+    if (virtual_folder.empty() || paths.empty()) {
+        return E_INVALIDARG;
+    }
+
+    const ArchiveLocation location = locate_archive(virtual_folder);
+    if (!location.valid()) {
+        return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME);
+    }
+
+    std::vector<core::FileEntry> existing;
+    std::wstring enumerate_error;
+    if (!enumerate_archive(virtual_folder, existing, enumerate_error)) {
+        return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+    }
+
+    std::vector<ExpectedArchiveItem> expected;
+    expected.reserve(paths.size());
+    for (const std::wstring& path : paths) {
+        const std::wstring extended = core::to_extended_path(path);
+        const DWORD attributes = GetFileAttributesW(extended.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) {
+            return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+        }
+
+        ExpectedArchiveItem item;
+        item.name = core::file_name(path);
+        item.is_directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if (item.name.empty()) {
+            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        }
+
+        if (!item.is_directory) {
+            WIN32_FILE_ATTRIBUTE_DATA data{};
+            if (GetFileAttributesExW(extended.c_str(), GetFileExInfoStandard, &data) != FALSE) {
+                ULARGE_INTEGER size{};
+                size.LowPart = data.nFileSizeLow;
+                size.HighPart = data.nFileSizeHigh;
+                item.size = size.QuadPart;
+                item.size_known = true;
+            }
+        }
+
+        for (const core::FileEntry& entry : existing) {
+            if (same_name(entry.name, item.name)) {
+                return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+            }
+        }
+        for (const ExpectedArchiveItem& planned : expected) {
+            if (same_name(planned.name, item.name)) {
+                return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+            }
+        }
+        expected.push_back(std::move(item));
+    }
+
+    ComPtr<IShellDispatch> shell;
+    HRESULT result = CoCreateInstance(CLSID_Shell, nullptr, CLSCTX_INPROC_SERVER,
+                                      IID_PPV_ARGS(shell.GetAddressOf()));
+    if (FAILED(result) || shell == nullptr) {
+        return FAILED(result) ? result : E_FAIL;
+    }
+
+    VARIANT folder_argument;
+    VariantInit(&folder_argument);
+    folder_argument.vt = VT_BSTR;
+    folder_argument.bstrVal = SysAllocString(virtual_folder.c_str());
+    if (folder_argument.bstrVal == nullptr) {
+        VariantClear(&folder_argument);
+        return E_OUTOFMEMORY;
+    }
+
+    ComPtr<Folder> folder;
+    result = shell->NameSpace(folder_argument, folder.GetAddressOf());
+    VariantClear(&folder_argument);
+    if (FAILED(result) || folder == nullptr) {
+        return FAILED(result) ? result : HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+    }
+
+    VARIANT options;
+    VariantInit(&options);
+    options.vt = VT_I4;
+    options.lVal = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI;
+
+    for (const std::wstring& path : paths) {
+        VARIANT item_argument;
+        VariantInit(&item_argument);
+        item_argument.vt = VT_BSTR;
+        item_argument.bstrVal = SysAllocString(path.c_str());
+        if (item_argument.bstrVal == nullptr) {
+            VariantClear(&item_argument);
+            VariantClear(&options);
+            return E_OUTOFMEMORY;
+        }
+        result = folder->CopyHere(item_argument, options);
+        VariantClear(&item_argument);
+        if (FAILED(result)) {
+            VariantClear(&options);
+            return result;
+        }
+    }
+    VariantClear(&options);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    ArchiveStamp previous_stamp{};
+    int stable_checks = 0;
+    while (std::chrono::steady_clock::now() < deadline) {
+        pump_pending_messages();
+
+        bool complete = true;
+        std::vector<core::FileEntry> current;
+        std::wstring current_error;
+        if (!enumerate_archive(virtual_folder, current, current_error)) {
+            complete = false;
+        } else {
+            for (const ExpectedArchiveItem& item : expected) {
+                bool found = false;
+                for (const core::FileEntry& entry : current) {
+                    if (!same_name(entry.name, item.name)) {
+                        continue;
+                    }
+                    found = true;
+                    if (!item.is_directory && item.size_known && entry.size != item.size) {
+                        found = false;
+                    }
+                    break;
+                }
+                if (!found) {
+                    complete = false;
+                    break;
+                }
+            }
+        }
+
+        const ArchiveStamp stamp = archive_stamp(location.archive);
+        if (complete && stamp == previous_stamp) {
+            if (++stable_checks >= 10) {
+                return S_OK;
+            }
+        } else {
+            stable_checks = 0;
+        }
+        previous_stamp = stamp;
+        Sleep(200);
+    }
+
+    return HRESULT_FROM_WIN32(WAIT_TIMEOUT);
 }
 
 } // namespace uf::platform

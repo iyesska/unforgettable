@@ -3,6 +3,7 @@
 #include "core/filesystem/file_name.h"
 #include "core/filesystem/path_utils.h"
 #include "core/text/localization.h"
+#include "platform/windows/archive.h"
 #include "platform/windows/win32_error.h"
 
 #include <shobjidl.h>
@@ -401,7 +402,55 @@ bool start_extract(ExtractRequest request, std::wstring& error) {
     return true;
 }
 
+struct ArchiveCopyRequest {
+    HWND owner = nullptr;
+    std::wstring folder;
+    std::vector<std::wstring> paths;
+    UINT_PTR operation_id = 0;
+};
+
+HRESULT run_archive_copy(ArchiveCopyRequest request) {
+    HRESULT result =
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (SUCCEEDED(result)) {
+        result = copy_into_archive(request.folder, request.paths);
+        CoUninitialize();
+    }
+
+    PostMessageW(request.owner, kFileOperationFinishedMessage,
+                 static_cast<WPARAM>(request.operation_id), static_cast<LPARAM>(result));
+    return result;
+}
+
 } // namespace
+
+bool paste_into_archive(HWND owner, const std::wstring& virtual_folder,
+                        const std::vector<std::wstring>& paths, UINT_PTR operation_id,
+                        std::wstring& error) {
+    if (virtual_folder.empty()) {
+        error = core::tr(L"The archive path is empty.");
+        return false;
+    }
+    if (paths.empty()) {
+        error = core::tr(L"There are no items to process.");
+        return false;
+    }
+
+    ArchiveCopyRequest request;
+    request.owner = owner;
+    request.folder = virtual_folder;
+    request.paths = paths;
+    request.operation_id = operation_id;
+    try {
+        std::thread([request = std::move(request)]() mutable {
+            run_archive_copy(std::move(request));
+        }).detach();
+    } catch (const std::system_error&) {
+        error = core::tr(L"The background operation could not be started.");
+        return false;
+    }
+    return true;
+}
 
 bool copy_items(HWND owner, const std::vector<std::wstring>& paths,
                 const std::wstring& destination, UINT_PTR operation_id, std::wstring& error) {

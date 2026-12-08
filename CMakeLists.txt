@@ -110,6 +110,7 @@ target_link_libraries(unforgettable_core PUBLIC
     mpr
     netapi32
     ole32
+    oleaut32
     pathcch
     psapi
     shell32
