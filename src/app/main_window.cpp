@@ -2081,11 +2081,7 @@ void MainWindow::paste_clipboard(Pane pane) {
 }
 
 void MainWindow::delete_selection(Pane pane, bool permanent) {
-    if (pane_in_archive(pane)) {
-        show_status_message(core::tr(
-            L"Deleting inside an archive isn't supported. Extract the item first."));
-        return;
-    }
+    const bool in_archive = pane_in_archive(pane);
     const std::vector<const core::FileEntry*> entries =
         list_for(pane).selected_entries();
     if (entries.empty()) {
@@ -2105,39 +2101,46 @@ void MainWindow::delete_selection(Pane pane, bool permanent) {
 
     std::wstring instruction;
     if (entries.size() == 1) {
-        instruction = permanent
-                          ? core::tr(L"Delete \"{}\" permanently?", { entries.front()->name })
-                          : core::tr(L"Move \"{}\" to the Recycle Bin?",
-                                     { entries.front()->name });
+        instruction = in_archive
+                          ? core::tr(L"Delete \"{}\" from the archive permanently?",
+                                     { entries.front()->name })
+                          : permanent
+                                ? core::tr(L"Delete \"{}\" permanently?", { entries.front()->name })
+                                : core::tr(L"Move \"{}\" to the Recycle Bin?",
+                                           { entries.front()->name });
     } else {
         const std::wstring label = item_count_label(paths.size());
-        instruction = permanent ? core::tr(L"Delete {} permanently?", { label })
-                                : core::tr(L"Move {} to the Recycle Bin?", { label });
+        instruction = in_archive
+                          ? core::tr(L"Delete {} from the archive permanently?", { label })
+                          : permanent ? core::tr(L"Delete {} permanently?", { label })
+                                      : core::tr(L"Move {} to the Recycle Bin?", { label });
     }
     const std::wstring content =
-        permanent ? core::tr(L"This action can't be undone.")
-                  : core::tr(L"You can restore the items from the Recycle Bin.");
-    const std::wstring accept = permanent ? core::tr(L"Delete permanently")
-                                          : core::tr(L"Move to Recycle Bin");
+        in_archive ? core::tr(L"Items deleted from an archive can't be restored.")
+                   : permanent ? core::tr(L"This action can't be undone.")
+                               : core::tr(L"You can restore the items from the Recycle Bin.");
+    const std::wstring accept = (permanent || in_archive) ? core::tr(L"Delete permanently")
+                                                          : core::tr(L"Move to Recycle Bin");
     if (!platform::confirm_dangerous_operation(window_, instruction, content, accept)) {
         return;
     }
 
     const UINT_PTR operation_id = next_operation_id_++;
     std::wstring error;
-    if (!platform::delete_items(window_, paths, permanent, operation_id, error)) {
+    const bool delete_permanently = permanent || in_archive;
+    if (!platform::delete_items(window_, paths, delete_permanently, operation_id, error)) {
         platform::show_operation_error(window_, core::tr(L"The items could not be deleted."), error);
         return;
     }
 
     rename_history_.Clear();
     active_operations_[operation_id] =
-        permanent
+        delete_permanently
             ? core::count_message(paths.size(), L"1 item deleted.", L"{} items deleted.")
             : core::count_message(paths.size(), L"1 item moved to the Recycle Bin.",
                                   L"{} items moved to the Recycle Bin.");
     show_status_message(
-        permanent
+        delete_permanently
             ? core::count_message(paths.size(), L"Deleting 1 item…", L"Deleting {} items…")
             : core::count_message(paths.size(), L"Moving 1 item to the Recycle Bin…",
                                   L"Moving {} items to the Recycle Bin…"));
@@ -3168,6 +3171,9 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
             items.push_back({ kCommandContextExtractItemsTo, core::tr(L"Extract to…"), L"",
                               Icon::Folder, false, true, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+            items.push_back({ kCommandContextDelete, core::tr(L"Delete from archive"), L"Del",
+                              Icon::None, false, true, false, false, true });
+            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
             items.push_back({ kCommandContextCopyPath, core::tr(L"Copy path"), L"Ctrl+Shift+C", Icon::Copy,
                               false, true, false, false, false });
         } else {
@@ -3217,6 +3223,9 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                               Icon::Folder, false, true, false, false, false });
             items.push_back({ kCommandContextExtractItemsTo, core::tr(L"Extract to…"), L"",
                               Icon::Folder, false, true, false, false, false });
+            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+            items.push_back({ kCommandContextDelete, core::tr(L"Delete from archive"), L"Del",
+                              Icon::None, false, true, false, false, true });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         } else {
             items.push_back({ kCommandContextCut, core::tr(L"Cut"), L"Ctrl+X", Icon::None, false, true,
