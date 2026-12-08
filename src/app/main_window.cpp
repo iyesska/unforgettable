@@ -566,8 +566,14 @@ void MainWindow::initialize_drag_drop() {
     }
 }
 
-std::wstring MainWindow::drop_target_at(POINT screen) const {
+std::wstring MainWindow::drop_target_at(POINT screen) {
+    const int previous_tab = drop_tab_index_;
+    drop_tab_index_ = -1;
     if (window_ == nullptr || current_path_.empty()) {
+        if (previous_tab != -1) {
+            tab_strip_.SetDropIndex(-1);
+            invalidate_all();
+        }
         return {};
     }
 
@@ -580,12 +586,22 @@ std::wstring MainWindow::drop_target_at(POINT screen) const {
                                               static_cast<float>(client.y) / scale);
 
     std::wstring target;
-    if (ui::contains(sidebar_.bounds(), point.x, point.y)) {
+    if (ui::contains(tab_strip_.bounds(), point.x, point.y)) {
+        const int index = tab_strip_.TabIndexAt(point.x, point.y);
+        if (index >= 0 && static_cast<std::size_t>(index) < tabs_.size()) {
+            drop_tab_index_ = index;
+            target = tabs_[static_cast<std::size_t>(index)].path;
+        }
+    } else if (ui::contains(sidebar_.bounds(), point.x, point.y)) {
         target = sidebar_.PathAt(point.x, point.y);
     } else if (ui::contains(file_list_.bounds(), point.x, point.y)) {
         target = file_list_.DropDestinationAt(point.x, point.y);
     } else if (split_visible_ && ui::contains(secondary_list_.bounds(), point.x, point.y)) {
         target = secondary_list_.DropDestinationAt(point.x, point.y);
+    }
+    if (drop_tab_index_ != previous_tab) {
+        tab_strip_.SetDropIndex(drop_tab_index_);
+        invalidate_all();
     }
     if (!target.empty() && platform::locate_archive(target).valid()) {
         return {};
@@ -598,6 +614,7 @@ void MainWindow::on_drop_hover(const std::wstring& destination) {
         return;
     }
     drop_destination_ = destination;
+    tab_strip_.SetDropIndex(drop_tab_index_);
     sidebar_.SetDropPath(drop_destination_);
     file_list_.SetDropDestination(drop_destination_);
     secondary_list_.SetDropDestination(drop_destination_);
@@ -606,7 +623,10 @@ void MainWindow::on_drop_hover(const std::wstring& destination) {
 
 void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
                                   const std::wstring& destination, bool move) {
+    const int dropped_tab = drop_tab_index_;
+    drop_tab_index_ = -1;
     drop_destination_.clear();
+    tab_strip_.SetDropIndex(-1);
     sidebar_.SetDropPath({});
     file_list_.SetDropDestination({});
     secondary_list_.SetDropDestination({});
@@ -641,6 +661,10 @@ void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
     active_operations_[operation_id] =
         move ? core::count_message(accepted.size(), L"1 item moved.", L"{} items moved.")
              : core::count_message(accepted.size(), L"1 item copied.", L"{} items copied.");
+    if (dropped_tab >= 0 && static_cast<std::size_t>(dropped_tab) < tabs_.size() &&
+        static_cast<std::size_t>(dropped_tab) != active_tab_) {
+        activate_tab(static_cast<std::size_t>(dropped_tab), true);
+    }
     show_status_message(
         move ? core::count_message(accepted.size(), L"Moving 1 item…", L"Moving {} items…")
              : core::count_message(accepted.size(), L"Copying 1 item…", L"Copying {} items…"));

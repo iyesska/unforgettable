@@ -52,6 +52,22 @@ void TabStrip::SetCallbacks(Callbacks callbacks) {
     callbacks_ = std::move(callbacks);
 }
 
+void TabStrip::SetDropIndex(int index) {
+    drop_index_ = index >= 0 && static_cast<std::size_t>(index) < items_.size() ? index : -1;
+}
+
+int TabStrip::TabIndexAt(float x, float y) const {
+    if (!contains(bounds_, x, y)) {
+        return -1;
+    }
+    for (std::size_t index = 0; index < layout_.size(); ++index) {
+        if (contains(layout_[index].rect, x, y)) {
+            return static_cast<int>(index);
+        }
+    }
+    return -1;
+}
+
 void TabStrip::SetTabs(std::vector<TabStripItem> tabs, std::size_t active) {
     items_ = std::move(tabs);
     active_ = items_.empty() ? 0 : std::min(active, items_.size() - 1);
@@ -194,6 +210,15 @@ void TabStrip::Paint(Renderer& renderer, const Theme& theme) {
             if (ID2D1SolidColorBrush* border = renderer.brush(theme.border_strong)) {
                 target->DrawRoundedRectangle(D2D1::RoundedRect(inset(tab.rect, 0.5f), 7.5f, 7.5f),
                                              border, 1.0f);
+            }
+        }
+        if (drop_index_ == static_cast<int>(index)) {
+            if (ID2D1SolidColorBrush* accent = renderer.brush(theme.accent)) {
+                target->DrawRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(tab.rect.left + 1.5f, tab.rect.top + 1.5f,
+                                                  tab.rect.right - 1.5f, tab.rect.bottom - 1.5f),
+                                      6.5f, 6.5f),
+                    accent, 2.0f);
             }
         }
 

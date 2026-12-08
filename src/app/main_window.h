@@ -176,7 +176,7 @@ private:
     void on_file_operation_finished(WPARAM operation_id, LPARAM result);
     void open_entry(Pane pane, const core::FileEntry& entry);
 
-    std::wstring drop_target_at(POINT screen) const;
+    std::wstring drop_target_at(POINT screen);
     void on_drop_hover(const std::wstring& destination);
     void on_files_dropped(std::vector<std::wstring> sources, const std::wstring& destination,
                           bool move);
@@ -304,6 +304,7 @@ private:
     D2D1_POINT_2F drag_origin_{};
     std::vector<std::wstring> drag_paths_;
     std::wstring drop_destination_;
+    int drop_tab_index_ = -1;
 };
 
 } // namespace uf::app

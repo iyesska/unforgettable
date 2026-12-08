@@ -29,6 +29,7 @@ public:
 
     void SetCallbacks(Callbacks callbacks);
     void SetTabs(std::vector<TabStripItem> tabs, std::size_t active);
+    void SetDropIndex(int index);
     void Layout(D2D1_RECT_F bounds);
     void Paint(Renderer& renderer, const Theme& theme);
 
@@ -42,6 +43,7 @@ public:
     void OnMouseLeave();
 
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
+    [[nodiscard]] int TabIndexAt(float x, float y) const;
 
 private:
     enum class Part { None, Tab, Close, NewTab };
@@ -74,6 +76,7 @@ private:
     bool dragging_ = false;
     float drag_start_x_ = 0.0f;
     std::size_t drag_index_ = 0;
+    int drop_index_ = -1;
     Callbacks callbacks_;
 };
 
