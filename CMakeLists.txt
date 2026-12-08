@@ -51,6 +51,8 @@ add_library(unforgettable_core STATIC
     src/platform/windows/clipboard.h
     src/platform/windows/archive.cpp
     src/platform/windows/archive.h
+    src/platform/windows/zip_archive.cpp
+    src/platform/windows/zip_archive.h
     src/platform/windows/drives.cpp
     src/platform/windows/drives.h
     src/platform/windows/file_clipboard.cpp
@@ -208,6 +210,7 @@ if(UNFORGETTABLE_BUILD_TESTS)
         tests/unit/rename_history_tests.cpp
         tests/unit/preview_tests.cpp
         tests/unit/archive_tests.cpp
+        tests/unit/zip_archive_tests.cpp
         tests/unit/localization_tests.cpp
         tests/unit/thumbnail_tests.cpp
         tests/unit/network_tests.cpp

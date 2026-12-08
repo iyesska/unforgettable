@@ -2191,9 +2191,12 @@ void MainWindow::delete_selection(Pane pane, bool permanent) {
 }
 
 void MainWindow::begin_rename() {
-    if (pane_in_archive(focused_pane())) {
-        show_status_message(core::tr(
-            L"Renaming inside an archive isn't supported. Extract the item first."));
+    if (pane_in_archive(focused_pane()) && search_active_for(focused_pane())) {
+        show_status_message(core::tr(L"Exit search to rename items inside an archive."));
+        return;
+    }
+    if (pane_in_archive(focused_pane()) && list_for(focused_pane()).selected_count() > 1) {
+        show_status_message(core::tr(L"Rename one item at a time inside an archive."));
         return;
     }
     if (search_active_for(focused_pane())) {
@@ -2538,11 +2541,55 @@ void MainWindow::extract_archive_selection(Pane pane) {
 
 void MainWindow::rename_entry(Pane pane, const core::FileEntry& entry,
                               const std::wstring& new_name) {
-    if (pane_in_archive(pane)) {
-        return;
-    }
     const std::wstring folder = path_for(pane);
     const std::wstring old_path = entry_full_path(folder, entry);
+    if (entry.name == new_name) {
+        return;
+    }
+
+    if (pane_in_archive(pane)) {
+        const core::DirectoryListing* listing = list_for(pane).listing();
+        if (listing != nullptr && listing->entries != nullptr) {
+            const auto same_name = [](std::wstring_view left, std::wstring_view right) {
+                if (left.size() != right.size()) {
+                    return false;
+                }
+                return CompareStringOrdinal(left.data(), static_cast<int>(left.size()),
+                                            right.data(), static_cast<int>(right.size()),
+                                            TRUE) == CSTR_EQUAL;
+            };
+            for (const core::FileEntry& other : *listing->entries) {
+                if (same_name(other.name, new_name)) {
+                    platform::show_operation_error(
+                        window_, core::tr(L"The item could not be renamed."),
+                        core::tr(L"\"{}\" already exists in the archive.", { new_name }));
+                    return;
+                }
+            }
+        }
+
+        const UINT_PTR operation_id = next_operation_id_++;
+        std::wstring start_error;
+        if (!platform::rename_archive_entry(window_, old_path, new_name, operation_id,
+                                            start_error)) {
+            platform::show_operation_error(window_, core::tr(L"The item could not be renamed."),
+                                           start_error);
+            return;
+        }
+
+        rename_history_.Clear();
+        active_operations_[operation_id] = core::tr(L"Renamed to \"{}\".", { new_name });
+        show_status_message(core::tr(L"Renaming to \"{}\"…", { new_name }));
+        if (pane == Pane::Secondary) {
+            secondary_pending_select_name_ = new_name;
+            secondary_pending_rename_name_.clear();
+        } else {
+            pending_select_name_ = new_name;
+            pending_rename_name_.clear();
+        }
+        return;
+    }
+
     std::wstring error;
     if (!platform::rename_item(old_path, new_name, error)) {
         platform::show_operation_error(window_, core::tr(L"The item could not be renamed."), error);
@@ -3215,6 +3262,8 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
             items.push_back({ kCommandContextExtractItemsTo, core::tr(L"Extract to…"), L"",
                               Icon::Folder, false, true, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+            items.push_back({ kCommandContextRename, core::tr(L"Rename"), L"F2", Icon::Pencil,
+                              false, true, false, false, false });
             items.push_back({ kCommandContextDelete, core::tr(L"Delete from archive"), L"Del",
                               Icon::None, false, true, false, false, true });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
