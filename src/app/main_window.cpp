@@ -2785,13 +2785,17 @@ void MainWindow::begin_search() {
     }
     TabState& tab = tabs_[active_tab_];
     if (!tab.search_active) {
+        const std::wstring seed(file_list_.filter());
         tab.search_active = true;
         tab.search_running = false;
         tab.search_truncated = false;
-        tab.search_query.clear();
+        tab.search_query = seed;
         tab.search_root = current_path_;
         file_list_.SetFilter({});
         update_toolbar();
+        if (!seed.empty()) {
+            start_search(seed);
+        }
     }
     toolbar_.FocusFilter();
     focus_ = FocusArea::Path;
@@ -3852,6 +3856,16 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         if (list_for(focused_pane()).OnKeyDown(key, modifiers)) {
             invalidate_all();
         }
+        return;
+    }
+    if (toolbar_.IsFiltering() && key == VK_RETURN && !modifiers.ctrl && !modifiers.alt) {
+        toolbar_.CommitFilterEditing();
+        toolbar_.SetCaretVisible(false);
+        focus_ = FocusArea::List;
+        if (!list_for(focused_pane()).has_selection()) {
+            list_for(focused_pane()).OnKeyDown(VK_DOWN, ui::Modifiers{});
+        }
+        invalidate_all();
         return;
     }
     if (toolbar_.IsEditing() && modifiers.ctrl && !modifiers.alt) {
