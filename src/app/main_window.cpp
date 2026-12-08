@@ -17,6 +17,7 @@
 #include "ui/rendering/icons.h"
 
 #include <dwmapi.h>
+#include <dbt.h>
 #include <shellapi.h>
 #include <windowsx.h>
 
@@ -35,6 +36,7 @@ constexpr UINT kCaretTimerId = 1;
 constexpr UINT kMetricsTimerId = 2;
 constexpr UINT kStatusTimerId = 3;
 constexpr UINT kDropRefreshTimerId = 4;
+constexpr UINT kDrivesRefreshTimerId = 5;
 constexpr UINT kWatchTimerId = 5;
 constexpr UINT kSecondaryWatchTimerId = 6;
 constexpr UINT kCaretIntervalMs = 530;
@@ -3960,6 +3962,13 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         apply_theme();
         return 0;
 
+    case WM_DEVICECHANGE:
+        if (wparam == DBT_DEVNODES_CHANGED || wparam == DBT_DEVICEARRIVAL ||
+            wparam == DBT_DEVICEREMOVECOMPLETE) {
+            SetTimer(window_, kDrivesRefreshTimerId, kWatchDebounceMs, nullptr);
+        }
+        return TRUE;
+
     case WM_TIMER:
         if (wparam == kCaretTimerId) {
             if (toolbar_.IsEditing() && active_) {
@@ -3984,6 +3993,11 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             if (split_visible_) {
                 refresh_pane(Pane::Secondary);
             }
+        } else if (wparam == kDrivesRefreshTimerId) {
+            KillTimer(window_, kDrivesRefreshTimerId);
+            drives_ = platform::enumerate_drives();
+            initialize_sidebar();
+            invalidate_all();
         } else if (wparam == kWatchTimerId) {
             KillTimer(window_, kWatchTimerId);
             if (initialized_ && !current_path_.empty()) {
@@ -4326,6 +4340,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         KillTimer(window_, kMetricsTimerId);
         KillTimer(window_, kStatusTimerId);
         KillTimer(window_, kDropRefreshTimerId);
+        KillTimer(window_, kDrivesRefreshTimerId);
         KillTimer(window_, kWatchTimerId);
         KillTimer(window_, kSecondaryWatchTimerId);
         if (watcher_) {
