@@ -190,7 +190,11 @@ void DirectoryLoader::Run() {
             search_options.include_hidden = task.options.include_hidden;
             search_options.include_system = task.options.include_system;
             core::SearchResult found =
-                core::SearchDirectoryTree(task.path, task.query, search_options, is_canceled);
+                platform::locate_archive(task.path).valid()
+                    ? platform::SearchArchiveTree(task.path, task.query, search_options,
+                                                  is_canceled)
+                    : core::SearchDirectoryTree(task.path, task.query, search_options,
+                                                is_canceled);
             if (generation_.load(std::memory_order_relaxed) != token) {
                 continue;
             }

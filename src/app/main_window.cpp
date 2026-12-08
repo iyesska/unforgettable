@@ -1089,6 +1089,8 @@ void MainWindow::update_toolbar() {
     const bool searching =
         pane == Pane::Primary && !tabs_.empty() && tabs_[active_tab_].search_active;
     state.search_scope = searching;
+    state.search_archive =
+        searching && platform::locate_archive(current_path_).valid();
     state.filter = searching ? tabs_[active_tab_].search_query
                              : std::wstring(list_for(pane).filter());
     toolbar_.SetState(std::move(state));
@@ -2138,6 +2140,11 @@ void MainWindow::delete_selection(Pane pane, bool permanent) {
 }
 
 void MainWindow::begin_rename() {
+    if (pane_in_archive(focused_pane())) {
+        show_status_message(core::tr(
+            L"Renaming inside an archive isn't supported. Extract the item first."));
+        return;
+    }
     if (search_active_for(focused_pane())) {
         const std::vector<const core::FileEntry*> selection =
             list_for(focused_pane()).selected_entries();
@@ -2155,11 +2162,6 @@ void MainWindow::begin_rename() {
             pending_rename_name_ = name;
             return;
         }
-    }
-    if (pane_in_archive(focused_pane())) {
-        show_status_message(core::tr(
-            L"Renaming inside an archive isn't supported. Extract the item first."));
-        return;
     }
     const std::size_t count = list_for(focused_pane()).selected_count();
     if (count == 0) {
@@ -2776,10 +2778,6 @@ void MainWindow::begin_search() {
     if (tabs_.empty() || current_path_.empty()) {
         return;
     }
-    if (platform::locate_archive(current_path_).valid()) {
-        show_status_message(core::tr(L"Search is available in folders, not inside archives."));
-        return;
-    }
     if (active_pane_ != Pane::Primary) {
         set_focused_pane(Pane::Primary);
     }
@@ -3183,6 +3181,14 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
         items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         items.push_back({ kCommandBackgroundRefresh, core::tr(L"Refresh"), L"F5", Icon::Refresh, false,
                           true, false, false, false });
+        if (pane == Pane::Primary) {
+            items.push_back(
+                search_active_for(pane)
+                    ? MenuItem{ kCommandBackgroundExitSearch, core::tr(L"Exit search"), L"Esc",
+                                Icon::Search, false, true, false, false, false }
+                    : MenuItem{ kCommandBackgroundSearch, core::tr(L"Search this archive"),
+                                L"Ctrl+Shift+F", Icon::Search, false, true, false, false, false });
+        }
         items.push_back({ kCommandBackgroundOpenTab, core::tr(L"Open in new tab"), L"", Icon::External,
                           false, true, false, false, false });
         items.push_back({ kCommandBackgroundNewWindow, core::tr(L"Open in new window"), L"Ctrl+N",

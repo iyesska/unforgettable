@@ -17,6 +17,7 @@ struct ToolbarState {
     bool loading = false;
     bool split = false;
     bool search_scope = false;
+    bool search_archive = false;
     std::wstring path;
     std::wstring filter;
 };

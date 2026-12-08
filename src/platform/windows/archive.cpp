@@ -11,6 +11,7 @@
 #include <wrl/client.h>
 
 #include <cstdint>
+#include <chrono>
 #include <memory>
 #include <string_view>
 #include <unordered_map>
@@ -67,6 +68,16 @@ bool shell_item_name(IShellItem* item, std::wstring& name) {
         }
     }
     return false;
+}
+
+std::wstring child_relative_path(const std::wstring& parent, std::wstring_view name) {
+    if (parent.empty()) {
+        return std::wstring(name);
+    }
+    std::wstring result = parent;
+    result.push_back(L'\\');
+    result.append(name);
+    return result;
 }
 
 } // namespace
@@ -211,6 +222,92 @@ bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileE
     }
 
     return true;
+}
+
+core::SearchResult SearchArchiveTree(const std::wstring& virtual_root, const std::wstring& query,
+                                     const core::SearchOptions& options,
+                                     const std::function<bool()>& is_canceled) {
+    using clock = std::chrono::steady_clock;
+    const auto started = clock::now();
+
+    core::SearchResult result;
+    if (virtual_root.empty() || !locate_archive(virtual_root).valid()) {
+        result.error_code = ERROR_INVALID_PARAMETER;
+        result.error_message = core::tr(L"The archive path is empty.");
+        return result;
+    }
+    if (query.find_first_not_of(L" \t\r\n") == std::wstring::npos) {
+        return result;
+    }
+
+    struct PendingDirectory {
+        std::wstring virtual_path;
+        std::wstring relative_path;
+    };
+
+    std::vector<PendingDirectory> pending;
+    pending.push_back({ virtual_root, {} });
+    std::size_t checked = 0;
+
+    while (!pending.empty() && !result.truncated && !result.canceled) {
+        if (is_canceled && is_canceled()) {
+            result.canceled = true;
+            break;
+        }
+
+        const PendingDirectory directory = std::move(pending.back());
+        pending.pop_back();
+        ++result.visited_directories;
+
+        std::vector<core::FileEntry> entries;
+        std::wstring error;
+        const bool enumerated =
+            enumerate_archive(directory.virtual_path, entries, error, is_canceled);
+        if (is_canceled && is_canceled()) {
+            result.canceled = true;
+            break;
+        }
+        if (!enumerated) {
+            if (directory.relative_path.empty()) {
+                result.error_code = ERROR_READ_FAULT;
+                result.error_message = std::move(error);
+                break;
+            }
+            continue;
+        }
+
+        for (core::FileEntry& entry : entries) {
+            if ((++checked & 63U) == 0U && is_canceled && is_canceled()) {
+                result.canceled = true;
+                break;
+            }
+            if ((!options.include_hidden && entry.is_hidden()) ||
+                (!options.include_system && entry.is_system())) {
+                continue;
+            }
+
+            const std::wstring name = entry.name;
+            const bool is_directory = entry.is_directory;
+            const std::wstring relative = child_relative_path(directory.relative_path, name);
+            if (core::MatchesSearchQuery(name, relative, query)) {
+                entry.name = relative;
+                result.entries.push_back(std::move(entry));
+                if (result.entries.size() >= options.max_results) {
+                    result.truncated = true;
+                    break;
+                }
+            }
+            if (is_directory) {
+                pending.push_back(
+                    { core::join_path(directory.virtual_path, name), relative });
+            }
+        }
+    }
+
+    result.elapsed_microseconds = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(clock::now() - started)
+            .count());
+    return result;
 }
 
 } // namespace uf::platform

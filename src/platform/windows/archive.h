@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/filesystem/file_entry.h"
+#include "core/filesystem/search.h"
 
 #include <windows.h>
 
@@ -32,5 +33,13 @@ ArchiveLocation locate_archive(const std::wstring& path);
 bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileEntry>& entries,
                        std::wstring& error,
                        const std::function<bool()>& is_canceled = {});
+
+/// Recursively searches a folder inside a ZIP archive. Matches are returned with
+/// their path relative to `virtual_root` in `name`, exactly like the filesystem
+/// search, so callers can join them back to the archive root. Blocking; call
+/// from a worker thread with COM initialized.
+core::SearchResult SearchArchiveTree(const std::wstring& virtual_root, const std::wstring& query,
+                                     const core::SearchOptions& options,
+                                     const std::function<bool()>& is_canceled = {});
 
 } // namespace uf::platform

@@ -221,9 +221,10 @@ void Toolbar::Paint(Renderer& renderer, const Theme& theme) {
             }
         }
         if (shown.empty()) {
-            const wchar_t* placeholder = state_.search_scope
-                                             ? L"Search this folder and subfolders"
-                                             : L"Filter this folder";
+            const wchar_t* placeholder =
+                state_.search_archive ? L"Search inside this archive"
+                : state_.search_scope ? L"Search this folder and subfolders"
+                                      : L"Filter this folder";
             renderer.draw_text(core::tr(placeholder),
                                D2D1::RectF(text_rect_.left, pill_rect_.top, text_rect_.right,
                                            pill_rect_.bottom),

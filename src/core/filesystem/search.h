@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace uf::core {
@@ -25,6 +26,12 @@ struct SearchResult {
     std::wstring error_message;
     std::uint64_t elapsed_microseconds = 0;
 };
+
+/// True when `name` (or `relative`, for multi-term queries and queries with a
+/// path separator) contains every whitespace-separated term in `query`. Used by
+/// the filesystem walk and by archive enumeration so both match identically.
+bool MatchesSearchQuery(std::wstring_view name, std::wstring_view relative,
+                        std::wstring_view query);
 
 /// Recursively searches a directory tree for names or relative paths matching
 /// every whitespace-separated term in `query`. Reparse points are listed but

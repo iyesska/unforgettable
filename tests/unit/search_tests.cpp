@@ -124,3 +124,11 @@ UF_TEST(search_missing_root_reports_error) {
     UF_CHECK(result.error_code != ERROR_SUCCESS);
     UF_CHECK(!result.error_message.empty());
 }
+
+UF_TEST(search_matcher_handles_names_and_relative_paths) {
+    UF_CHECK(MatchesSearchQuery(L"report.txt", L"docs\\report.txt", L"report"));
+    UF_CHECK(MatchesSearchQuery(L"report.txt", L"docs\\report.txt", L"docs report"));
+    UF_CHECK(MatchesSearchQuery(L"report.txt", L"docs\\report.txt", L"docs\\report"));
+    UF_CHECK(!MatchesSearchQuery(L"report.txt", L"docs\\report.txt", L"annual"));
+    UF_CHECK(!MatchesSearchQuery(L"report.txt", L"docs\\report.txt", L"docs missing"));
+}

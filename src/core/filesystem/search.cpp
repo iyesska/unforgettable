@@ -82,15 +82,25 @@ bool has_path_separator(std::wstring_view query) {
     return query.find_first_of(L"\\/") != std::wstring_view::npos;
 }
 
-bool search_matches(std::wstring_view name, std::wstring_view relative, std::wstring_view query,
-                    bool match_relative) {
+bool matches_query(std::wstring_view name, std::wstring_view relative, std::wstring_view query,
+                   bool match_relative) {
     if (matches_filter(name, query)) {
         return true;
     }
     return match_relative && matches_filter(relative, query);
 }
 
+bool matches_query(std::wstring_view name, std::wstring_view relative, std::wstring_view query) {
+    return matches_query(name, relative, query,
+                         has_multiple_terms(query) || has_path_separator(query));
+}
+
 } // namespace
+
+bool MatchesSearchQuery(std::wstring_view name, std::wstring_view relative,
+                        std::wstring_view query) {
+    return matches_query(name, relative, query);
+}
 
 SearchResult SearchDirectoryTree(const std::wstring& root, const std::wstring& query,
                                  const SearchOptions& options,
@@ -161,7 +171,7 @@ SearchResult SearchDirectoryTree(const std::wstring& root, const std::wstring& q
             const std::wstring relative = child_relative_path(directory.relative_path, name);
             const std::wstring full_path = join_path(directory.full_path, std::wstring(name));
 
-            if (search_matches(name, relative, query, match_relative)) {
+            if (matches_query(name, relative, query, match_relative)) {
                 FileEntry entry;
                 entry.name = relative;
                 entry.attributes = attributes;
