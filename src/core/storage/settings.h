@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/filesystem/directory_listing.h"
+#include "core/text/localization.h"
 
 #include <array>
 #include <string>
@@ -28,6 +29,7 @@ struct FolderView {
 
 struct AppSettings {
     ThemeMode theme = ThemeMode::System;
+    Language language = Language::System;
     bool show_hidden = false;
     bool show_system = false;
     SortSpec sort{};

@@ -12,6 +12,7 @@ UF_TEST(settings_roundtrip) {
 
     AppSettings original;
     original.theme = ThemeMode::Dark;
+    original.language = Language::Spanish;
     original.show_hidden = true;
     original.show_system = false;
     original.sort.key = SortKey::Size;
@@ -28,6 +29,7 @@ UF_TEST(settings_roundtrip) {
     const AppSettings loaded = load_settings(path);
 
     UF_CHECK(loaded.theme == ThemeMode::Dark);
+    UF_CHECK(loaded.language == Language::Spanish);
     UF_CHECK(loaded.show_hidden);
     UF_CHECK(!loaded.show_system);
     UF_CHECK(loaded.sort.key == SortKey::Size);

@@ -1,4 +1,5 @@
 #include "app/main_window.h"
+#include "core/text/localization.h"
 
 #include <windows.h>
 
@@ -40,7 +41,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
     uf::app::MainWindow window;
     std::wstring error;
     if (!window.Create(instance, std::move(initial_path), show_command, child_window, error)) {
-        MessageBoxW(nullptr, error.empty() ? L"Unforgettable could not start." : error.c_str(),
+        const std::wstring fallback = uf::core::tr(L"Unforgettable could not start.");
+        MessageBoxW(nullptr, error.empty() ? fallback.c_str() : error.c_str(),
                     L"Unforgettable", MB_OK | MB_ICONERROR);
         if (ole_initialized) {
             OleUninitialize();

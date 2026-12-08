@@ -170,6 +170,7 @@ AppSettings load_settings(const std::wstring& path) {
     }
 
     theme_mode_from_id(read_string(path, L"theme", L"system"), settings.theme);
+    language_from_id(read_string(path, L"language", L"system"), settings.language);
     settings.show_hidden = read_bool(path, L"show_hidden", false);
     settings.show_system = read_bool(path, L"show_system", false);
     settings.sort.ascending = read_bool(path, L"sort_ascending", true);
@@ -239,6 +240,7 @@ bool save_settings(const std::wstring& path, const AppSettings& settings) {
     }
 
     write_value(path, L"theme", std::wstring(theme_mode_id(settings.theme)));
+    write_value(path, L"language", std::wstring(language_id(settings.language)));
     write_value(path, L"show_hidden", settings.show_hidden ? L"1" : L"0");
     write_value(path, L"show_system", settings.show_system ? L"1" : L"0");
     write_value(path, L"sort_key", std::wstring(sort_key_id(settings.sort.key)));

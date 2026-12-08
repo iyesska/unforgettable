@@ -41,6 +41,8 @@ add_library(unforgettable_core STATIC
     src/core/navigation/navigation_history.h
     src/core/storage/settings.cpp
     src/core/storage/settings.h
+    src/core/text/localization.cpp
+    src/core/text/localization.h
     src/platform/windows/clipboard.cpp
     src/platform/windows/clipboard.h
     src/platform/windows/archive.cpp
@@ -190,6 +192,7 @@ if(UNFORGETTABLE_BUILD_TESTS)
         tests/unit/rename_history_tests.cpp
         tests/unit/preview_tests.cpp
         tests/unit/archive_tests.cpp
+        tests/unit/localization_tests.cpp
     )
     target_link_libraries(unforgettable_tests PRIVATE unforgettable_core)
     target_compile_definitions(unforgettable_tests PRIVATE UNICODE _UNICODE NOMINMAX)
