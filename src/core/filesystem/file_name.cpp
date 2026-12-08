@@ -1,4 +1,5 @@
 #include "core/filesystem/file_name.h"
+#include "core/text/localization.h"
 
 #include <algorithm>
 #include <array>
@@ -93,17 +94,17 @@ std::wstring file_name_error_message(FileNameError error) {
     case FileNameError::None:
         return {};
     case FileNameError::Empty:
-        return L"A name is required.";
+        return core::tr(L"A name is required.");
     case FileNameError::DotEntry:
-        return L"\".\" and \"..\" cannot be used as names.";
+        return core::tr(L"\".\" and \"..\" cannot be used as names.");
     case FileNameError::InvalidCharacter:
-        return L"The name contains characters that aren't allowed.";
+        return core::tr(L"The name contains characters that aren't allowed.");
     case FileNameError::ReservedName:
-        return L"That name is reserved by Windows.";
+        return core::tr(L"That name is reserved by Windows.");
     case FileNameError::TrailingDotOrSpace:
-        return L"A name can't end with a dot or a space.";
+        return core::tr(L"A name can't end with a dot or a space.");
     case FileNameError::TooLong:
-        return L"The name is too long.";
+        return core::tr(L"The name is too long.");
     }
     return {};
 }
