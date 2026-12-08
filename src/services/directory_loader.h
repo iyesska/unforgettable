@@ -48,7 +48,7 @@ public:
     std::uint64_t Load(std::wstring path, core::EnumerationOptions options, core::SortSpec sort);
     std::uint64_t Sort(std::shared_ptr<const core::DirectoryListing> listing, core::SortSpec sort);
     std::uint64_t Search(std::wstring root, std::wstring query, core::EnumerationOptions options,
-                         core::SortSpec sort);
+                         core::SortSpec sort, bool search_contents = false);
 
     /// Returns and clears the latest result. Only one outcome is retained.
     bool TryTake(Outcome& outcome);
@@ -68,6 +68,7 @@ private:
         std::wstring query;
         core::EnumerationOptions options;
         core::SortSpec sort;
+        bool search_contents = false;
         std::shared_ptr<const core::DirectoryListing> listing;
     };
 

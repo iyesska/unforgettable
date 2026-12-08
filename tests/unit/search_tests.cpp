@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <string>
 
 using namespace uf::core;
@@ -131,4 +132,56 @@ UF_TEST(search_matcher_handles_names_and_relative_paths) {
     UF_CHECK(MatchesSearchQuery(L"report.txt", L"docs\\report.txt", L"docs\\report"));
     UF_CHECK(!MatchesSearchQuery(L"report.txt", L"docs\\report.txt", L"annual"));
     UF_CHECK(!MatchesSearchQuery(L"report.txt", L"docs\\report.txt", L"docs missing"));
+}
+
+UF_TEST(search_finds_text_file_contents) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.write_file(L"notes.txt", "The pineapple report is ready."));
+    UF_REQUIRE(temp.write_file(L"other.txt", "Bananas only."));
+
+    const SearchResult names_only = SearchDirectoryTree(temp.path(), L"pineapple", SearchOptions{});
+    UF_CHECK(names_only.entries.empty());
+
+    SearchOptions options;
+    options.search_contents = true;
+    const SearchResult result = SearchDirectoryTree(temp.path(), L"pineapple", options);
+    UF_REQUIRE(result.entries.size() == 1);
+    UF_CHECK(result.entries.front().name == L"notes.txt");
+
+    UF_CHECK(SearchDirectoryTree(temp.path(), L"pineapple report", options).entries.size() == 1);
+}
+
+UF_TEST(search_content_reads_utf16_and_skips_binary) {
+    TempDirectory temp;
+    std::wstring wide = L"pe\u00f1a report";
+    std::string bytes;
+    bytes.push_back(static_cast<char>(0xFF));
+    bytes.push_back(static_cast<char>(0xFE));
+    for (const wchar_t character : wide) {
+        const auto unit = static_cast<std::uint16_t>(character);
+        bytes.push_back(static_cast<char>(unit & 0xFFU));
+        bytes.push_back(static_cast<char>((unit >> 8U) & 0xFFU));
+    }
+    UF_REQUIRE(temp.write_file(L"unicode.txt", bytes));
+    std::string binary = "pineapple";
+    binary.push_back('\0');
+    binary.append("hidden");
+    UF_REQUIRE(temp.write_file(L"binary.txt", binary));
+
+    SearchOptions options;
+    options.search_contents = true;
+    UF_CHECK(SearchDirectoryTree(temp.path(), L"PE\u00d1A", options).entries.size() == 1);
+    UF_CHECK(SearchDirectoryTree(temp.path(), L"hidden", options).entries.empty());
+}
+
+UF_TEST(search_content_skips_files_over_the_limit) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.write_file(L"small.txt", "pineapple"));
+    UF_REQUIRE(temp.write_file(L"large.txt", std::string(kMaxContentBytes + 1, 'x')));
+
+    SearchOptions options;
+    options.search_contents = true;
+    const SearchResult result = SearchDirectoryTree(temp.path(), L"pineapple", options);
+    UF_REQUIRE(result.entries.size() == 1);
+    UF_CHECK(result.entries.front().name == L"small.txt");
 }

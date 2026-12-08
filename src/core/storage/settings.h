@@ -32,6 +32,7 @@ struct AppSettings {
     Language language = Language::System;
     bool show_hidden = false;
     bool show_system = false;
+    bool search_contents = false;
     SortSpec sort{};
     std::wstring last_path;
     std::vector<std::wstring> open_tabs;

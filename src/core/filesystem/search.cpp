@@ -10,10 +10,30 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace uf::core {
 namespace {
+
+constexpr std::wstring_view kTextExtensions[] = {
+    L".txt",     L".md",    L".markdown", L".mdx",    L".log",   L".csv",
+    L".tsv",     L".json",  L".jsonl",    L".xml",    L".html",  L".htm",
+    L".css",     L".scss",  L".js",       L".mjs",    L".cjs",   L".jsx",
+    L".ts",      L".tsx",   L".vue",      L".svelte", L".c",     L".h",
+    L".hpp",     L".cpp",   L".cc",       L".cxx",    L".cs",    L".java",
+    L".kt",      L".py",    L".rb",       L".php",    L".go",    L".rs",
+    L".swift",   L".sql",   L".ini",      L".toml",   L".yaml",  L".yml",
+    L".ps1",     L".bat",   L".cmd",      L".sh",     L".properties",
+    L".gradle",  L".cmake", L".conf",     L".config", L".env",   L".editorconfig",
+    L".gitignore", L".gitattributes", L".svg"
+};
+
+constexpr std::wstring_view kTextNames[] = {
+    L"makefile", L"license", L"readme", L"changelog", L"dockerfile", L"copying"
+};
 
 struct FindHandle {
     HANDLE value = INVALID_HANDLE_VALUE;
@@ -25,6 +45,18 @@ struct FindHandle {
     FindHandle(const FindHandle&) = delete;
     FindHandle& operator=(const FindHandle&) = delete;
     FindHandle() = default;
+};
+
+struct FileHandle {
+    HANDLE value = INVALID_HANDLE_VALUE;
+    ~FileHandle() {
+        if (value != INVALID_HANDLE_VALUE) {
+            CloseHandle(value);
+        }
+    }
+    FileHandle(const FileHandle&) = delete;
+    FileHandle& operator=(const FileHandle&) = delete;
+    FileHandle() = default;
 };
 
 struct PendingDirectory {
@@ -57,6 +89,131 @@ bool excluded(const WIN32_FIND_DATAW& data, const SearchOptions& options) {
         return true;
     }
     return false;
+}
+
+std::wstring ascii_lower(std::wstring_view value) {
+    std::wstring lowered(value);
+    for (wchar_t& character : lowered) {
+        if (character >= L'A' && character <= L'Z') {
+            character = static_cast<wchar_t>(character - L'A' + L'a');
+        }
+    }
+    return lowered;
+}
+
+bool looks_like_text(std::wstring_view name) {
+    const std::wstring lowered = ascii_lower(name);
+    const std::size_t dot = lowered.find_last_of(L'.');
+    if (dot != std::wstring::npos && dot + 1 < lowered.size()) {
+        const std::wstring_view extension(lowered.data() + dot, lowered.size() - dot);
+        for (const std::wstring_view candidate : kTextExtensions) {
+            if (extension == candidate) {
+                return true;
+            }
+        }
+    }
+    for (const std::wstring_view candidate : kTextNames) {
+        if (lowered == candidate) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool decode_text(const std::vector<char>& bytes, std::wstring& text) {
+    if (bytes.empty()) {
+        return false;
+    }
+    const unsigned char* data = reinterpret_cast<const unsigned char*>(bytes.data());
+    const std::size_t size = bytes.size();
+
+    const auto decode_utf16 = [&](bool big_endian, std::size_t offset) {
+        if (size <= offset || ((size - offset) % 2U) != 0U) {
+            return false;
+        }
+        const std::size_t count = (size - offset) / 2U;
+        text.resize(count);
+        for (std::size_t index = 0; index < count; ++index) {
+            const unsigned char first = data[offset + index * 2U];
+            const unsigned char second = data[offset + index * 2U + 1U];
+            const std::uint16_t unit = big_endian
+                                           ? static_cast<std::uint16_t>((first << 8U) | second)
+                                           : static_cast<std::uint16_t>((second << 8U) | first);
+            text[index] = static_cast<wchar_t>(unit);
+        }
+        return true;
+    };
+
+    if (size >= 2U && data[0] == 0xFFU && data[1] == 0xFEU) {
+        return decode_utf16(false, 2U);
+    }
+    if (size >= 2U && data[0] == 0xFEU && data[1] == 0xFFU) {
+        return decode_utf16(true, 2U);
+    }
+
+    std::size_t offset = 0;
+    if (size >= 3U && data[0] == 0xEFU && data[1] == 0xBBU && data[2] == 0xBFU) {
+        offset = 3U;
+    }
+    if (offset >= size || std::memchr(data + offset, 0, size - offset) != nullptr) {
+        return false;
+    }
+
+    const int byte_count = static_cast<int>(size - offset);
+    int wide_count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                         reinterpret_cast<LPCCH>(data + offset), byte_count, nullptr,
+                                         0);
+    UINT code_page = CP_UTF8;
+    if (wide_count <= 0) {
+        code_page = CP_ACP;
+        wide_count = MultiByteToWideChar(code_page, 0, reinterpret_cast<LPCCH>(data + offset),
+                                         byte_count, nullptr, 0);
+    }
+    if (wide_count <= 0) {
+        return false;
+    }
+    text.resize(static_cast<std::size_t>(wide_count));
+    return MultiByteToWideChar(code_page, 0, reinterpret_cast<LPCCH>(data + offset), byte_count,
+                               text.data(), wide_count) == wide_count;
+}
+
+bool content_matches(const std::wstring& path, std::wstring_view query) {
+    FileHandle file;
+    file.value = CreateFileW(to_extended_path(path).c_str(), GENERIC_READ,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                             OPEN_EXISTING,
+                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file.value == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+
+    LARGE_INTEGER size{};
+    if (GetFileSizeEx(file.value, &size) == FALSE || size.QuadPart <= 0 ||
+        static_cast<std::uint64_t>(size.QuadPart) > kMaxContentBytes) {
+        return false;
+    }
+
+    std::vector<char> bytes(static_cast<std::size_t>(size.QuadPart));
+    std::size_t total = 0;
+    while (total < bytes.size()) {
+        const DWORD request =
+            static_cast<DWORD>(std::min<std::size_t>(bytes.size() - total, 1024U * 1024U));
+        DWORD read = 0;
+        if (ReadFile(file.value, bytes.data() + total, request, &read, nullptr) == FALSE ||
+            read == 0) {
+            break;
+        }
+        total += read;
+    }
+    if (total < bytes.size()) {
+        bytes.resize(total);
+    }
+    if (bytes.empty()) {
+        return false;
+    }
+
+    std::wstring text;
+    return decode_text(bytes, text) && matches_filter(text, query);
 }
 
 bool has_multiple_terms(std::wstring_view query) {
@@ -123,6 +280,7 @@ SearchResult SearchDirectoryTree(const std::wstring& root, const std::wstring& q
     std::size_t checked = 0;
     const bool multiple_terms = has_multiple_terms(query);
     const bool match_relative = multiple_terms || has_path_separator(query);
+    const bool search_contents = options.search_contents && !has_path_separator(query);
 
     while (!pending.empty() && !result.truncated && !result.canceled) {
         if (is_canceled && is_canceled()) {
@@ -171,7 +329,12 @@ SearchResult SearchDirectoryTree(const std::wstring& root, const std::wstring& q
             const std::wstring relative = child_relative_path(directory.relative_path, name);
             const std::wstring full_path = join_path(directory.full_path, std::wstring(name));
 
-            if (matches_query(name, relative, query, match_relative)) {
+            bool matched = matches_query(name, relative, query, match_relative);
+            if (!matched && search_contents && !is_directory && !is_reparse &&
+                looks_like_text(name)) {
+                matched = content_matches(full_path, query);
+            }
+            if (matched) {
                 FileEntry entry;
                 entry.name = relative;
                 entry.attributes = attributes;

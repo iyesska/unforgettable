@@ -75,7 +75,8 @@ std::uint64_t DirectoryLoader::Sort(std::shared_ptr<const core::DirectoryListing
 }
 
 std::uint64_t DirectoryLoader::Search(std::wstring root, std::wstring query,
-                                      core::EnumerationOptions options, core::SortSpec sort) {
+                                      core::EnumerationOptions options, core::SortSpec sort,
+                                      bool search_contents) {
     const std::uint64_t token = generation_.fetch_add(1, std::memory_order_relaxed) + 1;
     {
         std::lock_guard lock(task_mutex_);
@@ -86,6 +87,7 @@ std::uint64_t DirectoryLoader::Search(std::wstring root, std::wstring query,
         task.query = std::move(query);
         task.options = options;
         task.sort = sort;
+        task.search_contents = search_contents;
         pending_ = std::move(task);
     }
     task_cv_.notify_one();
@@ -189,6 +191,7 @@ void DirectoryLoader::Run() {
             core::SearchOptions search_options;
             search_options.include_hidden = task.options.include_hidden;
             search_options.include_system = task.options.include_system;
+            search_options.search_contents = task.search_contents;
             core::SearchResult found =
                 platform::locate_archive(task.path).valid()
                     ? platform::SearchArchiveTree(task.path, task.query, search_options,

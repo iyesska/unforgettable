@@ -97,6 +97,7 @@ constexpr int kCommandBackgroundSplit = 2110;
 constexpr int kCommandBackgroundNewWindow = 2111;
 constexpr int kCommandBackgroundSearch = 2113;
 constexpr int kCommandBackgroundExitSearch = 2114;
+constexpr int kCommandBackgroundSearchContents = 2115;
 constexpr int kCommandBackgroundExtractAll = 2112;
 
 constexpr int kCommandSidebarOpenTab = 2201;
@@ -2853,7 +2854,7 @@ void MainWindow::start_search(std::wstring query) {
     tab.token =
         tab.loader->Search(tab.search_root, tab.search_query,
                            core::EnumerationOptions{ settings_.show_hidden, settings_.show_system },
-                           sort_);
+                           sort_, settings_.search_contents);
     update_toolbar();
     invalidate_status();
     invalidate_all();
@@ -3220,6 +3221,8 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
                                         Icon::Search, false, true, false, false, false }
                             : MenuItem{ kCommandBackgroundSearch, core::tr(L"Search subfolders"),
                                         L"Ctrl+Shift+F", Icon::Search, false, true, false, false, false });
+        items.push_back({ kCommandBackgroundSearchContents, core::tr(L"Search file contents"), L"",
+                          Icon::File, settings_.search_contents, true, false, false, false });
     }
     items.push_back({ kCommandBackgroundOpenTab, core::tr(L"Open in new tab"), L"", Icon::External, false,
                       true, false, false, false });
@@ -3471,6 +3474,18 @@ void MainWindow::handle_command(int command) {
         break;
     case kCommandBackgroundExitSearch:
         end_search(true);
+        break;
+    case kCommandBackgroundSearchContents:
+        settings_.search_contents = !settings_.search_contents;
+        save_settings();
+        show_status_message(
+            settings_.search_contents
+                ? core::tr(L"Content search is on. Text files up to 1 MB are scanned.")
+                : core::tr(L"Content search is off. Names and paths are matched."));
+        if (!tabs_.empty() && tabs_[active_tab_].search_active &&
+            !tabs_[active_tab_].search_query.empty()) {
+            start_search(tabs_[active_tab_].search_query);
+        }
         break;
     case kCommandBackgroundNewFolder:
         create_folder(context_pane_);

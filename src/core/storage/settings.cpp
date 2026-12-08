@@ -173,6 +173,7 @@ AppSettings load_settings(const std::wstring& path) {
     language_from_id(read_string(path, L"language", L"system"), settings.language);
     settings.show_hidden = read_bool(path, L"show_hidden", false);
     settings.show_system = read_bool(path, L"show_system", false);
+    settings.search_contents = read_bool(path, L"search_contents", false);
     settings.sort.ascending = read_bool(path, L"sort_ascending", true);
     settings.sort.folders_first = read_bool(path, L"folders_first", true);
 
@@ -243,6 +244,7 @@ bool save_settings(const std::wstring& path, const AppSettings& settings) {
     write_value(path, L"language", std::wstring(language_id(settings.language)));
     write_value(path, L"show_hidden", settings.show_hidden ? L"1" : L"0");
     write_value(path, L"show_system", settings.show_system ? L"1" : L"0");
+    write_value(path, L"search_contents", settings.search_contents ? L"1" : L"0");
     write_value(path, L"sort_key", std::wstring(sort_key_id(settings.sort.key)));
     write_value(path, L"sort_ascending", settings.sort.ascending ? L"1" : L"0");
     write_value(path, L"folders_first", settings.sort.folders_first ? L"1" : L"0");

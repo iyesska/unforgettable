@@ -15,6 +15,7 @@ UF_TEST(settings_roundtrip) {
     original.language = Language::Spanish;
     original.show_hidden = true;
     original.show_system = false;
+    original.search_contents = true;
     original.sort.key = SortKey::Size;
     original.sort.ascending = false;
     original.sort.folders_first = false;
@@ -32,6 +33,7 @@ UF_TEST(settings_roundtrip) {
     UF_CHECK(loaded.language == Language::Spanish);
     UF_CHECK(loaded.show_hidden);
     UF_CHECK(!loaded.show_system);
+    UF_CHECK(loaded.search_contents);
     UF_CHECK(loaded.sort.key == SortKey::Size);
     UF_CHECK(!loaded.sort.ascending);
     UF_CHECK(!loaded.sort.folders_first);

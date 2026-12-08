@@ -13,8 +13,15 @@ namespace uf::core {
 struct SearchOptions {
     bool include_hidden = false;
     bool include_system = false;
+    /// Also scan the text of common document and source extensions up to
+    /// kMaxContentBytes. Names always match; contents are only read for files
+    /// whose path did not match.
+    bool search_contents = false;
     std::size_t max_results = 2000;
 };
+
+/// Largest file the optional content search reads, in bytes.
+constexpr std::uint64_t kMaxContentBytes = 1024U * 1024U;
 
 struct SearchResult {
     /// Matches with their path relative to the search root in `name`.
