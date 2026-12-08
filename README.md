@@ -10,7 +10,7 @@ A premium, lightweight file manager for Windows, built as a native C++23 applica
 
 Version **0.2.0** is a complete desktop file manager for daily use: it browses real folders and performs the everyday file operations — copy, cut, paste, rename, delete, new folder, drag and drop, tabs and split view — through the Windows shell engine. It never ships fabricated or placeholder data.
 
-The UI is English-only. Light and dark themes are complete, as is a system theme that follows the Windows app theme.
+The interface ships in English and Spanish, follows the Windows display language by default and can be switched from the appearance menu. Light and dark themes are complete, as is a system theme that follows the Windows app theme.
 
 <p align="center">
   <img src="screenshots/unforgettable-light.png" alt="Unforgettable, light theme" width="100%">
@@ -36,7 +36,7 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 - **Keyboard-first operation**, with range and multi-selection plus direct path editing.
 - **Marquee selection**: drag a rectangle over empty list space to select every row it touches, or hold `Ctrl` to add those rows to the current selection.
 - **Quick Look**: press `Space` on a selection to preview it without opening anything. Text files show their first lines, images decode at full quality, and other files use the Windows shell thumbnail. Works inside ZIP archives too: the entry is read through the shell stream, so nothing is extracted. Selecting several items shows their combined size. Close with `Space`, `Esc`, a click outside the card or the close button.
-- **Local settings** in `%LOCALAPPDATA%\Unforgettable\settings.ini`. Theme, sorting, last folder, open tabs, favorites, per-folder column widths and window geometry persist across restarts.
+- **Local settings** in `%LOCALAPPDATA%\Unforgettable\settings.ini`. Theme, language, sorting, last folder, open tabs, favorites, per-folder column widths and window geometry persist across restarts.
 - **No telemetry, no background services, no indexing, no elevation.** The app links only against Windows system libraries and the embedded Manrope font.
 
 ## Keyboard shortcuts
@@ -146,7 +146,7 @@ Pass `-Sign -CertificateThumbprint <SHA1>` (or set `UNFORGETTABLE_CERT_THUMBPRIN
 | --- | --- |
 | `src/core` | Path normalization and breadcrumbs, directory enumeration, immutable listings and sort indices, navigation history, settings, value formatting. No UI dependencies. |
 | `src/services` | `DirectoryLoader`: one background worker per tab, coalesced navigation requests, generation tokens and cancellation, asynchronous sorting. |
-| `src/platform/windows` | Drives, known folders, shell actions, ZIP namespace enumeration and extraction, file clipboard, OLE drag and drop, `IFileOperation` file management, task dialogs, system theme, process metrics, and English Win32/HRESULT error mapping. |
+| `src/platform/windows` | Drives, known folders, shell actions, ZIP namespace enumeration and extraction, file clipboard, OLE drag and drop, `IFileOperation` file management, task dialogs, system theme, process metrics, and localized Win32/HRESULT error mapping. |
 | `src/ui` | Direct2D/DirectWrite renderer, theme tokens, icons, custom title bar, tab strip, toolbar, sidebar, status bar, popup menus and the virtualized details view. |
 | `src/app` | Window creation, message loop, layout, commands and resource wiring. |
 
@@ -159,7 +159,7 @@ Design decisions worth knowing:
 - **Standards-based drag and drop.** Dragging publishes `CF_HDROP` through an `IDataObject` and `IDropSource`; dropping accepts the same format through an `IDropTarget`, so files move between Unforgettable and Explorer without a private protocol. The shell's `IDropTargetHelper` draws the native drag image over the app, and destinations are validated before any operation starts.
 - **One tab state, restored exactly.** Every tab keeps its own `DirectoryListing`, selected names, focused row and scroll offset. Names rather than indices are stored, so a refreshed tab reattaches the selection even if the sort order changed.
 - **One visual system.** Manrope is embedded at five static weights; color, spacing and type tokens live in `src/ui/theme`. Menus are drawn by the same renderer as the rest of the window, so light and dark themes stay consistent.
-- **Honest state.** Loading, empty and error states are distinct; errors use the actual Win32 code, mapped to stable English text. Buttons that appear are wired to real actions.
+- **Honest state.** Loading, empty and error states are distinct; errors use the actual Win32 code, mapped to stable text in the current interface language. Buttons that appear are wired to real actions.
 
 ### Project layout
 
@@ -190,7 +190,7 @@ These are measurements, not budgets. Enumeration and sorting stay off the UI thr
 
 ## Testing
 
-The native test executable covers path normalization, listing construction and sorting, directory enumeration, formatting, file-name validation, drop destination rules, settings round-trips, navigation history, preview classification and ZIP path detection. Run it with:
+The native test executable covers path normalization, listing construction and sorting, directory enumeration, formatting, file-name validation, drop destination rules, settings round-trips, navigation history, preview classification, ZIP path detection and localization lookup. Run it with:
 
 ```powershell
 ctest --preset release
@@ -202,7 +202,7 @@ or directly:
 .\build\release\bin\unforgettable-tests.exe
 ```
 
-The suite currently has **84 cases** and passes. GitHub Actions builds and runs it on x64 Debug, x64 Release and a native Windows 11 ARM64 runner, and produces the x64 installer, x64 portable archive and ARM64 portable archive as artifacts. UI behavior - window chrome, themes, menus, path editing, keyboard navigation, inline rename, batch rename, rename undo and redo, new folder, copy/cut/paste, Recycle Bin, permanent deletion, ZIP browsing and both extraction modes, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, Quick Look previews, tab creation, switching, session restoration and closing, split view, multiple windows, OneDrive browsing, and installer installation and uninstallation - was verified manually on a disposable folder. There is no automated UI test harness yet.
+The suite currently has **89 cases** and passes. GitHub Actions builds and runs it on x64 Debug, x64 Release and a native Windows 11 ARM64 runner, and produces the x64 installer, x64 portable archive and ARM64 portable archive as artifacts. UI behavior - window chrome, themes, menus, path editing, keyboard navigation, inline rename, batch rename, rename undo and redo, new folder, copy/cut/paste, Recycle Bin, permanent deletion, ZIP browsing and both extraction modes, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, Quick Look previews, tab creation, switching, session restoration and closing, split view, multiple windows, OneDrive browsing, the Spanish interface, and installer installation and uninstallation - was verified manually on a disposable folder. There is no automated UI test harness yet.
 
 ## Scope and limitations
 
@@ -214,7 +214,7 @@ Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of e
 - No search or indexing. Quick Look previews text and images, but the list uses shell icons rather than thumbnail tiles.
 - ZIP archives are browsable, previewable and extractable, but read-only: creating, editing, renaming or deleting entries, dragging files into or out of an archive, and browsing a ZIP inside another ZIP are later phases. Opening an archived file hands it to its default app.
 - Network shares and cloud placeholders go through the same Windows filesystem APIs as local folders: mapped drives appear in the sidebar, UNC paths work in the path bar, and opening a placeholder hydrates it through its provider. Credential and provider prompts are the Windows ones. Arrival and removal of removable media is not watched.
-- English-only interface. Windows error codes are mapped to English text rather than the system language.
+- English and Spanish are included; other Windows display languages fall back to English. Windows error codes are mapped to stable in-app text rather than `FormatMessage` output.
 - Windows open as independent processes with tabs. Settings are per user and shared between windows; secondary windows never replace the primary session or write the settings file. The app never requests elevation.
 - x64 Debug and Release and ARM64 Release are built and tested on GitHub Actions, including the unit suite on a native Windows 11 ARM64 runner.
 - A very long path is passed to Win32 with the `\\?\` prefix internally; behavior still depends on what the filesystem and Windows components accept.
