@@ -186,6 +186,7 @@ private:
     void show_context_menu(D2D1_POINT_2F anchor);
     void show_background_menu(Pane pane, D2D1_POINT_2F anchor);
     void show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F anchor);
+    void show_tab_menu(std::size_t index, D2D1_POINT_2F anchor);
     void show_network_menu(D2D1_POINT_2F anchor);
     void refresh_network_scan();
     bool drain_network_results();
@@ -276,6 +277,7 @@ private:
     std::vector<platform::DriveInfo> drives_;
     std::vector<platform::NetworkServer> network_servers_;
     std::vector<std::wstring> network_menu_paths_;
+    std::size_t tab_menu_index_ = 0;
     bool network_scan_running_ = true;
     platform::ProcessMetrics metrics_;
 

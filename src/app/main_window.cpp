@@ -94,6 +94,12 @@ constexpr int kCommandSidebarOpenTab = 2201;
 constexpr int kCommandSidebarFavorite = 2202;
 constexpr int kCommandSidebarUnfavorite = 2203;
 
+constexpr int kCommandTabClose = 2301;
+constexpr int kCommandTabCloseOthers = 2302;
+constexpr int kCommandTabCloseRight = 2303;
+constexpr int kCommandTabDuplicate = 2304;
+constexpr int kCommandTabNewWindow = 2305;
+
 constexpr int kCommandNetworkServerBase = 3000;
 constexpr int kCommandNetworkRefresh = 3900;
 
@@ -388,6 +394,9 @@ void MainWindow::initialize_callbacks() {
     tab_callbacks.select_tab = [this](std::size_t index) { activate_tab(index, true); };
     tab_callbacks.close_tab = [this](std::size_t index) { close_tab(index); };
     tab_callbacks.new_tab = [this] { create_new_tab(); };
+    tab_callbacks.context_menu = [this](std::size_t index, D2D1_POINT_2F anchor) {
+        show_tab_menu(index, anchor);
+    };
     tab_strip_.SetCallbacks(std::move(tab_callbacks));
 
     ui::Toolbar::Callbacks toolbar_callbacks;
@@ -2652,6 +2661,32 @@ void MainWindow::show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F ancho
     invalidate_all();
 }
 
+void MainWindow::show_tab_menu(std::size_t index, D2D1_POINT_2F anchor) {
+    using ui::Icon;
+    using ui::MenuItem;
+
+    if (index >= tabs_.size()) {
+        return;
+    }
+    tab_menu_index_ = index;
+    const bool has_others = tabs_.size() > 1;
+    const bool has_right = index + 1 < tabs_.size();
+    std::vector<MenuItem> items;
+    items.push_back({ kCommandTabClose, core::tr(L"Close tab"), L"Ctrl+W", Icon::Close, false,
+                      true, false, false, false });
+    items.push_back({ kCommandTabCloseOthers, core::tr(L"Close other tabs"), L"", Icon::None,
+                      false, has_others, false, false, false });
+    items.push_back({ kCommandTabCloseRight, core::tr(L"Close tabs to the right"), L"",
+                      Icon::None, false, has_right, false, false, false });
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ kCommandTabDuplicate, core::tr(L"Duplicate tab"), L"", Icon::Copy, false,
+                      true, false, false, false });
+    items.push_back({ kCommandTabNewWindow, core::tr(L"Open in new window"), L"", Icon::External,
+                      false, true, false, false, false });
+    popup_.Show(renderer_, std::move(items), anchor, false, tab_title(tabs_[index].path), L"");
+    invalidate_all();
+}
+
 void MainWindow::show_network_menu(D2D1_POINT_2F anchor) {
     using ui::Icon;
     using ui::MenuItem;
@@ -3134,6 +3169,51 @@ void MainWindow::handle_command(int command) {
     case kCommandSidebarUnfavorite:
         remove_favorite(sidebar_context_path_);
         break;
+    case kCommandTabClose:
+        close_tab(tab_menu_index_);
+        break;
+    case kCommandTabCloseOthers: {
+        if (tab_menu_index_ >= tabs_.size()) {
+            break;
+        }
+        std::size_t keep = tab_menu_index_;
+        for (std::size_t i = tabs_.size(); i-- > 0;) {
+            if (i == keep) {
+                continue;
+            }
+            close_tab(i);
+            if (i < keep) {
+                --keep;
+            }
+        }
+        if (keep < tabs_.size()) {
+            activate_tab(keep, false);
+        }
+        break;
+    }
+    case kCommandTabCloseRight: {
+        if (tab_menu_index_ >= tabs_.size()) {
+            break;
+        }
+        const std::size_t index = tab_menu_index_;
+        for (std::size_t i = tabs_.size(); i-- > index + 1;) {
+            close_tab(i);
+        }
+        if (index < tabs_.size()) {
+            activate_tab(index, false);
+        }
+        break;
+    }
+    case kCommandTabDuplicate:
+        if (tab_menu_index_ < tabs_.size()) {
+            open_in_new_tab(tabs_[tab_menu_index_].path);
+        }
+        break;
+    case kCommandTabNewWindow:
+        if (tab_menu_index_ < tabs_.size()) {
+            open_new_window(tabs_[tab_menu_index_].path);
+        }
+        break;
     default:
         break;
     }
@@ -3364,6 +3444,10 @@ void MainWindow::handle_middle_click(float x, float y) {
 void MainWindow::handle_right_click(float x, float y) {
     if (quick_look_.visible()) {
         close_quick_look();
+        return;
+    }
+    if (ui::contains(tab_strip_.bounds(), x, y) && tab_strip_.OnRightClick(x, y)) {
+        invalidate_all();
         return;
     }
     if (ui::contains(sidebar_.bounds(), x, y)) {

@@ -23,6 +23,7 @@ public:
         std::function<void(std::size_t)> select_tab;
         std::function<void(std::size_t)> close_tab;
         std::function<void()> new_tab;
+        std::function<void(std::size_t, D2D1_POINT_2F)> context_menu;
     };
 
     void SetCallbacks(Callbacks callbacks);
@@ -34,6 +35,7 @@ public:
     bool OnMouseDown(float x, float y);
     bool OnMouseUp(float x, float y);
     bool OnMiddleClick(float x, float y);
+    bool OnRightClick(float x, float y);
     bool OnMouseWheel(float delta);
     bool OnDoubleClick(float x, float y);
     void OnMouseLeave();

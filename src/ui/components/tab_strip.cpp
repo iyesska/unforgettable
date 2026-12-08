@@ -320,6 +320,20 @@ bool TabStrip::OnMiddleClick(float x, float y) {
     return true;
 }
 
+bool TabStrip::OnRightClick(float x, float y) {
+    const Hit hit = HitTest(x, y);
+    if (hit.part != Part::Tab) {
+        return false;
+    }
+    if (callbacks_.select_tab) {
+        callbacks_.select_tab(hit.index);
+    }
+    if (callbacks_.context_menu) {
+        callbacks_.context_menu(hit.index, D2D1::Point2F(x, y));
+    }
+    return true;
+}
+
 bool TabStrip::OnMouseWheel(float delta) {
     const float maximum = MaxScroll();
     if (maximum <= 0.0f) {
