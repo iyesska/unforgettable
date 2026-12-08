@@ -434,7 +434,10 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
                                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
                 } else {
                     draw_icon(renderer, entry.is_directory ? Icon::Folder : Icon::File, icon_rect,
-                              entry.is_directory ? theme.accent : theme.text_secondary, 1.2f);
+                              selected ? theme.selection_text
+                                       : (entry.is_directory ? theme.accent
+                                                             : theme.text_secondary),
+                              1.2f);
                 }
             }
 
@@ -446,14 +449,16 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
                     entry.name, D2D1::RectF(text_left, top, name_right, top + kRowHeight), 12.5f,
                     entry.is_directory ? DWRITE_FONT_WEIGHT_SEMI_BOLD
                                        : DWRITE_FONT_WEIGHT_MEDIUM,
-                    selected ? theme.text : (hovered ? theme.text : theme.text_secondary));
+                    selected ? theme.selection_text
+                             : (hovered ? theme.text : theme.text_secondary));
             }
 
             if (columns_[1].visible) {
                 renderer.draw_text(entry.type_label(),
                                    D2D1::RectF(columns_[1].rect.left, top,
                                                columns_[1].rect.right - 12.0f, top + kRowHeight),
-                                   11.5f, DWRITE_FONT_WEIGHT_REGULAR, theme.text_muted);
+                                   11.5f, DWRITE_FONT_WEIGHT_REGULAR,
+                                   selected ? theme.selection_text_secondary : theme.text_muted);
             }
 
             const std::wstring size_text =
@@ -461,14 +466,16 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
             renderer.draw_text(size_text,
                                D2D1::RectF(columns_[2].rect.left, top, columns_[2].rect.right - 12.0f,
                                            top + kRowHeight),
-                               11.5f, DWRITE_FONT_WEIGHT_REGULAR, theme.text_muted,
+                               11.5f, DWRITE_FONT_WEIGHT_REGULAR,
+                               selected ? theme.selection_text_secondary : theme.text_muted,
                                DWRITE_TEXT_ALIGNMENT_TRAILING);
 
             if (columns_[3].visible) {
                 renderer.draw_text(core::format_filetime(entry.last_write_ticks),
                                    D2D1::RectF(columns_[3].rect.left, top,
                                                columns_[3].rect.right - 6.0f, top + kRowHeight),
-                                   11.5f, DWRITE_FONT_WEIGHT_REGULAR, theme.text_muted);
+                                   11.5f, DWRITE_FONT_WEIGHT_REGULAR,
+                                   selected ? theme.selection_text_secondary : theme.text_muted);
             }
 
             if (renaming) {

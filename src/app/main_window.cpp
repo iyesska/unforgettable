@@ -1023,7 +1023,7 @@ bool MainWindow::use_light_theme() const {
 }
 
 void MainWindow::apply_theme() {
-    theme_ = ui::make_theme(use_light_theme());
+    theme_ = ui::make_theme(use_light_theme(), platform::system_uses_high_contrast());
     if (window_ != nullptr) {
         const BOOL dark = theme_.dark ? TRUE : FALSE;
         DwmSetWindowAttribute(window_, kDwmUseImmersiveDarkMode, &dark, sizeof(dark));
@@ -3803,19 +3803,20 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         invalidate_all();
         return 0;
 
-    case WM_SETTINGCHANGE:
-        if (settings_.theme == core::ThemeMode::System) {
-            if (lparam == 0 ||
-                wcscmp(reinterpret_cast<LPCWSTR>(lparam), L"ImmersiveColorSet") == 0) {
-                apply_theme();
-            }
-        }
-        return 0;
-
-    case WM_THEMECHANGED:
-        if (settings_.theme == core::ThemeMode::System) {
+    case WM_SETTINGCHANGE: {
+        const bool high_contrast_changed =
+            platform::system_uses_high_contrast() != theme_.high_contrast;
+        if (high_contrast_changed ||
+            (settings_.theme == core::ThemeMode::System &&
+             (lparam == 0 ||
+              wcscmp(reinterpret_cast<LPCWSTR>(lparam), L"ImmersiveColorSet") == 0))) {
             apply_theme();
         }
+        return 0;
+    }
+
+    case WM_THEMECHANGED:
+        apply_theme();
         return 0;
 
     case WM_TIMER:

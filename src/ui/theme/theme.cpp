@@ -1,8 +1,55 @@
 #include "ui/theme/theme.h"
 
-namespace uf::ui {
+#include <windows.h>
 
-Theme make_theme(bool use_light_theme) {
+namespace uf::ui {
+namespace {
+
+D2D1_COLOR_F system_color(int index, float alpha = 1.0f) {
+    const COLORREF value = GetSysColor(index);
+    return D2D1::ColorF(static_cast<float>(GetRValue(value)) / 255.0f,
+                        static_cast<float>(GetGValue(value)) / 255.0f,
+                        static_cast<float>(GetBValue(value)) / 255.0f, alpha);
+}
+
+Theme make_high_contrast_theme() {
+    Theme theme;
+    theme.high_contrast = true;
+    theme.window = system_color(COLOR_WINDOW);
+    theme.chrome = system_color(COLOR_WINDOW);
+    theme.content = system_color(COLOR_WINDOW);
+    theme.raised = system_color(COLOR_WINDOW);
+    theme.hover = system_color(COLOR_BTNFACE);
+    theme.active = system_color(COLOR_BTNFACE);
+    theme.border = system_color(COLOR_WINDOWFRAME);
+    theme.border_strong = system_color(COLOR_WINDOWFRAME);
+    theme.text = system_color(COLOR_WINDOWTEXT);
+    theme.text_secondary = system_color(COLOR_WINDOWTEXT);
+    theme.text_muted = system_color(COLOR_GRAYTEXT);
+    theme.accent = system_color(COLOR_HIGHLIGHT);
+    theme.accent_hover = system_color(COLOR_HIGHLIGHT);
+    theme.accent_soft = system_color(COLOR_BTNFACE);
+    theme.selection = system_color(COLOR_HIGHLIGHT);
+    theme.selection_text = system_color(COLOR_HIGHLIGHTTEXT);
+    theme.selection_text_secondary = system_color(COLOR_HIGHLIGHTTEXT);
+    theme.danger = system_color(COLOR_HIGHLIGHT);
+    theme.danger_hover = system_color(COLOR_HIGHLIGHT);
+    theme.on_danger = system_color(COLOR_HIGHLIGHTTEXT);
+    theme.scrollbar = system_color(COLOR_SCROLLBAR);
+    theme.scrollbar_hover = system_color(COLOR_HIGHLIGHT);
+    theme.shadow = D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f);
+    theme.warning = system_color(COLOR_WINDOWTEXT);
+    theme.dark = 0.299f * theme.window.r + 0.587f * theme.window.g + 0.114f * theme.window.b < 0.5f;
+    return theme;
+}
+
+} // namespace
+
+Theme make_theme(bool use_light_theme, bool high_contrast) {
+    if (high_contrast) {
+        return make_high_contrast_theme();
+    }
+
     Theme theme;
     theme.dark = !use_light_theme;
 
@@ -22,6 +69,8 @@ Theme make_theme(bool use_light_theme) {
         theme.accent_hover = rgb(0xA9A3FF);
         theme.accent_soft = rgb(0x242138);
         theme.selection = rgb(0x1E2131);
+        theme.selection_text = theme.text;
+        theme.selection_text_secondary = theme.text_muted;
         theme.danger = rgb(0xE5484D);
         theme.danger_hover = rgb(0xC93C40);
         theme.on_danger = rgb(0xFFFFFF);
@@ -45,6 +94,8 @@ Theme make_theme(bool use_light_theme) {
         theme.accent_hover = rgb(0x4A44C4);
         theme.accent_soft = rgb(0xEFEEFF);
         theme.selection = rgb(0xF0EFFF);
+        theme.selection_text = theme.text;
+        theme.selection_text_secondary = theme.text_muted;
         theme.danger = rgb(0xD63B3F);
         theme.danger_hover = rgb(0xB92E32);
         theme.on_danger = rgb(0xFFFFFF);

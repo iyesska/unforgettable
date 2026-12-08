@@ -10,7 +10,7 @@ A premium, lightweight file manager for Windows, built as a native C++23 applica
 
 Version **0.2.0** is a complete desktop file manager for daily use: it browses real folders and performs the everyday file operations — copy, cut, paste, rename, delete, new folder, drag and drop, tabs and split view — through the Windows shell engine. It never ships fabricated or placeholder data.
 
-The interface ships in English and Spanish, follows the Windows display language by default and can be switched from the appearance menu. Light and dark themes are complete, as is a system theme that follows the Windows app theme.
+The interface ships in English and Spanish, follows the Windows display language by default and can be switched from the appearance menu. Light and dark themes are complete, as is a system theme that follows the Windows app theme. Windows high-contrast mode replaces the palette with the current system colors, including selected-row text.
 
 <p align="center">
   <img src="screenshots/unforgettable-light.png" alt="Unforgettable, light theme" width="100%">
@@ -159,7 +159,7 @@ Design decisions worth knowing:
 - **Shell-native file operations.** The clipboard uses `CF_HDROP` plus the Preferred DropEffect format, so items copied here paste in Explorer and vice versa. Copy, move and delete run asynchronously through `IFileOperation` with a progress sink; the UI stays responsive and refreshes when the shell finishes. Permanent deletion always requires an explicit task-dialog confirmation.
 - **Standards-based drag and drop.** Dragging publishes `CF_HDROP` through an `IDataObject` and `IDropSource`; dropping accepts the same format through an `IDropTarget`, so files move between Unforgettable and Explorer without a private protocol. The shell's `IDropTargetHelper` draws the native drag image over the app, and destinations are validated before any operation starts.
 - **One tab state, restored exactly.** Every tab keeps its own `DirectoryListing`, selected names, focused row and scroll offset. Names rather than indices are stored, so a refreshed tab reattaches the selection even if the sort order changed.
-- **One visual system.** Manrope is embedded at five static weights; color, spacing and type tokens live in `src/ui/theme`. Menus are drawn by the same renderer as the rest of the window, so light and dark themes stay consistent.
+- **One visual system.** Manrope is embedded at five static weights; color, spacing and type tokens live in `src/ui/theme`. Menus are drawn by the same renderer as the rest of the window, so light, dark and system high-contrast palettes stay consistent.
 - **Honest state.** Loading, empty and error states are distinct; errors use the actual Win32 code, mapped to stable text in the current interface language. Buttons that appear are wired to real actions.
 
 ### Project layout

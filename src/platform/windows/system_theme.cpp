@@ -27,4 +27,13 @@ bool system_uses_light_theme() {
     return true;
 }
 
+bool system_uses_high_contrast() {
+    HIGHCONTRASTW settings{};
+    settings.cbSize = sizeof(settings);
+    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(settings), &settings, 0) == FALSE) {
+        return false;
+    }
+    return (settings.dwFlags & HCF_HIGHCONTRASTON) != 0;
+}
+
 } // namespace uf::platform

@@ -50,4 +50,4 @@ The product specification provided by iyesska. Real Windows filesystem data. Man
 
 ## Accessibility & Inclusion
 
-Keyboard operation is required for core navigation and file selection. High-DPI and system theme support are required. Full UI Automation exposure is a known gap of the custom-rendered prototype and must be addressed before a public release is called complete.
+Keyboard operation is required for core navigation and file selection. High-DPI, system theme and Windows high-contrast support are required. High-contrast mode maps every surface, text, accent and selection token to the current system colors. Full UI Automation exposure is a known gap of the custom-rendered prototype and must be addressed before a public release is called complete.
