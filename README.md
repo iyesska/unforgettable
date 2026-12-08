@@ -86,6 +86,7 @@ Drag files with the left mouse button. The default effect is a move inside one v
 ### Requirements
 
 - Windows 10 or Windows 11, x64 or ARM64
+- A portable ZIP or the per-user installer; neither requires administrator rights
 - Visual Studio 2022 Build Tools with the **Desktop development with C++** workload (MSVC 19.38 or newer)
 - CMake 3.25 or newer and Ninja. `scripts/build.ps1` locates the copies bundled with Visual Studio.
 - PowerShell 5.1 or newer
@@ -124,6 +125,19 @@ For ARM64, import `vcvarsarm64.bat` on an ARM64 host (or `vcvarsamd64_arm64.bat`
 ```
 
 An optional first argument sets the starting folder. Without one, the app restores the last folder from settings.
+
+### Package
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Configuration Release -Architecture x64 -Installer
+```
+
+The script rebuilds unless `-SkipBuild` is passed, stages the executable with the documentation and font license, and writes to `dist\`:
+
+- `Unforgettable-0.2.0-win-x64-portable.zip`, ready to extract and run.
+- `Unforgettable-0.2.0-win-x64-setup.exe` when Inno Setup 6 is installed. The installer is per user (`%LOCALAPPDATA%\Programs\Unforgettable`), requests no elevation, registers an uninstaller and adds Start Menu and optional desktop shortcuts.
+
+Pass `-Sign -CertificateThumbprint <SHA1>` (or set `UNFORGETTABLE_CERT_THUMBPRINT`) to Authenticode-sign the executable and installer with a certificate already present in the Windows certificate store. Without a certificate the packages are produced unsigned. CI builds both x64 packages and the ARM64 portable archive.
 
 ## Architecture
 
