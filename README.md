@@ -85,7 +85,7 @@ Drag files with the left mouse button. The default effect is a move inside one v
 
 ### Requirements
 
-- Windows 10 or Windows 11, x64
+- Windows 10 or Windows 11, x64 or ARM64
 - Visual Studio 2022 Build Tools with the **Desktop development with C++** workload (MSVC 19.38 or newer)
 - CMake 3.25 or newer and Ninja. `scripts/build.ps1` locates the copies bundled with Visual Studio.
 - PowerShell 5.1 or newer
@@ -96,13 +96,13 @@ Drag files with the left mouse button. The default effect is a move inside one v
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Release -Test
 ```
 
-The script imports the MSVC environment from `vcvars64.bat`, configures the `release` preset, builds and runs the test suite. The executable is written to:
+The script imports the MSVC environment, configures the matching preset, builds and runs the test suite. The executable is written to:
 
 ```
 build\release\bin\Unforgettable.exe
 ```
 
-Available configurations are `Debug`, `Release` and `RelWithDebInfo`. Add `-Clean` to recreate the build directory.
+Available configurations are `Debug`, `Release` and `RelWithDebInfo`. Add `-Clean` to recreate the build directory. Pass `-Architecture arm64` to build for ARM64: a native ARM64 host uses the native toolchain, while an x64 host cross-compiles with the ARM64 MSVC tools and writes to `build\arm64\release-arm64\bin`. ARM64 tests run only on an ARM64 host, so a cross-build reports a warning and skips them.
 
 ### Manual CMake
 
@@ -113,6 +113,8 @@ cmake --preset release
 cmake --build --preset release
 ctest --preset release
 ```
+
+For ARM64, import `vcvarsarm64.bat` on an ARM64 host (or `vcvarsamd64_arm64.bat` to cross-compile) and use the `release-arm64` presets.
 
 ### Run
 
