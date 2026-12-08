@@ -305,6 +305,10 @@ private:
     std::vector<std::wstring> drag_paths_;
     std::wstring drop_destination_;
     int drop_tab_index_ = -1;
+    std::wstring drop_folder_path_;
+    Pane drop_folder_pane_ = Pane::Primary;
+    std::wstring spring_open_path_;
+    Pane spring_open_pane_ = Pane::Primary;
 };
 
 } // namespace uf::app

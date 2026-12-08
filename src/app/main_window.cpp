@@ -37,12 +37,14 @@ constexpr UINT kMetricsTimerId = 2;
 constexpr UINT kStatusTimerId = 3;
 constexpr UINT kDropRefreshTimerId = 4;
 constexpr UINT kDrivesRefreshTimerId = 5;
+constexpr UINT kSpringOpenTimerId = 6;
 constexpr UINT kWatchTimerId = 5;
 constexpr UINT kSecondaryWatchTimerId = 6;
 constexpr UINT kCaretIntervalMs = 530;
 constexpr UINT kMetricsIntervalMs = 2000;
 constexpr UINT kStatusMessageMs = 3200;
 constexpr UINT kDropRefreshDelayMs = 700;
+constexpr UINT kSpringOpenDelayMs = 800;
 constexpr UINT kWatchDebounceMs = 350;
 constexpr float kPaneHeaderHeight = 34.0f;
 constexpr float kPaneMinWidth = 260.0f;
@@ -571,6 +573,7 @@ void MainWindow::initialize_drag_drop() {
 std::wstring MainWindow::drop_target_at(POINT screen) {
     const int previous_tab = drop_tab_index_;
     drop_tab_index_ = -1;
+    drop_folder_path_.clear();
     if (window_ == nullptr || current_path_.empty()) {
         if (previous_tab != -1) {
             tab_strip_.SetDropIndex(-1);
@@ -588,6 +591,8 @@ std::wstring MainWindow::drop_target_at(POINT screen) {
                                               static_cast<float>(client.y) / scale);
 
     std::wstring target;
+    std::wstring folder_candidate;
+    Pane folder_pane = Pane::Primary;
     if (ui::contains(tab_strip_.bounds(), point.x, point.y)) {
         const int index = tab_strip_.TabIndexAt(point.x, point.y);
         if (index >= 0 && static_cast<std::size_t>(index) < tabs_.size()) {
@@ -598,8 +603,18 @@ std::wstring MainWindow::drop_target_at(POINT screen) {
         target = sidebar_.PathAt(point.x, point.y);
     } else if (ui::contains(file_list_.bounds(), point.x, point.y)) {
         target = file_list_.DropDestinationAt(point.x, point.y);
+        const core::FileEntry* entry = file_list_.EntryAt(point.x, point.y);
+        if (entry != nullptr && entry->is_directory) {
+            folder_candidate = target;
+            folder_pane = Pane::Primary;
+        }
     } else if (split_visible_ && ui::contains(secondary_list_.bounds(), point.x, point.y)) {
         target = secondary_list_.DropDestinationAt(point.x, point.y);
+        const core::FileEntry* entry = secondary_list_.EntryAt(point.x, point.y);
+        if (entry != nullptr && entry->is_directory) {
+            folder_candidate = target;
+            folder_pane = Pane::Secondary;
+        }
     }
     if (drop_tab_index_ != previous_tab) {
         tab_strip_.SetDropIndex(drop_tab_index_);
@@ -608,6 +623,8 @@ std::wstring MainWindow::drop_target_at(POINT screen) {
     if (!target.empty() && platform::locate_archive(target).valid()) {
         return {};
     }
+    drop_folder_path_ = folder_candidate;
+    drop_folder_pane_ = folder_pane;
     return target;
 }
 
@@ -620,6 +637,15 @@ void MainWindow::on_drop_hover(const std::wstring& destination) {
     sidebar_.SetDropPath(drop_destination_);
     file_list_.SetDropDestination(drop_destination_);
     secondary_list_.SetDropDestination(drop_destination_);
+    if (window_ != nullptr) {
+        KillTimer(window_, kSpringOpenTimerId);
+    }
+    spring_open_path_.clear();
+    if (!destination.empty() && destination == drop_folder_path_) {
+        spring_open_path_ = destination;
+        spring_open_pane_ = drop_folder_pane_;
+        SetTimer(window_, kSpringOpenTimerId, kSpringOpenDelayMs, nullptr);
+    }
     invalidate_all();
 }
 
@@ -628,6 +654,9 @@ void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
     const int dropped_tab = drop_tab_index_;
     drop_tab_index_ = -1;
     drop_destination_.clear();
+    drop_folder_path_.clear();
+    spring_open_path_.clear();
+    KillTimer(window_, kSpringOpenTimerId);
     tab_strip_.SetDropIndex(-1);
     sidebar_.SetDropPath({});
     file_list_.SetDropDestination({});
@@ -3998,6 +4027,18 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             drives_ = platform::enumerate_drives();
             initialize_sidebar();
             invalidate_all();
+        } else if (wparam == kSpringOpenTimerId) {
+            KillTimer(window_, kSpringOpenTimerId);
+            const std::wstring path = std::move(spring_open_path_);
+            spring_open_path_.clear();
+            if (!path.empty() && path == drop_destination_) {
+                if (spring_open_pane_ == Pane::Secondary && split_visible_) {
+                    navigate_secondary_to(path, true);
+                } else {
+                    navigate_primary_to(path, true);
+                }
+                invalidate_all();
+            }
         } else if (wparam == kWatchTimerId) {
             KillTimer(window_, kWatchTimerId);
             if (initialized_ && !current_path_.empty()) {
@@ -4341,6 +4382,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         KillTimer(window_, kStatusTimerId);
         KillTimer(window_, kDropRefreshTimerId);
         KillTimer(window_, kDrivesRefreshTimerId);
+        KillTimer(window_, kSpringOpenTimerId);
         KillTimer(window_, kWatchTimerId);
         KillTimer(window_, kSecondaryWatchTimerId);
         if (watcher_) {
