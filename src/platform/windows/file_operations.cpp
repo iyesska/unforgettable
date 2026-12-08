@@ -440,7 +440,8 @@ HRESULT run_archive_copy(ArchiveCopyRequest request) {
     HRESULT result =
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     if (SUCCEEDED(result)) {
-        result = copy_into_archive(request.folder, request.paths);
+        std::wstring error;
+        result = archive_paste_items(request.folder, request.paths, error);
         CoUninitialize();
     }
 
@@ -449,108 +450,9 @@ HRESULT run_archive_copy(ArchiveCopyRequest request) {
     return result;
 }
 
-bool same_file_name(std::wstring_view left, std::wstring_view right) {
-    if (left.size() != right.size()) {
-        return false;
-    }
-    return CompareStringOrdinal(left.data(), static_cast<int>(left.size()), right.data(),
-                                static_cast<int>(right.size()), TRUE) == CSTR_EQUAL;
-}
-
-std::wstring make_rename_temp_directory(UINT_PTR operation_id) {
-    std::error_code code;
-    std::filesystem::path directory = std::filesystem::temp_directory_path(code);
-    if (code) {
-        return {};
-    }
-    directory /= L"Unforgettable";
-    directory /= L"rename-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
-                 std::to_wstring(operation_id);
-    std::filesystem::create_directories(directory, code);
-    if (code) {
-        return {};
-    }
-    return directory.wstring();
-}
-
-HRESULT rename_archive_sync(HWND owner, const std::wstring& virtual_path,
-                            const std::wstring& new_name, UINT_PTR operation_id) {
-    const ArchiveLocation location = locate_archive(virtual_path);
-    const std::wstring parent = core::parent_path(virtual_path);
-    const std::wstring old_name = core::file_name(virtual_path);
-    if (!location.valid() || location.internal.empty() || parent.empty() || old_name.empty()) {
-        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
-    }
-    if (is_nested_archive_path(virtual_path)) {
-        return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
-    }
-
-    std::vector<core::FileEntry> entries;
-    std::wstring enumerate_error;
-    if (!enumerate_archive(parent, entries, enumerate_error)) {
-        return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
-    }
-
-    bool old_found = false;
-    for (const core::FileEntry& entry : entries) {
-        if (same_file_name(entry.name, old_name)) {
-            old_found = true;
-        } else if (same_file_name(entry.name, new_name)) {
-            return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
-        }
-    }
-    if (!old_found) {
-        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
-    }
-    if (old_name == new_name) {
-        return S_OK;
-    }
-
-    const std::wstring temp_directory = make_rename_temp_directory(operation_id);
-    if (temp_directory.empty()) {
-        return HRESULT_FROM_WIN32(ERROR_CANNOT_MAKE);
-    }
-
-    HRESULT result = S_OK;
-    {
-        // Release the shell item before the archive is replaced.
-        ComPtr<IShellItem> source;
-        result = SHCreateItemFromParsingName(virtual_path.c_str(), nullptr,
-                                            IID_PPV_ARGS(source.GetAddressOf()));
-        if (SUCCEEDED(result)) {
-            std::vector<ComPtr<IShellItem>> items;
-            items.push_back(source);
-            result = copy_shell_items(owner, items, temp_directory);
-        }
-    }
-
-    const std::wstring extracted = core::join_path(temp_directory, old_name);
-    const std::wstring renamed = core::join_path(temp_directory, new_name);
-    if (SUCCEEDED(result)) {
-        if (MoveFileExW(core::to_extended_path(extracted).c_str(),
-                        core::to_extended_path(renamed).c_str(),
-                        MOVEFILE_WRITE_THROUGH) == FALSE) {
-            result = HRESULT_FROM_WIN32(GetLastError());
-        }
-    }
-
-    bool copied = false;
-    if (SUCCEEDED(result)) {
-        result = copy_into_archive(parent, { renamed });
-        copied = SUCCEEDED(result);
-    }
-    if (SUCCEEDED(result)) {
-        result = remove_zip_entries(location.archive, { location.internal });
-        if (FAILED(result) && copied) {
-            const std::wstring replacement =
-                core::join_path(core::parent_path(location.internal), new_name);
-            remove_zip_entries(location.archive, { replacement });
-        }
-    }
-
-    std::error_code code;
-    std::filesystem::remove_all(temp_directory, code);
-    return result;
+HRESULT rename_archive_sync(const std::wstring& virtual_path, const std::wstring& new_name,
+                            std::wstring& error) {
+    return archive_rename_item(virtual_path, new_name, error);
 }
 
 struct ArchiveRenameRequest {
@@ -564,8 +466,8 @@ HRESULT run_archive_rename(ArchiveRenameRequest request) {
     HRESULT result =
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     if (SUCCEEDED(result)) {
-        result = rename_archive_sync(request.owner, request.path, request.new_name,
-                                     request.operation_id);
+        std::wstring error;
+        result = rename_archive_sync(request.path, request.new_name, error);
         CoUninitialize();
     }
 
@@ -581,38 +483,8 @@ struct ArchiveDeleteRequest {
 };
 
 HRESULT delete_archive_sync(const std::vector<std::wstring>& paths) {
-    struct Group {
-        std::wstring archive;
-        std::vector<std::wstring> names;
-    };
-    std::vector<Group> groups;
-    for (const std::wstring& path : paths) {
-        const ArchiveLocation location = locate_archive(path);
-        if (!location.valid() || location.internal.empty()) {
-            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
-        }
-        if (is_nested_archive_path(path)) {
-            return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
-        }
-        const auto found =
-            std::find_if(groups.begin(), groups.end(), [&](const Group& group) {
-                return core::paths_equal(group.archive, location.archive);
-            });
-        if (found == groups.end()) {
-            groups.push_back({ location.archive, { location.internal } });
-        } else {
-            found->names.push_back(location.internal);
-        }
-    }
-
-    HRESULT result = S_OK;
-    for (const Group& group : groups) {
-        result = remove_zip_entries(group.archive, group.names);
-        if (FAILED(result)) {
-            break;
-        }
-    }
-    return result;
+    std::wstring error;
+    return archive_delete_items(paths, error);
 }
 
 HRESULT run_archive_delete(ArchiveDeleteRequest request) {
@@ -627,12 +499,6 @@ bool delete_archive_entries(HWND owner, const std::vector<std::wstring>& paths,
     if (paths.empty()) {
         error = core::tr(L"There are no items to process.");
         return false;
-    }
-    for (const std::wstring& path : paths) {
-        if (is_nested_archive_path(path)) {
-            error = core::tr(L"This action isn't supported inside a nested archive.");
-            return false;
-        }
     }
 
     ArchiveDeleteRequest request;
@@ -663,10 +529,6 @@ bool paste_into_archive(HWND owner, const std::wstring& virtual_folder,
         error = core::tr(L"There are no items to process.");
         return false;
     }
-    if (is_nested_archive_path(virtual_folder)) {
-        error = core::tr(L"This action isn't supported inside a nested archive.");
-        return false;
-    }
 
     ArchiveCopyRequest request;
     request.owner = owner;
@@ -689,10 +551,6 @@ bool rename_archive_entry(HWND owner, const std::wstring& virtual_path,
                           std::wstring& error) {
     if (virtual_path.empty() || new_name.empty()) {
         error = core::tr(L"The item could not be renamed.");
-        return false;
-    }
-    if (is_nested_archive_path(virtual_path)) {
-        error = core::tr(L"This action isn't supported inside a nested archive.");
         return false;
     }
     const core::FileNameError name_error = core::validate_file_name(new_name);

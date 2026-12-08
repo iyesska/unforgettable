@@ -3,6 +3,7 @@
 #include "core/filesystem/path_utils.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <climits>
 #include <cstddef>
@@ -206,19 +207,36 @@ std::vector<std::wstring> decode_zip_names(const std::uint8_t* bytes, std::size_
     return names;
 }
 
+struct Zip64Positions {
+    /// Offsets inside the central record of the 64-bit replacement values.
+    std::size_t uncompressed = SIZE_MAX;
+    std::size_t compressed = SIZE_MAX;
+    std::size_t offset = SIZE_MAX;
+};
+
 struct ZipEntry {
     std::vector<std::uint8_t> record;
     std::uint64_t local_offset = 0;
-    /// Offset inside `record` of the 64-bit local offset when the central
-    /// directory stores it in a ZIP64 extra field; SIZE_MAX otherwise.
-    std::size_t zip64_local_offset_position = SIZE_MAX;
+    Zip64Positions zip64;
     std::vector<std::wstring> names;
+    /// When set, the entry data is replaced by this file and stored uncompressed.
+    std::wstring replacement_path;
+    std::uint64_t replacement_size = 0;
+    std::uint32_t replacement_crc = 0;
+    /// When set, the local and central names are replaced by these UTF-8 bytes.
+    std::vector<std::uint8_t> renamed_name;
     bool keep = true;
 };
 
-bool read_zip64_local_offset(const std::uint8_t* record, std::size_t extra_offset,
-                             std::size_t extra_size, std::uint64_t& offset,
-                             std::size_t& offset_position) {
+bool find_zip64_positions(const std::uint8_t* record, std::size_t extra_offset,
+                          std::size_t extra_size, Zip64Positions& positions) {
+    const bool need_uncompressed = read_u32(record + 24) == 0xFFFFFFFFU;
+    const bool need_compressed = read_u32(record + 20) == 0xFFFFFFFFU;
+    const bool need_offset = read_u32(record + 42) == 0xFFFFFFFFU;
+    if (!need_uncompressed && !need_compressed && !need_offset) {
+        return true;
+    }
+
     std::size_t position = extra_offset;
     std::size_t remaining = extra_size;
     while (remaining >= 4) {
@@ -230,26 +248,26 @@ bool read_zip64_local_offset(const std::uint8_t* record, std::size_t extra_offse
         if (identifier == 0x0001) {
             std::size_t payload = position + 4;
             const std::size_t end = payload + size;
-            if (read_u32(record + 24) == 0xFFFFFFFFU) {
+            if (need_uncompressed) {
                 if (payload + 8 > end) {
                     return false;
                 }
+                positions.uncompressed = payload;
                 payload += 8;
             }
-            if (read_u32(record + 20) == 0xFFFFFFFFU) {
+            if (need_compressed) {
                 if (payload + 8 > end) {
                     return false;
                 }
+                positions.compressed = payload;
                 payload += 8;
             }
-            if (read_u32(record + 42) != 0xFFFFFFFFU) {
-                return false;
+            if (need_offset) {
+                if (payload + 8 > end) {
+                    return false;
+                }
+                positions.offset = payload;
             }
-            if (payload + 8 > end) {
-                return false;
-            }
-            offset = read_u64(record + payload);
-            offset_position = payload;
             return true;
         }
         position += static_cast<std::size_t>(size) + 4;
@@ -298,6 +316,173 @@ HRESULT copy_range(HANDLE source, HANDLE destination, std::uint64_t offset, std:
         offset += chunk;
         length -= chunk;
     }
+    return S_OK;
+}
+
+std::uint32_t crc32_bytes(const std::uint8_t* data, std::size_t size, std::uint32_t seed) {
+    static const std::array<std::uint32_t, 256> table = [] {
+        std::array<std::uint32_t, 256> values{};
+        for (std::uint32_t index = 0; index < 256; ++index) {
+            std::uint32_t value = index;
+            for (int bit = 0; bit < 8; ++bit) {
+                value = (value >> 1) ^ (0xEDB88320U & (0U - (value & 1U)));
+            }
+            values[index] = value;
+        }
+        return values;
+    }();
+
+    std::uint32_t crc = seed;
+    for (std::size_t index = 0; index < size; ++index) {
+        crc = (crc >> 8) ^ table[(crc ^ data[index]) & 0xFFU];
+    }
+    return crc;
+}
+
+bool crc32_file(const std::wstring& path, std::uint64_t& size, std::uint32_t& crc) {
+    ScopedHandle file(CreateFileW(core::to_extended_path(path).c_str(), GENERIC_READ,
+                                  FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!file.valid()) {
+        return false;
+    }
+    LARGE_INTEGER length{};
+    if (GetFileSizeEx(file.get(), &length) == FALSE || length.QuadPart < 0) {
+        return false;
+    }
+    size = static_cast<std::uint64_t>(length.QuadPart);
+    std::vector<std::uint8_t> buffer(kCopyChunk);
+    std::uint32_t value = 0xFFFFFFFFU;
+    std::uint64_t offset = 0;
+    while (offset < size) {
+        const std::size_t chunk = static_cast<std::size_t>(
+            std::min<std::uint64_t>(size - offset, buffer.size()));
+        if (!read_exact(file.get(), offset, buffer.data(), chunk)) {
+            return false;
+        }
+        value = crc32_bytes(buffer.data(), chunk, value);
+        offset += chunk;
+    }
+    crc = value ^ 0xFFFFFFFFU;
+    return true;
+}
+
+std::vector<std::uint8_t> utf8_bytes(const std::wstring& text) {
+    if (text.empty() || text.size() > static_cast<std::size_t>(INT_MAX)) {
+        return {};
+    }
+    const int length = WideCharToMultiByte(CP_UTF8, 0, text.data(),
+                                           static_cast<int>(text.size()), nullptr, 0,
+                                           nullptr, nullptr);
+    if (length <= 0) {
+        return {};
+    }
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
+    if (WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                            reinterpret_cast<char*>(bytes.data()), length, nullptr,
+                            nullptr) != length) {
+        return {};
+    }
+    return bytes;
+}
+
+HRESULT write_replacement_entry(HANDLE source, HANDLE destination, const ZipEntry& entry,
+                                std::uint64_t end, std::uint64_t& written) {
+    if (entry.replacement_size > 0xFFFFFFFFULL ||
+        entry.replacement_path.empty()) {
+        return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+    }
+    std::uint8_t local[30];
+    if (!read_exact(source, entry.local_offset, local, sizeof(local)) ||
+        read_u32(local) != kLocalHeaderSignature) {
+        return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+    }
+    const std::uint16_t name_size = read_u16(local + 26);
+    const std::uint16_t extra_size = read_u16(local + 28);
+    const std::uint64_t data_start = entry.local_offset + 30 + name_size + extra_size;
+    if (data_start > end) {
+        return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+    }
+    std::vector<std::uint8_t> name(name_size);
+    if (name_size > 0 &&
+        !read_exact(source, entry.local_offset + 30, name.data(), name.size())) {
+        return HRESULT_FROM_WIN32(ERROR_READ_FAULT);
+    }
+
+    write_u16(local + 6, static_cast<std::uint16_t>(read_u16(local + 6) & ~0x0008U));
+    write_u16(local + 8, 0);
+    write_u32(local + 14, entry.replacement_crc);
+    write_u32(local + 18, static_cast<std::uint32_t>(entry.replacement_size));
+    write_u32(local + 22, static_cast<std::uint32_t>(entry.replacement_size));
+    write_u16(local + 28, 0);
+    if (!write_exact(destination, local, sizeof(local)) ||
+        (!name.empty() && !write_exact(destination, name.data(), name.size()))) {
+        const DWORD error = GetLastError();
+        return HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : error);
+    }
+
+    ScopedHandle replacement(CreateFileW(core::to_extended_path(entry.replacement_path).c_str(),
+                                         GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                         FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!replacement.valid()) {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+    std::vector<std::uint8_t> buffer(kCopyChunk);
+    std::uint64_t offset = 0;
+    while (offset < entry.replacement_size) {
+        const std::size_t chunk = static_cast<std::size_t>(
+            std::min<std::uint64_t>(entry.replacement_size - offset, buffer.size()));
+        if (!read_exact(replacement.get(), offset, buffer.data(), chunk)) {
+            return HRESULT_FROM_WIN32(ERROR_READ_FAULT);
+        }
+        if (!write_exact(destination, buffer.data(), chunk)) {
+            const DWORD error = GetLastError();
+            return HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : error);
+        }
+        offset += chunk;
+    }
+    written = 30U + name_size + entry.replacement_size;
+    return S_OK;
+}
+
+HRESULT write_renamed_entry(HANDLE source, HANDLE destination, const ZipEntry& entry,
+                            std::uint64_t end, std::vector<std::uint8_t>& buffer,
+                            std::uint64_t& written) {
+    if (entry.renamed_name.empty() || entry.renamed_name.size() > 0xFFFFU) {
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    }
+    std::uint8_t local[30];
+    if (!read_exact(source, entry.local_offset, local, sizeof(local)) ||
+        read_u32(local) != kLocalHeaderSignature) {
+        return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+    }
+    const std::uint16_t name_size = read_u16(local + 26);
+    const std::uint16_t extra_size = read_u16(local + 28);
+    const std::uint64_t data_start = entry.local_offset + 30 + name_size + extra_size;
+    if (data_start > end) {
+        return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+    }
+    std::vector<std::uint8_t> extra(extra_size);
+    if (extra_size > 0 &&
+        !read_exact(source, entry.local_offset + 30 + name_size, extra.data(),
+                    extra.size())) {
+        return HRESULT_FROM_WIN32(ERROR_READ_FAULT);
+    }
+
+    write_u16(local + 6, static_cast<std::uint16_t>(read_u16(local + 6) | 0x0800U));
+    write_u16(local + 26, static_cast<std::uint16_t>(entry.renamed_name.size()));
+    if (!write_exact(destination, local, sizeof(local)) ||
+        !write_exact(destination, entry.renamed_name.data(), entry.renamed_name.size()) ||
+        (!extra.empty() && !write_exact(destination, extra.data(), extra.size()))) {
+        const DWORD error = GetLastError();
+        return HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : error);
+    }
+    const HRESULT result =
+        copy_range(source, destination, data_start, end - data_start, buffer);
+    if (FAILED(result)) {
+        return result;
+    }
+    written = 30U + entry.renamed_name.size() + extra_size + (end - data_start);
     return S_OK;
 }
 
@@ -431,9 +616,16 @@ HRESULT rewrite_archive(const std::wstring& archive_path, HANDLE source,
                                            entry.local_offset);
         const std::uint64_t end = next == all_offsets.end() ? cd_offset : *next;
         new_offsets.emplace(entry.local_offset, position);
-        result = copy_range(source, temp.get(), entry.local_offset, end - entry.local_offset,
-                            copy_buffer);
-        position += end - entry.local_offset;
+        std::uint64_t written = 0;
+        if (!entry.replacement_path.empty()) {
+            result = write_replacement_entry(source, temp.get(), entry, end, written);
+        } else if (!entry.renamed_name.empty()) {
+            result = write_renamed_entry(source, temp.get(), entry, end, copy_buffer, written);
+        } else {
+            written = end - entry.local_offset;
+            result = copy_range(source, temp.get(), entry.local_offset, written, copy_buffer);
+        }
+        position += written;
     }
 
     const std::uint64_t new_cd_offset = position;
@@ -446,8 +638,61 @@ HRESULT rewrite_archive(const std::wstring& archive_path, HANDLE source,
                 break;
             }
             std::vector<std::uint8_t> record = entry.record;
-            if (entry.zip64_local_offset_position != SIZE_MAX) {
-                write_u64(record.data() + entry.zip64_local_offset_position, found->second);
+            Zip64Positions zip64 = entry.zip64;
+            if (!entry.renamed_name.empty()) {
+                const std::size_t old_name_size = read_u16(record.data() + 28);
+                const std::size_t extra_size = read_u16(record.data() + 30);
+                const std::size_t entry_comment_size = read_u16(record.data() + 32);
+                if (kCentralFixedSize + old_name_size + extra_size + entry_comment_size >
+                    record.size()) {
+                    result = HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+                    break;
+                }
+                std::vector<std::uint8_t> rebuilt(record.begin(),
+                                                  record.begin() + kCentralFixedSize);
+                rebuilt.insert(rebuilt.end(), entry.renamed_name.begin(),
+                               entry.renamed_name.end());
+                rebuilt.insert(
+                    rebuilt.end(),
+                    record.begin() + static_cast<std::ptrdiff_t>(
+                                        kCentralFixedSize + old_name_size),
+                    record.begin() + static_cast<std::ptrdiff_t>(
+                                        kCentralFixedSize + old_name_size + extra_size +
+                                        entry_comment_size));
+                write_u16(rebuilt.data() + 8,
+                          static_cast<std::uint16_t>(read_u16(rebuilt.data() + 8) | 0x0800U));
+                write_u16(rebuilt.data() + 28,
+                          static_cast<std::uint16_t>(entry.renamed_name.size()));
+                record = std::move(rebuilt);
+                zip64 = {};
+                if (!find_zip64_positions(
+                        record.data(),
+                        kCentralFixedSize + entry.renamed_name.size(),
+                        read_u16(record.data() + 30), zip64)) {
+                    result = HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+                    break;
+                }
+            }
+            if (!entry.replacement_path.empty()) {
+                write_u16(record.data() + 8,
+                          static_cast<std::uint16_t>(read_u16(record.data() + 8) & ~0x0008U));
+                write_u16(record.data() + 10, 0);
+                write_u32(record.data() + 16, entry.replacement_crc);
+                if (zip64.uncompressed != SIZE_MAX) {
+                    write_u64(record.data() + zip64.uncompressed, entry.replacement_size);
+                } else {
+                    write_u32(record.data() + 24,
+                              static_cast<std::uint32_t>(entry.replacement_size));
+                }
+                if (zip64.compressed != SIZE_MAX) {
+                    write_u64(record.data() + zip64.compressed, entry.replacement_size);
+                } else {
+                    write_u32(record.data() + 20,
+                              static_cast<std::uint32_t>(entry.replacement_size));
+                }
+            }
+            if (zip64.offset != SIZE_MAX) {
+                write_u64(record.data() + zip64.offset, found->second);
             } else if (found->second <= 0xFFFFFFFFULL) {
                 write_u32(record.data() + 42, static_cast<std::uint32_t>(found->second));
             } else {
@@ -578,22 +823,14 @@ HRESULT rewrite_archive(const std::wstring& archive_path, HANDLE source,
     return result;
 }
 
-} // namespace
+struct RewriteSource {
+    ScopedHandle file;
+    std::uint64_t cd_offset = 0;
+    std::vector<ZipEntry> entries;
+    std::vector<std::uint8_t> comment;
+};
 
-HRESULT remove_zip_entries(const std::wstring& archive_path,
-                           const std::vector<std::wstring>& names) {
-    std::vector<std::wstring> targets;
-    targets.reserve(names.size());
-    for (const std::wstring& name : names) {
-        std::wstring normalized = normalize_name(name);
-        if (!normalized.empty()) {
-            targets.push_back(std::move(normalized));
-        }
-    }
-    if (archive_path.empty() || targets.empty()) {
-        return E_INVALIDARG;
-    }
-
+HRESULT open_rewrite_source(const std::wstring& archive_path, RewriteSource& result) {
     const std::wstring extended_archive = core::to_extended_path(archive_path);
     const DWORD attributes = GetFileAttributesW(extended_archive.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES) {
@@ -748,15 +985,17 @@ HRESULT remove_zip_entries(const std::wstring& archive_path,
         ZipEntry entry;
         entry.record.assign(central.begin() + static_cast<std::ptrdiff_t>(position),
                             central.begin() + static_cast<std::ptrdiff_t>(position + record_size));
-        if (read_u32(central.data() + position + 42) == 0xFFFFFFFFU) {
-            if (!read_zip64_local_offset(central.data() + position,
-                                         kCentralFixedSize + name_size, extra_size,
-                                         entry.local_offset,
-                                         entry.zip64_local_offset_position)) {
-                return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
-            }
-        } else {
+        if (!find_zip64_positions(central.data() + position,
+                                  kCentralFixedSize + name_size, extra_size, entry.zip64)) {
+            return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+        }
+        if (entry.zip64.offset != SIZE_MAX) {
+            entry.local_offset =
+                read_u64(central.data() + position + entry.zip64.offset);
+        } else if (read_u32(central.data() + position + 42) != 0xFFFFFFFFU) {
             entry.local_offset = read_u32(central.data() + position + 42);
+        } else {
+            return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
         }
         entry.names = decode_zip_names(central.data() + position + kCentralFixedSize, name_size,
                                        read_u16(central.data() + position + 8));
@@ -775,8 +1014,39 @@ HRESULT remove_zip_entries(const std::wstring& archive_path,
         return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
     }
 
+    result.file = std::move(source);
+    result.cd_offset = cd_offset;
+    result.entries = std::move(entries);
+    result.comment.assign(
+        tail.begin() + static_cast<std::ptrdiff_t>(eocd_position + kEndFixedSize),
+        tail.begin() + static_cast<std::ptrdiff_t>(eocd_position + kEndFixedSize + comment_size));
+    return S_OK;
+}
+
+} // namespace
+
+HRESULT remove_zip_entries(const std::wstring& archive_path,
+                           const std::vector<std::wstring>& names) {
+    std::vector<std::wstring> targets;
+    targets.reserve(names.size());
+    for (const std::wstring& name : names) {
+        std::wstring normalized = normalize_name(name);
+        if (!normalized.empty()) {
+            targets.push_back(std::move(normalized));
+        }
+    }
+    if (archive_path.empty() || targets.empty()) {
+        return E_INVALIDARG;
+    }
+
+    RewriteSource source;
+    const HRESULT opened = open_rewrite_source(archive_path, source);
+    if (FAILED(opened)) {
+        return opened;
+    }
+
     bool removed_any = false;
-    for (ZipEntry& entry : entries) {
+    for (ZipEntry& entry : source.entries) {
         bool matches = false;
         for (const std::wstring& name : entry.names) {
             const std::wstring normalized = normalize_name(name);
@@ -799,10 +1069,120 @@ HRESULT remove_zip_entries(const std::wstring& archive_path,
         return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
     }
 
-    const std::vector<std::uint8_t> comment(
-        tail.begin() + static_cast<std::ptrdiff_t>(eocd_position + kEndFixedSize),
-        tail.begin() + static_cast<std::ptrdiff_t>(eocd_position + kEndFixedSize + comment_size));
-    return rewrite_archive(archive_path, source.get(), entries, cd_offset, comment);
+    return rewrite_archive(archive_path, source.file.get(), source.entries, source.cd_offset,
+                           source.comment);
+}
+
+HRESULT replace_zip_entry(const std::wstring& archive_path, const std::wstring& name,
+                          const std::wstring& source_file) {
+    const std::wstring target = normalize_name(name);
+    if (archive_path.empty() || target.empty() || source_file.empty()) {
+        return E_INVALIDARG;
+    }
+
+    RewriteSource source;
+    const HRESULT opened = open_rewrite_source(archive_path, source);
+    if (FAILED(opened)) {
+        return opened;
+    }
+
+    std::uint64_t replacement_size = 0;
+    std::uint32_t replacement_crc = 0;
+    if (!crc32_file(source_file, replacement_size, replacement_crc)) {
+        const DWORD error = GetLastError();
+        return HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_READ_FAULT : error);
+    }
+    if (replacement_size > 0xFFFFFFFFULL) {
+        return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+    }
+
+    bool matched = false;
+    for (ZipEntry& entry : source.entries) {
+        for (const std::wstring& entry_name : entry.names) {
+            if (same_name(normalize_name(entry_name), target)) {
+                entry.replacement_path = source_file;
+                entry.replacement_size = replacement_size;
+                entry.replacement_crc = replacement_crc;
+                matched = true;
+                break;
+            }
+        }
+        if (matched) {
+            break;
+        }
+    }
+    if (!matched) {
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    }
+
+    return rewrite_archive(archive_path, source.file.get(), source.entries, source.cd_offset,
+                           source.comment);
+}
+
+HRESULT rename_zip_entry(const std::wstring& archive_path, const std::wstring& old_name,
+                         const std::wstring& new_name) {
+    const std::wstring target = normalize_name(old_name);
+    const std::wstring replacement = normalize_name(new_name);
+    if (archive_path.empty() || target.empty() || replacement.empty()) {
+        return E_INVALIDARG;
+    }
+
+    RewriteSource source;
+    const HRESULT opened = open_rewrite_source(archive_path, source);
+    if (FAILED(opened)) {
+        return opened;
+    }
+
+    bool matched = false;
+    for (const ZipEntry& entry : source.entries) {
+        bool entry_matched = false;
+        for (const std::wstring& name : entry.names) {
+            const std::wstring normalized = normalize_name(name);
+            if (entry_matches(normalized, target)) {
+                entry_matched = true;
+                break;
+            }
+            if (entry_matches(normalized, replacement)) {
+                return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+            }
+        }
+        if (entry_matched) {
+            matched = true;
+        }
+    }
+    if (!matched) {
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    }
+
+    for (ZipEntry& entry : source.entries) {
+        std::wstring actual;
+        std::wstring normalized;
+        for (const std::wstring& name : entry.names) {
+            const std::wstring candidate = normalize_name(name);
+            if (entry_matches(candidate, target)) {
+                actual = name;
+                normalized = candidate;
+                break;
+            }
+        }
+        if (actual.empty()) {
+            continue;
+        }
+
+        std::wstring renamed = replacement;
+        if (normalized.size() > target.size()) {
+            renamed += normalized.substr(target.size());
+        } else if (actual.back() == L'/') {
+            renamed.push_back(L'/');
+        }
+        entry.renamed_name = utf8_bytes(renamed);
+        if (entry.renamed_name.empty()) {
+            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        }
+    }
+
+    return rewrite_archive(archive_path, source.file.get(), source.entries, source.cd_offset,
+                           source.comment);
 }
 
 } // namespace uf::platform

@@ -540,3 +540,79 @@ UF_TEST(zip_rewrite_writes_zip64_for_large_entry_count) {
     UF_CHECK(parsed.names.front() == "entry-1.txt");
     UF_CHECK(parsed.names.back() == "entry-65536.txt");
 }
+
+UF_TEST(zip_rewrite_replaces_entry_contents) {
+    TempDirectory temp;
+    const std::string original = make_zip({ { "a.txt", "alpha" }, { "b.txt", "beta" } });
+    UF_REQUIRE(temp.write_file(L"archive.zip", original));
+    UF_REQUIRE(temp.write_file(L"replacement.txt", "replacement contents"));
+
+    UF_REQUIRE(uf::platform::replace_zip_entry(temp.child(L"archive.zip"), L"a.txt",
+                                               temp.child(L"replacement.txt")) == S_OK);
+
+    const ParsedZip parsed = parse_zip(read_archive(temp.child(L"archive.zip")));
+    expect_names(parsed, { "a.txt", "b.txt" });
+    UF_REQUIRE(parsed.data.size() == 2);
+    UF_CHECK(parsed.data[0] == "replacement contents");
+    UF_CHECK(parsed.data[1] == "beta");
+}
+
+UF_TEST(zip_rewrite_replaces_entry_in_zip64_archive) {
+    TempDirectory temp;
+    const std::string original =
+        make_zip64({ { "a.txt", "alpha" }, { "b.txt", "beta" } }, {}, true);
+    UF_REQUIRE(temp.write_file(L"archive.zip", original));
+    UF_REQUIRE(temp.write_file(L"replacement.txt", "zip64 replacement"));
+
+    UF_REQUIRE(uf::platform::replace_zip_entry(temp.child(L"archive.zip"), L"a.txt",
+                                               temp.child(L"replacement.txt")) == S_OK);
+
+    const ParsedZip parsed = parse_zip(read_archive(temp.child(L"archive.zip")));
+    expect_names(parsed, { "a.txt", "b.txt" });
+    UF_REQUIRE(parsed.data.size() == 2);
+    UF_CHECK(parsed.data[0] == "zip64 replacement");
+    UF_CHECK(parsed.data[1] == "beta");
+}
+
+UF_TEST(zip_rewrite_renames_entry) {
+    TempDirectory temp;
+    const std::string original = make_zip({ { "a.txt", "alpha" }, { "b.txt", "beta" } });
+    UF_REQUIRE(temp.write_file(L"archive.zip", original));
+
+    UF_REQUIRE(uf::platform::rename_zip_entry(temp.child(L"archive.zip"), L"a.txt",
+                                              L"renamed.txt") == S_OK);
+
+    const ParsedZip parsed = parse_zip(read_archive(temp.child(L"archive.zip")));
+    expect_names(parsed, { "renamed.txt", "b.txt" });
+    UF_REQUIRE(parsed.data.size() == 2);
+    UF_CHECK(parsed.data[0] == "alpha");
+    UF_CHECK(parsed.data[1] == "beta");
+}
+
+UF_TEST(zip_rewrite_renames_folder) {
+    TempDirectory temp;
+    const std::string original = make_zip({ { "keep.txt", "keep" },
+                                            { "tree/one.txt", "one" },
+                                            { "tree/nested/two.txt", "two" } });
+    UF_REQUIRE(temp.write_file(L"archive.zip", original));
+
+    UF_REQUIRE(uf::platform::rename_zip_entry(temp.child(L"archive.zip"), L"tree",
+                                              L"renamed") == S_OK);
+
+    const ParsedZip parsed = parse_zip(read_archive(temp.child(L"archive.zip")));
+    expect_names(parsed, { "keep.txt", "renamed/one.txt", "renamed/nested/two.txt" });
+    UF_REQUIRE(parsed.data.size() == 3);
+    UF_CHECK(parsed.data[0] == "keep");
+    UF_CHECK(parsed.data[1] == "one");
+    UF_CHECK(parsed.data[2] == "two");
+}
+
+UF_TEST(zip_rewrite_rename_rejects_existing_entry) {
+    TempDirectory temp;
+    const std::string original = make_zip({ { "a.txt", "alpha" }, { "b.txt", "beta" } });
+    UF_REQUIRE(temp.write_file(L"archive.zip", original));
+
+    UF_CHECK(uf::platform::rename_zip_entry(temp.child(L"archive.zip"), L"a.txt", L"b.txt") ==
+             HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
+    UF_CHECK(read_archive(temp.child(L"archive.zip")) == original);
+}

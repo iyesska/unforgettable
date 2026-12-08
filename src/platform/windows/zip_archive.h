@@ -16,4 +16,16 @@ namespace uf::platform {
 HRESULT remove_zip_entries(const std::wstring& archive_path,
                            const std::vector<std::wstring>& names);
 
+/// Replaces the contents of one entry with a real file, storing it uncompressed.
+/// The replacement must be smaller than 4 GB. Same rewrite guarantees as
+/// remove_zip_entries.
+HRESULT replace_zip_entry(const std::wstring& archive_path, const std::wstring& name,
+                          const std::wstring& source_file);
+
+/// Renames one entry, or a folder and everything below it, by rewriting the
+/// archive headers without recompressing data. Same rewrite guarantees as
+/// remove_zip_entries.
+HRESULT rename_zip_entry(const std::wstring& archive_path, const std::wstring& old_name,
+                         const std::wstring& new_name);
+
 } // namespace uf::platform

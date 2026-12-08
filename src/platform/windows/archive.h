@@ -72,4 +72,19 @@ HRESULT extract_nested_archive_items(const std::vector<std::wstring>& items,
 HRESULT extract_nested_archive(const std::wstring& archive, const std::wstring& destination,
                                std::wstring& error);
 
+/// Renames one item, including items and folders stored in nested archives, by
+/// rewriting the archive chain. Blocking; call from a worker thread.
+HRESULT archive_rename_item(const std::wstring& virtual_path, const std::wstring& new_name,
+                            std::wstring& error);
+
+/// Deletes items, including items stored in nested archives, by rewriting the
+/// archive chain. Archive deletions are permanent. Blocking; call from a worker
+/// thread.
+HRESULT archive_delete_items(const std::vector<std::wstring>& paths, std::wstring& error);
+
+/// Copies real filesystem items into an archive folder, including folders stored
+/// in nested archives. Blocking; call from a worker thread with COM initialized.
+HRESULT archive_paste_items(const std::wstring& virtual_folder,
+                            const std::vector<std::wstring>& paths, std::wstring& error);
+
 } // namespace uf::platform

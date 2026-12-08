@@ -4,6 +4,7 @@
 #include "core/text/localization.h"
 #include "platform/windows/shell_icon.h"
 #include "platform/windows/win32_error.h"
+#include "platform/windows/zip_archive.h"
 #include "platform/windows/zip_reader.h"
 
 #include <propsys.h>
@@ -15,6 +16,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <chrono>
 #include <filesystem>
@@ -707,7 +709,14 @@ HRESULT extract_nested_archive_items(const std::vector<std::wstring>& items,
         if (!resolve_zip_item(item, resolved, error)) {
             return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
         }
-        const std::wstring name = core::file_name(item);
+        std::wstring name;
+        const ArchiveLocation location = locate_archive(item);
+        if (location.valid() && !location.internal.empty()) {
+            const std::vector<std::wstring> parts = split_archive_internal(location.internal);
+            if (!parts.empty()) {
+                name = parts.back();
+            }
+        }
         if (name.empty()) {
             error = core::tr(L"The item could not be extracted.");
             return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
@@ -753,6 +762,266 @@ HRESULT extract_nested_archive(const std::wstring& archive, const std::wstring& 
         return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
     }
     return extract_zip_tree(*reader, root, destination, error);
+}
+
+namespace {
+
+bool archive_entry_is_file(const std::wstring& virtual_path) {
+    ResolvedZipItem item;
+    std::wstring error;
+    return resolve_zip_item(virtual_path, item, error) && !item.is_directory;
+}
+
+std::wstring join_archive_parts(const std::vector<std::wstring>& parts) {
+    std::wstring result;
+    for (const std::wstring& part : parts) {
+        result = join_archive_internal(result, part);
+    }
+    return result;
+}
+
+std::wstring make_mutation_temp_directory() {
+    static std::atomic<unsigned long> counter{ 0 };
+    std::error_code code;
+    std::filesystem::path directory = std::filesystem::temp_directory_path(code);
+    if (code) {
+        return {};
+    }
+    directory /= L"Unforgettable";
+    directory /= L"mutation-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                 std::to_wstring(GetTickCount64()) + L"-" +
+                 std::to_wstring(counter.fetch_add(1));
+    std::filesystem::create_directories(directory, code);
+    if (code) {
+        return {};
+    }
+    return directory.wstring();
+}
+
+using ArchiveMutation =
+    std::function<HRESULT(const std::wstring& archive, const std::wstring& internal,
+                          std::wstring& error)>;
+
+/// Applies `apply` to the innermost archive that contains `parts`. Every archive
+/// stored inside another archive is extracted to a temporary file, mutated and
+/// written back, so the same operation works at any nesting depth.
+HRESULT mutate_nested_archive(const std::wstring& real_archive,
+                              const std::vector<std::wstring>& parts, bool include_last,
+                              const ArchiveMutation& apply, std::wstring& error) {
+    const std::size_t limit =
+        include_last || parts.empty() ? parts.size() : parts.size() - 1;
+    std::wstring prefix;
+    std::size_t boundary = SIZE_MAX;
+    for (std::size_t index = 0; index < limit; ++index) {
+        prefix = join_archive_internal(prefix, parts[index]);
+        if (!has_zip_extension(parts[index])) {
+            continue;
+        }
+        if (archive_entry_is_file(core::join_path(real_archive, prefix))) {
+            boundary = index;
+            break;
+        }
+    }
+
+    if (boundary == SIZE_MAX) {
+        return apply(real_archive, join_archive_parts(parts), error);
+    }
+
+    const std::wstring temp_directory = make_mutation_temp_directory();
+    if (temp_directory.empty()) {
+        error = core::tr(L"The temporary folder could not be created.");
+        return HRESULT_FROM_WIN32(ERROR_CANNOT_MAKE);
+    }
+
+    const std::wstring container = core::join_path(real_archive, prefix);
+    HRESULT result = extract_nested_archive_items({ container }, temp_directory, error);
+    if (SUCCEEDED(result)) {
+        const std::wstring extracted = core::join_path(temp_directory, parts[boundary]);
+        const std::vector<std::wstring> rest(parts.begin() + boundary + 1, parts.end());
+        result = mutate_nested_archive(extracted, rest, include_last, apply, error);
+        if (SUCCEEDED(result)) {
+            result = replace_zip_entry(real_archive, prefix, extracted);
+            if (FAILED(result) && error.empty()) {
+                error = format_hresult(result);
+            }
+        }
+    }
+
+    std::error_code code;
+    std::filesystem::remove_all(temp_directory, code);
+    return result;
+}
+
+std::wstring renamed_internal_path(const std::wstring& internal,
+                                   const std::wstring& new_name) {
+    const std::vector<std::wstring> parts = split_archive_internal(internal);
+    if (parts.empty()) {
+        return new_name;
+    }
+    std::wstring parent;
+    for (std::size_t index = 0; index + 1 < parts.size(); ++index) {
+        parent = join_archive_internal(parent, parts[index]);
+    }
+    return join_archive_internal(parent, new_name);
+}
+
+} // namespace
+
+HRESULT archive_rename_item(const std::wstring& virtual_path, const std::wstring& new_name,
+                            std::wstring& error) {
+    error.clear();
+    if (virtual_path.empty() || new_name.empty()) {
+        error = core::tr(L"The item could not be renamed.");
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    }
+    const ArchiveLocation location = locate_archive(virtual_path);
+    const std::wstring parent = core::parent_path(virtual_path);
+    const std::wstring old_name = core::file_name(virtual_path);
+    if (!location.valid() || location.internal.empty() || parent.empty() || old_name.empty()) {
+        error = core::tr(L"The item could not be renamed.");
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    }
+    if (old_name == new_name) {
+        return S_OK;
+    }
+
+    std::vector<core::FileEntry> entries;
+    std::wstring enumerate_error;
+    if (!enumerate_archive(parent, entries, enumerate_error)) {
+        error = enumerate_error.empty()
+                    ? core::tr(L"The archive couldn't be opened. It may be damaged or not a ZIP "
+                               L"file.")
+                    : std::move(enumerate_error);
+        return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+    }
+
+    bool old_found = false;
+    for (const core::FileEntry& entry : entries) {
+        if (same_name(entry.name, old_name)) {
+            old_found = true;
+        } else if (same_name(entry.name, new_name)) {
+            error = core::tr(L"\"{}\" already exists.", { new_name });
+            return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+        }
+    }
+    if (!old_found) {
+        error = core::tr(L"The item is no longer there.");
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    }
+
+    const std::vector<std::wstring> parts = split_archive_internal(location.internal);
+    return mutate_nested_archive(
+        location.archive, parts, false,
+        [&](const std::wstring& archive, const std::wstring& internal,
+            std::wstring& mutate_error) {
+            const HRESULT result =
+                rename_zip_entry(archive, internal, renamed_internal_path(internal, new_name));
+            if (FAILED(result)) {
+                mutate_error = format_hresult(result);
+            }
+            return result;
+        },
+        error);
+}
+
+HRESULT archive_delete_items(const std::vector<std::wstring>& paths, std::wstring& error) {
+    error.clear();
+    if (paths.empty()) {
+        error = core::tr(L"There are no items to process.");
+        return E_INVALIDARG;
+    }
+
+    struct Group {
+        std::wstring archive;
+        std::vector<std::wstring> names;
+    };
+    std::vector<Group> groups;
+    std::vector<std::wstring> nested;
+    for (const std::wstring& path : paths) {
+        const ArchiveLocation location = locate_archive(path);
+        if (!location.valid() || location.internal.empty()) {
+            error = core::tr(L"The item could not be deleted.");
+            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        }
+        if (is_nested_archive_path(path)) {
+            nested.push_back(path);
+            continue;
+        }
+        const auto found =
+            std::find_if(groups.begin(), groups.end(), [&](const Group& group) {
+                return core::paths_equal(group.archive, location.archive);
+            });
+        if (found == groups.end()) {
+            groups.push_back({ location.archive, { location.internal } });
+        } else {
+            found->names.push_back(location.internal);
+        }
+    }
+
+    for (const std::wstring& path : nested) {
+        const ArchiveLocation location = locate_archive(path);
+        const std::vector<std::wstring> parts = split_archive_internal(location.internal);
+        const HRESULT result = mutate_nested_archive(
+            location.archive, parts, false,
+            [](const std::wstring& archive, const std::wstring& internal,
+               std::wstring& mutate_error) {
+                const HRESULT removed = remove_zip_entries(archive, { internal });
+                if (FAILED(removed)) {
+                    mutate_error = format_hresult(removed);
+                }
+                return removed;
+            },
+            error);
+        if (FAILED(result)) {
+            return result;
+        }
+    }
+
+    for (const Group& group : groups) {
+        const HRESULT result = remove_zip_entries(group.archive, group.names);
+        if (FAILED(result)) {
+            error = format_hresult(result);
+            return result;
+        }
+    }
+    return S_OK;
+}
+
+HRESULT archive_paste_items(const std::wstring& virtual_folder,
+                            const std::vector<std::wstring>& paths, std::wstring& error) {
+    error.clear();
+    if (virtual_folder.empty()) {
+        error = core::tr(L"The archive path is empty.");
+        return E_INVALIDARG;
+    }
+    if (paths.empty()) {
+        error = core::tr(L"There are no items to process.");
+        return E_INVALIDARG;
+    }
+    const ArchiveLocation location = locate_archive(virtual_folder);
+    if (!location.valid()) {
+        error = core::tr(L"The archive couldn't be opened. It may be damaged or not a ZIP file.");
+        return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME);
+    }
+
+    const std::vector<std::wstring> parts =
+        location.internal.empty() ? std::vector<std::wstring>{}
+                                  : split_archive_internal(location.internal);
+    return mutate_nested_archive(
+        location.archive, parts, true,
+        [&](const std::wstring& archive, const std::wstring& internal,
+            std::wstring& mutate_error) {
+            std::wstring folder = archive;
+            if (!internal.empty()) {
+                folder = core::join_path(folder, internal);
+            }
+            const HRESULT result = copy_into_archive(folder, paths);
+            if (FAILED(result)) {
+                mutate_error = format_hresult(result);
+            }
+            return result;
+        },
+        error);
 }
 
 ArchiveLocation locate_archive(const std::wstring& path) {

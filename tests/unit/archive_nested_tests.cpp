@@ -3,6 +3,8 @@
 
 #include "platform/windows/archive.h"
 
+#include <objbase.h>
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -281,4 +283,58 @@ UF_TEST(archive_extract_rejects_existing_items) {
     error.clear();
     UF_CHECK(FAILED(extract_nested_archive_items(items, destination, error)));
     UF_CHECK(!error.empty());
+}
+
+UF_TEST(archive_renames_nested_entry) {
+    NestedArchive fixture;
+    std::wstring error;
+    UF_REQUIRE(archive_rename_item(fixture.outer + L"\\inner.zip\\inside.txt",
+                                   L"renamed.txt", error) == S_OK);
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\renamed.txt") == "nested content");
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\inside.txt").empty());
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\deep\\leaf.txt") == "leaf");
+}
+
+UF_TEST(archive_renames_nested_folder) {
+    NestedArchive fixture;
+    std::wstring error;
+    UF_REQUIRE(archive_rename_item(fixture.outer + L"\\inner.zip\\deep", L"deeper", error) ==
+               S_OK);
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\deeper\\leaf.txt") == "leaf");
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\deep\\leaf.txt").empty());
+}
+
+UF_TEST(archive_deletes_nested_entry) {
+    NestedArchive fixture;
+    std::wstring error;
+    UF_REQUIRE(archive_delete_items({ fixture.outer + L"\\inner.zip\\packed.txt" }, error) ==
+               S_OK);
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\packed.txt").empty());
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\inside.txt") == "nested content");
+}
+
+UF_TEST(archive_deletes_nested_folder) {
+    NestedArchive fixture;
+    std::wstring error;
+    UF_REQUIRE(archive_delete_items({ fixture.outer + L"\\inner.zip\\deep" }, error) == S_OK);
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\deep\\leaf.txt").empty());
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\inside.txt") == "nested content");
+}
+
+UF_TEST(archive_pastes_into_nested_folder) {
+    NestedArchive fixture;
+    TempDirectory source;
+    UF_REQUIRE(source.write_file(L"dropped.txt", "dropped"));
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED |
+                                                    COINIT_DISABLE_OLE1DDE);
+    std::wstring error;
+    const HRESULT result =
+        archive_paste_items(fixture.outer + L"\\inner.zip\\deep",
+                            { source.child(L"dropped.txt") }, error);
+    if (SUCCEEDED(com)) {
+        CoUninitialize();
+    }
+    UF_REQUIRE(result == S_OK);
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\deep\\dropped.txt") == "dropped");
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\inside.txt") == "nested content");
 }
