@@ -36,4 +36,11 @@ DWORD drag_files(HWND owner, const std::vector<std::wstring>& paths, DWORD allow
 /// Reads CF_HDROP paths from a data object.
 std::vector<std::wstring> paths_from_data_object(IDataObject* data);
 
+/// Deletes a temporary drag folder in the background, retrying while a drop
+/// target may still be reading from it. Safe to call for a missing folder.
+void schedule_directory_removal(std::wstring directory);
+
+/// Removes drag folders left behind by earlier sessions. Call once at startup.
+void cleanup_stale_drag_directories();
+
 } // namespace uf::platform

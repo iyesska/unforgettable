@@ -561,6 +561,7 @@ void MainWindow::update_quick_look() {
 }
 
 void MainWindow::initialize_drag_drop() {
+    platform::cleanup_stale_drag_directories();
     platform::FileDropCallbacks callbacks;
     callbacks.resolve_target = [this](POINT screen) { return drop_target_at(screen); };
     callbacks.hover_changed = [this](const std::wstring& destination) {
@@ -629,9 +630,6 @@ std::wstring MainWindow::drop_target_at(POINT screen) {
         tab_strip_.SetDropIndex(drop_tab_index_);
         invalidate_all();
     }
-    if (!target.empty() && platform::locate_archive(target).valid()) {
-        return {};
-    }
     drop_folder_path_ = folder_candidate;
     drop_folder_pane_ = folder_pane;
     return target;
@@ -672,11 +670,7 @@ void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
     secondary_list_.SetDropDestination({});
     invalidate_all();
 
-    if (platform::locate_archive(destination).valid()) {
-        show_status_message(core::tr(L"Copying into an archive isn't supported yet."));
-        return;
-    }
-
+    const bool in_archive = platform::locate_archive(destination).valid();
     const std::vector<std::wstring> accepted =
         core::filter_drop_sources(sources, destination);
     if (accepted.empty()) {
@@ -685,29 +679,37 @@ void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
 
     const UINT_PTR operation_id = next_operation_id_++;
     std::wstring error;
-    const bool started =
-        move ? platform::move_items(window_, accepted, destination, operation_id, error)
-             : platform::copy_items(window_, accepted, destination, operation_id, error);
+    bool started = false;
+    if (in_archive) {
+        started =
+            platform::paste_into_archive(window_, destination, accepted, operation_id, error);
+    } else {
+        started = move ? platform::move_items(window_, accepted, destination, operation_id, error)
+                       : platform::copy_items(window_, accepted, destination, operation_id, error);
+    }
     if (!started) {
         platform::show_operation_error(
             window_,
-            move ? core::tr(L"The items could not be moved.")
-                 : core::tr(L"The items could not be copied."),
+            in_archive
+                ? core::tr(L"The items could not be copied into the archive.")
+                : move ? core::tr(L"The items could not be moved.")
+                       : core::tr(L"The items could not be copied."),
             error);
         return;
     }
 
+    const bool copied = in_archive || !move;
     rename_history_.Clear();
     active_operations_[operation_id] =
-        move ? core::count_message(accepted.size(), L"1 item moved.", L"{} items moved.")
-             : core::count_message(accepted.size(), L"1 item copied.", L"{} items copied.");
+        copied ? core::count_message(accepted.size(), L"1 item copied.", L"{} items copied.")
+               : core::count_message(accepted.size(), L"1 item moved.", L"{} items moved.");
     if (dropped_tab >= 0 && static_cast<std::size_t>(dropped_tab) < tabs_.size() &&
         static_cast<std::size_t>(dropped_tab) != active_tab_) {
         activate_tab(static_cast<std::size_t>(dropped_tab), true);
     }
     show_status_message(
-        move ? core::count_message(accepted.size(), L"Moving 1 item…", L"Moving {} items…")
-             : core::count_message(accepted.size(), L"Copying 1 item…", L"Copying {} items…"));
+        copied ? core::count_message(accepted.size(), L"Copying 1 item…", L"Copying {} items…")
+               : core::count_message(accepted.size(), L"Moving 1 item…", L"Moving {} items…"));
 }
 
 void MainWindow::start_drag_from_list() {
@@ -715,19 +717,47 @@ void MainWindow::start_drag_from_list() {
     if (drag_paths_.empty()) {
         return;
     }
-    if (platform::locate_archive(path_for(focused_pane())).valid()) {
+
+    const bool in_archive = platform::locate_archive(path_for(focused_pane())).valid();
+    std::vector<std::wstring> paths;
+    std::wstring cleanup_directory;
+    if (in_archive) {
+        std::wstring error;
+        cleanup_directory =
+            platform::extract_archive_items_for_drag(window_, drag_paths_, error);
         drag_paths_.clear();
-        show_status_message(core::tr(
-            L"Dragging out of an archive isn't supported yet. Use Extract next to archive."));
-        invalidate_all();
-        return;
+        if (cleanup_directory.empty()) {
+            platform::show_operation_error(
+                window_, core::tr(L"The items could not be prepared for dragging."), error);
+            invalidate_all();
+            return;
+        }
+
+        std::error_code code;
+        for (std::filesystem::directory_iterator it(cleanup_directory, code), end;
+             !code && it != end; it.increment(code)) {
+            paths.push_back(it->path().wstring());
+        }
+        if (paths.empty()) {
+            std::filesystem::remove_all(cleanup_directory, code);
+            show_status_message(core::tr(L"The items could not be prepared for dragging."));
+            invalidate_all();
+            return;
+        }
+    } else {
+        paths = std::move(drag_paths_);
+        drag_paths_.clear();
     }
 
-    std::vector<std::wstring> paths = std::move(drag_paths_);
-    drag_paths_.clear();
-    const DWORD effect =
-        platform::drag_files(window_, paths, DROPEFFECT_COPY | DROPEFFECT_MOVE);
-    if ((effect & DROPEFFECT_MOVE) != 0) {
+    const DWORD allowed = in_archive ? DROPEFFECT_COPY : (DROPEFFECT_COPY | DROPEFFECT_MOVE);
+    const DWORD effect = platform::drag_files(window_, paths, allowed);
+    if (effect == DROPEFFECT_NONE) {
+        std::error_code code;
+        std::filesystem::remove_all(cleanup_directory, code);
+    } else if (!cleanup_directory.empty()) {
+        platform::schedule_directory_removal(std::move(cleanup_directory));
+    }
+    if (!in_archive && (effect & DROPEFFECT_MOVE) != 0) {
         SetTimer(window_, kDropRefreshTimerId, kDropRefreshDelayMs, nullptr);
     }
     invalidate_all();
@@ -3942,8 +3972,7 @@ void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
             set_focused_pane(pane);
             focus_ = FocusArea::List;
             changed = list.OnMouseDown(x, y, modifiers);
-            if (list.CanStartDrag(x, y) &&
-                !platform::locate_archive(path_for(pane)).valid()) {
+            if (list.CanStartDrag(x, y)) {
                 const std::vector<const core::FileEntry*> entries = list.selected_entries();
                 drag_paths_.reserve(entries.size());
                 for (const core::FileEntry* entry : entries) {

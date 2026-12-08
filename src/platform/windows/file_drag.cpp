@@ -3,8 +3,8 @@
 #include "core/filesystem/drop_rules.h"
 #include "core/filesystem/path_utils.h"
 #include "core/text/localization.h"
+#include "platform/windows/archive.h"
 #include "platform/windows/win32_error.h"
-#include "core/text/localization.h"
 
 #include <objidl.h>
 #include <ole2.h>
@@ -15,8 +15,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
+#include <filesystem>
 #include <new>
+#include <system_error>
+#include <thread>
 #include <utility>
 
 namespace uf::platform {
@@ -411,6 +415,9 @@ public:
         }
 
         *effect = ResolveEffect(key_state, allowed_, cached_default_move_);
+        if (locate_archive(destination).valid()) {
+            *effect = (allowed_ & DROPEFFECT_COPY) != 0 ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+        }
         if (helper_) {
             POINT screen{ point.x, point.y };
             helper_->Drop(data_object, &screen, *effect);
@@ -580,6 +587,50 @@ std::vector<std::wstring> paths_from_data_object(IDataObject* data) {
     }
     ReleaseStgMedium(&medium);
     return paths;
+}
+
+void schedule_directory_removal(std::wstring directory) {
+    if (directory.empty()) {
+        return;
+    }
+    try {
+        std::thread([directory = std::move(directory)]() {
+            for (int attempt = 0; attempt < 12; ++attempt) {
+                std::this_thread::sleep_for(std::chrono::seconds(30));
+                std::error_code error;
+                std::filesystem::remove_all(directory, error);
+                if (!std::filesystem::exists(directory, error)) {
+                    return;
+                }
+            }
+        }).detach();
+    } catch (const std::system_error&) {
+        // The folder will be removed by the next startup cleanup.
+    }
+}
+
+void cleanup_stale_drag_directories() {
+    std::error_code error;
+    std::filesystem::path root = std::filesystem::temp_directory_path(error);
+    if (error) {
+        return;
+    }
+    root /= L"Unforgettable";
+    const auto cutoff = std::filesystem::file_time_type::clock::now() -
+                        std::chrono::hours(2);
+    for (std::filesystem::directory_iterator it(root, error), end;
+         !error && it != end; it.increment(error)) {
+        std::error_code entry_error;
+        const std::wstring name = it->path().filename().wstring();
+        if (name.rfind(L"drag-", 0) != 0) {
+            continue;
+        }
+        const auto modified = it->last_write_time(entry_error);
+        if (entry_error || modified >= cutoff) {
+            continue;
+        }
+        std::filesystem::remove_all(it->path(), entry_error);
+    }
 }
 
 } // namespace uf::platform

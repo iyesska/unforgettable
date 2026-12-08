@@ -317,8 +317,10 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     { L"Select an item to rename.", L"Selecciona un elemento para cambiarle el nombre." },
 
     // Archive operation guards.
-    { L"Copying into an archive isn't supported yet.",
-      L"Todavía no se puede copiar dentro de un archivo comprimido." },
+    { L"The items could not be copied into the archive.",
+      L"No se pudieron copiar los elementos al archivo comprimido." },
+    { L"The items could not be prepared for dragging.",
+      L"No se pudieron preparar los elementos para arrastrarlos." },
     { L"Copy and cut aren't available inside archives. Use Extract here instead.",
       L"No se puede copiar ni cortar dentro de archivos comprimidos. Usa Extraer aquí." },
     { L"Moving into an archive isn't supported. Copy the items instead.",
@@ -336,8 +338,6 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     { L"Items deleted from an archive can't be restored.",
       L"Los elementos eliminados de un archivo no se pueden restaurar." },
     { L"Renaming to \"{}\"…", L"Cambiando el nombre a «{}»…" },
-    { L"Dragging out of an archive isn't supported yet. Use Extract next to archive.",
-      L"Todavía no se puede arrastrar fuera de un archivo comprimido. Usa Extraer junto al archivo." },
     { L"Shortcuts can't be created inside an archive.",
       L"No se pueden crear accesos directos dentro de un archivo comprimido." },
     { L"Drag and drop is unavailable. {}",

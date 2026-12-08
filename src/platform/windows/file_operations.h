@@ -33,6 +33,13 @@ bool extract_archive_items(HWND owner, const std::vector<std::wstring>& items,
                            const std::wstring& destination, UINT_PTR operation_id,
                            std::wstring& error);
 
+/// Extracts archive items synchronously into a new temporary folder and returns
+/// its path, or an empty string on failure. Used to give OLE drags real files.
+/// Blocks while the shell copies and may show the native progress window.
+std::wstring extract_archive_items_for_drag(HWND owner,
+                                            const std::vector<std::wstring>& items,
+                                            std::wstring& error);
+
 /// Copies real filesystem items into a folder inside a ZIP archive. Existing
 /// names are rejected. Runs detached and posts kFileOperationFinishedMessage.
 bool paste_into_archive(HWND owner, const std::wstring& virtual_folder,

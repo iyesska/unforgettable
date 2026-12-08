@@ -748,6 +748,55 @@ bool extract_archive_items(HWND owner, const std::vector<std::wstring>& items,
     return start_extract(std::move(request), error);
 }
 
+std::wstring extract_archive_items_for_drag(HWND owner,
+                                            const std::vector<std::wstring>& items,
+                                            std::wstring& error) {
+    error.clear();
+    if (items.empty()) {
+        return {};
+    }
+
+    std::error_code code;
+    std::filesystem::path directory = std::filesystem::temp_directory_path(code);
+    if (code) {
+        error = core::tr(L"The temporary folder could not be created.");
+        return {};
+    }
+    static std::atomic<unsigned long> counter{ 0 };
+    directory /= L"Unforgettable";
+    directory /= L"drag-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                 std::to_wstring(GetTickCount64()) + L"-" +
+                 std::to_wstring(++counter);
+    std::filesystem::create_directories(directory, code);
+    if (code) {
+        error = core::tr(L"The temporary folder could not be created.");
+        return {};
+    }
+
+    std::vector<ComPtr<IShellItem>> shell_items;
+    shell_items.reserve(items.size());
+    HRESULT result = S_OK;
+    for (const std::wstring& path : items) {
+        ComPtr<IShellItem> item;
+        result = SHCreateItemFromParsingName(path.c_str(), nullptr,
+                                             IID_PPV_ARGS(item.GetAddressOf()));
+        if (FAILED(result)) {
+            break;
+        }
+        shell_items.push_back(std::move(item));
+    }
+    if (SUCCEEDED(result)) {
+        result = copy_shell_items(owner, shell_items, directory.wstring());
+    }
+    if (FAILED(result)) {
+        std::error_code remove_error;
+        std::filesystem::remove_all(directory, remove_error);
+        error = format_hresult(result);
+        return {};
+    }
+    return directory.wstring();
+}
+
 bool rename_item(const std::wstring& path, const std::wstring& new_name, std::wstring& error) {
     const core::FileNameError name_error = core::validate_file_name(new_name);
     if (name_error != core::FileNameError::None) {
