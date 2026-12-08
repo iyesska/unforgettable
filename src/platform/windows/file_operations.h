@@ -22,6 +22,11 @@ bool move_items(HWND owner, const std::vector<std::wstring>& paths,
 bool delete_items(HWND owner, const std::vector<std::wstring>& paths, bool permanent,
                   UINT_PTR operation_id, std::wstring& error);
 
+/// Extracts the direct children of a ZIP archive into an existing folder through
+/// the Windows shell namespace. Runs detached with the native progress UI.
+bool extract_archive(HWND owner, const std::wstring& archive, const std::wstring& destination,
+                     UINT_PTR operation_id, std::wstring& error);
+
 /// Renames a single item inside its current folder. This is a metadata-only
 /// operation and completes before returning.
 bool rename_item(const std::wstring& path, const std::wstring& new_name, std::wstring& error);

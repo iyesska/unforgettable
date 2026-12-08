@@ -5,6 +5,7 @@
 #include "platform/windows/win32_error.h"
 
 #include <shobjidl.h>
+#include <shlguid.h>
 #include <shellapi.h>
 #include <wrl/client.h>
 
@@ -273,8 +274,7 @@ HRESULT run_operation(OperationRequest request) {
 
 bool start_operation(HWND owner, const std::vector<std::wstring>& paths,
                      const std::wstring& destination, FileOperationKind kind, DWORD flags,
-                     UINT_PTR operation_id, std::wstring& error) {
-    if (paths.empty()) {
+                     UINT_PTR operation_id, std::wstring& error) {    if (paths.empty()) {
         error = L"There are no items to process.";
         return false;
     }
@@ -297,6 +297,76 @@ bool start_operation(HWND owner, const std::vector<std::wstring>& paths,
     return true;
 }
 
+struct ExtractRequest {
+    HWND owner = nullptr;
+    std::wstring archive;
+    std::wstring destination;
+    UINT_PTR operation_id = 0;
+};
+
+HRESULT run_extract(ExtractRequest request) {
+    const HRESULT initialized =
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(initialized)) {
+        return initialized;
+    }
+
+    HRESULT result = S_OK;
+    ComPtr<IShellItem> archive;
+    if (SUCCEEDED(result)) {
+        result = SHCreateItemFromParsingName(request.archive.c_str(), nullptr,
+                                             IID_PPV_ARGS(archive.GetAddressOf()));
+    }
+
+    ComPtr<IEnumShellItems> children;
+    if (SUCCEEDED(result)) {
+        result = archive->BindToHandler(nullptr, BHID_EnumItems,
+                                        IID_PPV_ARGS(children.GetAddressOf()));
+    }
+
+    ComPtr<IShellItem> destination;
+    if (SUCCEEDED(result)) {
+        result = SHCreateItemFromParsingName(request.destination.c_str(), nullptr,
+                                             IID_PPV_ARGS(destination.GetAddressOf()));
+    }
+
+    auto state = std::make_shared<OperationState>();
+    ComPtr<IFileOperation> operation;
+    if (SUCCEEDED(result)) {
+        result = create_operation(request.owner, FOF_NOCONFIRMMKDIR, state, operation);
+    }
+
+    bool queued = false;
+    while (SUCCEEDED(result)) {
+        ComPtr<IShellItem> child;
+        const HRESULT next = children->Next(1, child.GetAddressOf(), nullptr);
+        if (next == S_FALSE) {
+            break;
+        }
+        if (FAILED(next)) {
+            result = next;
+            break;
+        }
+        if (child == nullptr) {
+            break;
+        }
+        result = operation->CopyItem(child.Get(), destination.Get(), nullptr, nullptr);
+        queued = queued || SUCCEEDED(result);
+    }
+
+    if (SUCCEEDED(result) && queued) {
+        result = operation->PerformOperations();
+    }
+    if (SUCCEEDED(result) && FAILED(state->result)) {
+        result = state->result;
+    }
+
+    PostMessageW(request.owner, kFileOperationFinishedMessage,
+                 static_cast<WPARAM>(request.operation_id), static_cast<LPARAM>(result));
+    CoUninitialize();
+    return result;
+}
+
 } // namespace
 
 bool copy_items(HWND owner, const std::vector<std::wstring>& paths,
@@ -317,6 +387,33 @@ bool delete_items(HWND owner, const std::vector<std::wstring>& paths, bool perma
                                   : FOF_ALLOWUNDO | FOF_WANTNUKEWARNING | FOF_NOCONFIRMATION;
     return start_operation(owner, paths, {}, FileOperationKind::Delete, flags, operation_id,
                            error);
+}
+
+bool extract_archive(HWND owner, const std::wstring& archive, const std::wstring& destination,
+                     UINT_PTR operation_id, std::wstring& error) {
+    if (archive.empty() || destination.empty()) {
+        error = L"The archive or destination is missing.";
+        return false;
+    }
+    if (GetFileAttributesW(core::to_extended_path(archive).c_str()) == INVALID_FILE_ATTRIBUTES) {
+        error = L"The archive is no longer there.";
+        return false;
+    }
+
+    ExtractRequest request;
+    request.owner = owner;
+    request.archive = archive;
+    request.destination = destination;
+    request.operation_id = operation_id;
+    try {
+        std::thread([request = std::move(request)]() mutable {
+            run_extract(std::move(request));
+        }).detach();
+    } catch (const std::system_error&) {
+        error = L"The background operation could not be started.";
+        return false;
+    }
+    return true;
 }
 
 bool rename_item(const std::wstring& path, const std::wstring& new_name, std::wstring& error) {

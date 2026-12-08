@@ -69,6 +69,7 @@ constexpr int kCommandContextShortcut = 2013;
 constexpr int kCommandContextDeletePermanent = 2014;
 constexpr int kCommandContextOpenSplit = 2015;
 constexpr int kCommandContextQuickLook = 2016;
+constexpr int kCommandContextExtract = 2017;
 
 constexpr int kCommandBackgroundRefresh = 2101;
 constexpr int kCommandBackgroundReveal = 2102;
@@ -165,6 +166,16 @@ bool is_path_within(const std::wstring& child, const std::wstring& parent) {
         return false;
     }
     return parent.back() == L'\\' || child[parent.size()] == L'\\';
+}
+
+bool is_zip_file(const std::wstring& name) {
+    constexpr std::size_t kZipExtensionLength = 4;
+    if (name.size() <= kZipExtensionLength) {
+        return false;
+    }
+    const wchar_t* extension = name.c_str() + name.size() - kZipExtensionLength;
+    return CompareStringOrdinal(extension, static_cast<int>(kZipExtensionLength), L".zip",
+                                static_cast<int>(kZipExtensionLength), TRUE) == CSTR_EQUAL;
 }
 
 } // namespace
@@ -1938,6 +1949,50 @@ void MainWindow::create_shortcut_for_entry(Pane pane, const core::FileEntry& ent
     refresh_pane(pane);
 }
 
+void MainWindow::extract_zip_entry(Pane pane, const core::FileEntry& entry) {
+    const std::wstring folder = path_for(pane);
+    if (folder.empty() || entry.name.size() <= 4) {
+        return;
+    }
+
+    std::wstring base = entry.name.substr(0, entry.name.size() - 4);
+    if (base.empty()) {
+        base = L"Archive";
+    }
+    std::wstring destination_name = base;
+    std::wstring destination = core::join_path(folder, destination_name);
+    int suffix = 2;
+    while (GetFileAttributesW(core::to_extended_path(destination).c_str()) !=
+           INVALID_FILE_ATTRIBUTES) {
+        destination_name = base + L" (" + std::to_wstring(suffix) + L")";
+        destination = core::join_path(folder, destination_name);
+        ++suffix;
+    }
+
+    if (CreateDirectoryW(core::to_extended_path(destination).c_str(), nullptr) == FALSE) {
+        platform::show_operation_error(window_, L"The archive could not be extracted.",
+                                       platform::format_win32_error(GetLastError()));
+        return;
+    }
+
+    const UINT_PTR operation_id = next_operation_id_++;
+    std::wstring error;
+    if (!platform::extract_archive(window_, entry_full_path(folder, entry), destination,
+                                   operation_id, error)) {
+        RemoveDirectoryW(core::to_extended_path(destination).c_str());
+        platform::show_operation_error(window_, L"The archive could not be extracted.", error);
+        return;
+    }
+
+    if (pane == Pane::Secondary) {
+        secondary_pending_select_name_ = destination_name;
+    } else {
+        pending_select_name_ = destination_name;
+    }
+    active_operations_[operation_id] = L"Extracted " + entry.name + L".";
+    show_status_message(L"Extracting " + entry.name + L"...");
+}
+
 void MainWindow::rename_entry(Pane pane, const core::FileEntry& entry,
                               const std::wstring& new_name) {
     const std::wstring folder = path_for(pane);
@@ -2381,6 +2436,10 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
             items.push_back({ kCommandContextOpenWith, L"Open with\u2026", L"", Icon::External,
                               false, true, false, false, false });
         }
+        if (!entry.is_directory && is_zip_file(entry.name)) {
+            items.push_back({ kCommandContextExtract, L"Extract here", L"", Icon::Folder, false,
+                              true, false, false, false });
+        }
         items.push_back({ kCommandContextReveal, L"Show in Explorer", L"", Icon::External,
                           false, true, false, false, false });
         if (entry.is_directory) {
@@ -2553,6 +2612,11 @@ void MainWindow::handle_command(int command) {
         if (context_entries_.size() == 1) {
             platform::open_with(
                 window_, entry_full_path(context_base_path_, *context_entries_.front()));
+        }
+        break;
+    case kCommandContextExtract:
+        if (context_entries_.size() == 1) {
+            extract_zip_entry(context_pane_, *context_entries_.front());
         }
         break;
     case kCommandContextShortcut:

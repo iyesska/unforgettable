@@ -156,6 +156,7 @@ private:
     void create_folder(Pane pane);
     void create_text_file(Pane pane);
     void create_shortcut_for_entry(Pane pane, const core::FileEntry& entry);
+    void extract_zip_entry(Pane pane, const core::FileEntry& entry);
     void rename_entry(Pane pane, const core::FileEntry& entry, const std::wstring& new_name);
     void batch_rename_entries(Pane pane, const std::vector<const core::FileEntry*>& entries,
                               const std::wstring& base, const std::wstring& anchor_name);
