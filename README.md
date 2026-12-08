@@ -139,7 +139,9 @@ The script rebuilds unless `-SkipBuild` is passed, stages the executable with th
 - `Unforgettable-0.2.0-win-x64-portable.zip`, ready to extract and run.
 - `Unforgettable-0.2.0-win-x64-setup.exe` when Inno Setup 6 is installed. The installer is per user (`%LOCALAPPDATA%\Programs\Unforgettable`), requests no elevation, registers an uninstaller and adds Start Menu and optional desktop shortcuts.
 
-Pass `-Sign -CertificateThumbprint <SHA1>` (or set `UNFORGETTABLE_CERT_THUMBPRINT`) to Authenticode-sign the executable and installer with a certificate already present in the Windows certificate store. Without a certificate the packages are produced unsigned. CI builds both x64 packages and the ARM64 portable archive.
+Pass `-Sign` with either `-CertificateThumbprint <SHA1>` (or `UNFORGETTABLE_CERT_THUMBPRINT`) for a certificate already in the Windows store, or `-CertificatePath <file.pfx>` (or `UNFORGETTABLE_CERT_PATH`) plus `UNFORGETTABLE_CERT_PASSWORD` for a PFX. The script signs the executable and installer with SHA-256, adds an RFC 3161 timestamp from `-TimestampServer` (DigiCert by default), and verifies every signature with `signtool verify /pa`. Without a certificate the packages are produced unsigned. CI signs the x64 artifacts when the `UNFORGETTABLE_CERT_BASE64` and `UNFORGETTABLE_CERT_PASSWORD` repository secrets are configured, and builds both x64 packages and the ARM64 portable archive either way.
+
+The appearance menu links to the GitHub releases page. The app does not download or install updates by itself: releases stay explicit, signed artifacts, and the browser handles any GitHub sign-in for the private repository.
 
 ## Architecture
 
@@ -215,6 +217,7 @@ Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of e
 - No search or indexing. The list shows lazy thumbnails for images, videos, PDFs, ebooks, camera raw files and common design formats, with shell icons for everything else.
 - ZIP archives are browsable, previewable and extractable, but read-only: creating, editing, renaming or deleting entries, dragging files into or out of an archive, and browsing a ZIP inside another ZIP are later phases. Opening an archived file hands it to its default app.
 - Network shares and cloud placeholders go through the same Windows filesystem APIs as local folders: mapped drives appear in the sidebar, UNC paths work in the path bar, and opening a server root lists its disk shares. Server discovery uses the Windows network providers and runs off the UI thread; on a workgroup with the computer browser unavailable it can stay empty or take a while, which is why direct UNC paths remain the reliable route. Credential and provider prompts are the Windows ones. Arrival and removal of removable media is not watched.
+- Updates are explicit signed packages from the releases page; there is no silent download or self-install path. The private repository has no public update feed, and the app never stores a GitHub token.
 - English and Spanish are included; other Windows display languages fall back to English. Windows error codes are mapped to stable in-app text rather than `FormatMessage` output.
 - Windows open as independent processes with tabs. Settings are per user and shared between windows; secondary windows never replace the primary session or write the settings file. The app never requests elevation.
 - x64 Debug and Release and ARM64 Release are built and tested on GitHub Actions, including the unit suite on a native Windows 11 ARM64 runner.

@@ -53,6 +53,7 @@ constexpr int kCommandToggleHidden = 1010;
 constexpr int kCommandToggleSystem = 1011;
 constexpr int kCommandToggleFoldersFirst = 1012;
 constexpr int kCommandOpenSettingsFolder = 1020;
+constexpr int kCommandOpenReleases = 1021;
 constexpr int kCommandLanguageSystem = 1030;
 constexpr int kCommandLanguageEnglish = 1031;
 constexpr int kCommandLanguageSpanish = 1032;
@@ -97,6 +98,7 @@ constexpr int kCommandNetworkServerBase = 3000;
 constexpr int kCommandNetworkRefresh = 3900;
 
 constexpr wchar_t kNetworkRootPath[] = L"\\\\";
+constexpr wchar_t kReleasesUrl[] = L"https://github.com/iyesska/unforgettable/releases/latest";
 
 constexpr DWORD kDwmUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmWindowCornerPreference = 33;
@@ -2580,6 +2582,8 @@ void MainWindow::show_settings_menu() {
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     items.push_back({ kCommandOpenSettingsFolder, core::tr(L"Open settings folder"), L"",
                       Icon::Gear, false, true, false, false, false });
+    items.push_back({ kCommandOpenReleases, core::tr(L"Open releases page"), L"",
+                      Icon::External, false, true, false, false, false });
 
     const D2D1_RECT_F toolbar_bounds = toolbar_.bounds();
     const D2D1_POINT_2F anchor =
@@ -2955,6 +2959,11 @@ void MainWindow::handle_command(int command) {
         }
         break;
     }
+    case kCommandOpenReleases:
+        if (!platform::shell_open(kReleasesUrl)) {
+            show_status_message(core::tr(L"The releases page could not be opened."));
+        }
+        break;
     case kCommandContextOpen:
         if (context_entries_.size() == 1) {
             open_entry(context_pane_, *context_entries_.front());

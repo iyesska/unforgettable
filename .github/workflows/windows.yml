@@ -57,8 +57,22 @@ jobs:
         run: choco install innosetup --no-progress -y
 
       - name: Package installer and portable archive
+        env:
+          UNFORGETTABLE_CERT_BASE64: ${{ secrets.UNFORGETTABLE_CERT_BASE64 }}
+          UNFORGETTABLE_CERT_PASSWORD: ${{ secrets.UNFORGETTABLE_CERT_PASSWORD }}
         shell: pwsh
-        run: ./scripts/package.ps1 -Configuration Release -Architecture x64 -SkipBuild -Installer
+        run: |
+          $arguments = @('-Configuration', 'Release', '-Architecture', 'x64', '-SkipBuild', '-Installer')
+          $pfx = Join-Path $env:RUNNER_TEMP 'unforgettable-signing.pfx'
+          if ($env:UNFORGETTABLE_CERT_BASE64) {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:UNFORGETTABLE_CERT_BASE64))
+            $arguments += @('-Sign', '-CertificatePath', $pfx)
+          }
+          try {
+            ./scripts/package.ps1 @arguments
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Upload x64 packages
         uses: actions/upload-artifact@v4

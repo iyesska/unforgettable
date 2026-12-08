@@ -9,7 +9,10 @@ param(
     [switch]$Installer,
     [switch]$Sign,
     [switch]$Test,
-    [string]$CertificateThumbprint = $env:UNFORGETTABLE_CERT_THUMBPRINT
+    [string]$CertificateThumbprint = $env:UNFORGETTABLE_CERT_THUMBPRINT,
+    [string]$CertificatePath = $env:UNFORGETTABLE_CERT_PATH,
+    [string]$CertificatePassword = $env:UNFORGETTABLE_CERT_PASSWORD,
+    [string]$TimestampServer = "http://timestamp.digicert.com"
 )
 
 $ErrorActionPreference = "Stop"
@@ -45,6 +48,34 @@ function Find-InnoCompiler {
         }
     }
     return $null
+}
+
+function Invoke-SignFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string]$SignTool
+    )
+
+    $arguments = @("sign", "/fd", "SHA256", "/tr", $TimestampServer, "/td", "SHA256")
+    if ($CertificateThumbprint) {
+        $arguments += @("/sha1", $CertificateThumbprint)
+    } else {
+        $arguments += @("/f", $CertificatePath)
+        if ($CertificatePassword) {
+            $arguments += @("/p", $CertificatePassword)
+        }
+    }
+    $arguments += $FilePath
+
+    & $SignTool @arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "Signing $FilePath failed with exit code $LASTEXITCODE."
+    }
+
+    & $SignTool verify /pa /v $FilePath
+    if ($LASTEXITCODE -ne 0) {
+        throw "Signature verification failed for $FilePath with exit code $LASTEXITCODE."
+    }
 }
 
 $cmakeText = Get-Content (Join-Path $root "CMakeLists.txt") -Raw
@@ -103,19 +134,26 @@ Copy-Item (Join-Path $root "assets\fonts\OFL.txt") (Join-Path $stage "Manrope-OF
 $stagedExe = Join-Path $stage "Unforgettable.exe"
 $signTool = $null
 if ($Sign) {
-    if (-not $CertificateThumbprint) {
-        throw "Signing requires a certificate thumbprint in -CertificateThumbprint or UNFORGETTABLE_CERT_THUMBPRINT."
+    if ($CertificateThumbprint -and $CertificatePath) {
+        throw "Use either a certificate thumbprint or a PFX path, not both."
+    }
+    if (-not $CertificateThumbprint -and -not $CertificatePath) {
+        throw "Signing requires a certificate thumbprint or PFX in UNFORGETTABLE_CERT_THUMBPRINT / UNFORGETTABLE_CERT_PATH, or -CertificateThumbprint / -CertificatePath."
+    }
+    if ($CertificatePath) {
+        if (-not (Test-Path $CertificatePath)) {
+            throw "The signing certificate was not found at $CertificatePath."
+        }
+        $CertificatePath = (Resolve-Path $CertificatePath).Path
     }
     $signTool = Find-SignTool
     if (-not $signTool) {
         throw "signtool.exe was not found in the Windows SDK."
     }
     Write-Host "Signing the application..." -ForegroundColor Cyan
-    & $signTool sign /sha1 $CertificateThumbprint /fd SHA256 `
-        /tr "http://timestamp.digicert.com" /td SHA256 $stagedExe
-    if ($LASTEXITCODE -ne 0) {
-        throw "Signing the application failed with exit code $LASTEXITCODE."
-    }
+    Invoke-SignFile -FilePath $stagedExe -SignTool $signTool
+} else {
+    Write-Host "Signing skipped. Pass -Sign with a certificate to produce signed packages." -ForegroundColor Yellow
 }
 
 if (Test-Path $portableZip) {
@@ -154,11 +192,7 @@ if ($Installer) {
     }
     if ($Sign) {
         Write-Host "Signing the installer..." -ForegroundColor Cyan
-        & $signTool sign /sha1 $CertificateThumbprint /fd SHA256 `
-            /tr "http://timestamp.digicert.com" /td SHA256 $setup
-        if ($LASTEXITCODE -ne 0) {
-            throw "Signing the installer failed with exit code $LASTEXITCODE."
-        }
+        Invoke-SignFile -FilePath $setup -SignTool $signTool
     }
     Write-Host "Installer: $setup"
 }
