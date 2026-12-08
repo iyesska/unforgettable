@@ -16,7 +16,7 @@ struct FolderDefinition {
     KNOWNFOLDERID folder_id;
 };
 
-const std::array<FolderDefinition, 7> kFolders{ {
+const std::array<FolderDefinition, 8> kFolders{ {
     { L"home", L"Home", FOLDERID_Profile },
     { L"desktop", L"Desktop", FOLDERID_Desktop },
     { L"downloads", L"Downloads", FOLDERID_Downloads },
@@ -24,6 +24,7 @@ const std::array<FolderDefinition, 7> kFolders{ {
     { L"pictures", L"Pictures", FOLDERID_Pictures },
     { L"music", L"Music", FOLDERID_Music },
     { L"videos", L"Videos", FOLDERID_Videos },
+    { L"onedrive", L"OneDrive", FOLDERID_OneDrive },
 } };
 
 bool directory_exists(const std::wstring& path) {

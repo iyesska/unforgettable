@@ -40,6 +40,7 @@ enum class Icon {
     Info,
     Alert,
     Split,
+    Cloud,
 };
 
 void draw_icon(Renderer& renderer, Icon icon, D2D1_RECT_F bounds, D2D1_COLOR_F color,

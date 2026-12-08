@@ -28,7 +28,7 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 - **Batch rename**: select several items, press `F2` and type a base name. Items become `Base (1).ext`, `Base (2).ext` and so on in list order, each keeping its own extension. Existing names are skipped and every generated name is validated before the first rename runs.
 - **Undo and redo for renames**: `Ctrl+Z` reverts the last rename or batch rename and `Ctrl+Y` (or `Ctrl+Shift+Z`) applies it again. Every step is checked for missing sources and name collisions before anything is touched, and starting a copy, move or delete clears the rename history so it can never act on stale paths.
 - **Drag and drop** between Unforgettable and Explorer or any other shell application. Drop onto empty list space, a folder row or a sidebar place; hold `Ctrl` to copy and `Shift` to move. Internal drags highlight the exact destination, and external drags show the native Windows drag image.
-- **Places and favorites sidebar** for Home, Desktop, Downloads, Documents, Pictures, Music and Videos, plus a FAVORITES section and every local drive with its actual free space.
+- **Places and favorites sidebar** for Home, Desktop, Downloads, Documents, Pictures, Music, Videos and OneDrive when available, plus a FAVORITES section and every local or mapped network drive with its actual free space. UNC paths can also be typed in the path bar.
 - **Custom window chrome** drawn with Direct2D: borderless window with native resize borders, snapping, shadow, maximize handling and taskbar icon. The supplied Unforgettable mark is used as the app icon and title-bar mark.
 - **Context menus** drawn inside the window: open, open in a new tab or split view, open with, show in Windows Explorer, cut, copy, rename, delete (including permanent), create shortcut, add to favorites, copy path(s), new folder, new text file, paste and the standard Windows Properties sheet.
 - **Status bar** with real data only: item and folder counts, selected size, drive free space, process working set and CPU usage.
@@ -211,7 +211,7 @@ Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of e
 - Tabs do not reorder by dragging and do not expose a tab context menu.
 - Copy, move and delete are delegated to the Windows shell engine, so conflict, elevation and long-operation prompts are the native Windows ones. In-app undo and redo cover renames only; deleted items are restored from the Recycle Bin.
 - No search, indexing, thumbnails or previews.
-- No custom handling for network shares, cloud placeholders or removable-media events; drives come from Windows, and enumeration reports real errors when a location is unavailable.
+- Network shares and cloud placeholders go through the same Windows filesystem APIs as local folders: mapped drives appear in the sidebar, UNC paths work in the path bar, and opening a placeholder hydrates it through its provider. Credential and provider prompts are the Windows ones. Arrival and removal of removable media is not watched.
 - English-only interface. Windows error codes are mapped to English text rather than the system language.
 - Windows open as independent processes with tabs. Settings are per user and shared between windows; secondary windows never replace the primary session or write the settings file. The app never requests elevation.
 - x64 Debug and Release and ARM64 Release are built and tested on GitHub Actions, including the unit suite on a native Windows 11 ARM64 runner.

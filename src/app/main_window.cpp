@@ -111,6 +111,9 @@ ui::Icon icon_for_place(const std::wstring& id) {
     if (id == L"videos") {
         return ui::Icon::Videos;
     }
+    if (id == L"onedrive") {
+        return ui::Icon::Cloud;
+    }
     return ui::Icon::Folder;
 }
 
