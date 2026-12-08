@@ -15,6 +15,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace uf::platform {
 namespace {
@@ -300,71 +301,103 @@ bool start_operation(HWND owner, const std::vector<std::wstring>& paths,
 struct ExtractRequest {
     HWND owner = nullptr;
     std::wstring archive;
+    std::vector<std::wstring> items;
     std::wstring destination;
     UINT_PTR operation_id = 0;
 };
 
-HRESULT run_extract(ExtractRequest request) {
-    const HRESULT initialized =
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    if (FAILED(initialized)) {
-        return initialized;
+HRESULT copy_shell_items(HWND owner, const std::vector<ComPtr<IShellItem>>& items,
+                         const std::wstring& destination) {
+    if (items.empty()) {
+        return S_FALSE;
     }
 
-    HRESULT result = S_OK;
-    ComPtr<IShellItem> archive;
-    if (SUCCEEDED(result)) {
-        result = SHCreateItemFromParsingName(request.archive.c_str(), nullptr,
-                                             IID_PPV_ARGS(archive.GetAddressOf()));
-    }
-
-    ComPtr<IEnumShellItems> children;
-    if (SUCCEEDED(result)) {
-        result = archive->BindToHandler(nullptr, BHID_EnumItems,
-                                        IID_PPV_ARGS(children.GetAddressOf()));
-    }
-
-    ComPtr<IShellItem> destination;
-    if (SUCCEEDED(result)) {
-        result = SHCreateItemFromParsingName(request.destination.c_str(), nullptr,
-                                             IID_PPV_ARGS(destination.GetAddressOf()));
+    ComPtr<IShellItem> destination_item;
+    HRESULT result = SHCreateItemFromParsingName(destination.c_str(), nullptr,
+                                                 IID_PPV_ARGS(destination_item.GetAddressOf()));
+    if (FAILED(result)) {
+        return result;
     }
 
     auto state = std::make_shared<OperationState>();
     ComPtr<IFileOperation> operation;
+    result = create_operation(owner, FOF_NOCONFIRMMKDIR, state, operation);
+    for (std::size_t index = 0; SUCCEEDED(result) && index < items.size(); ++index) {
+        result = operation->CopyItem(items[index].Get(), destination_item.Get(), nullptr, nullptr);
+    }
     if (SUCCEEDED(result)) {
-        result = create_operation(request.owner, FOF_NOCONFIRMMKDIR, state, operation);
-    }
-
-    bool queued = false;
-    while (SUCCEEDED(result)) {
-        ComPtr<IShellItem> child;
-        const HRESULT next = children->Next(1, child.GetAddressOf(), nullptr);
-        if (next == S_FALSE) {
-            break;
-        }
-        if (FAILED(next)) {
-            result = next;
-            break;
-        }
-        if (child == nullptr) {
-            break;
-        }
-        result = operation->CopyItem(child.Get(), destination.Get(), nullptr, nullptr);
-        queued = queued || SUCCEEDED(result);
-    }
-
-    if (SUCCEEDED(result) && queued) {
         result = operation->PerformOperations();
     }
     if (SUCCEEDED(result) && FAILED(state->result)) {
         result = state->result;
     }
+    return result;
+}
+
+HRESULT run_extract(ExtractRequest request) {
+    HRESULT result =
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (SUCCEEDED(result)) {
+        std::vector<ComPtr<IShellItem>> items;
+
+        if (!request.archive.empty()) {
+            ComPtr<IShellItem> archive;
+            result = SHCreateItemFromParsingName(request.archive.c_str(), nullptr,
+                                                 IID_PPV_ARGS(archive.GetAddressOf()));
+            ComPtr<IEnumShellItems> children;
+            if (SUCCEEDED(result)) {
+                result = archive->BindToHandler(nullptr, BHID_EnumItems,
+                                                IID_PPV_ARGS(children.GetAddressOf()));
+            }
+            while (SUCCEEDED(result)) {
+                ComPtr<IShellItem> child;
+                const HRESULT next = children->Next(1, child.GetAddressOf(), nullptr);
+                if (next == S_FALSE) {
+                    break;
+                }
+                if (FAILED(next)) {
+                    result = next;
+                    break;
+                }
+                if (child == nullptr) {
+                    break;
+                }
+                items.push_back(std::move(child));
+            }
+        } else {
+            items.reserve(request.items.size());
+            for (const std::wstring& path : request.items) {
+                ComPtr<IShellItem> item;
+                result = SHCreateItemFromParsingName(path.c_str(), nullptr,
+                                                     IID_PPV_ARGS(item.GetAddressOf()));
+                if (FAILED(result)) {
+                    break;
+                }
+                items.push_back(std::move(item));
+            }
+        }
+
+        if (SUCCEEDED(result)) {
+            result = copy_shell_items(request.owner, items, request.destination);
+        }
+        CoUninitialize();
+    }
 
     PostMessageW(request.owner, kFileOperationFinishedMessage,
                  static_cast<WPARAM>(request.operation_id), static_cast<LPARAM>(result));
-    CoUninitialize();
     return result;
+}
+
+bool start_extract(ExtractRequest request, std::wstring& error) {
+    try {
+        std::thread([request = std::move(request)]() mutable {
+            run_extract(std::move(request));
+        }).detach();
+    } catch (const std::system_error&) {
+        error = L"The background operation could not be started.";
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -405,15 +438,32 @@ bool extract_archive(HWND owner, const std::wstring& archive, const std::wstring
     request.archive = archive;
     request.destination = destination;
     request.operation_id = operation_id;
-    try {
-        std::thread([request = std::move(request)]() mutable {
-            run_extract(std::move(request));
-        }).detach();
-    } catch (const std::system_error&) {
-        error = L"The background operation could not be started.";
+    return start_extract(std::move(request), error);
+}
+
+bool extract_archive_items(HWND owner, const std::vector<std::wstring>& items,
+                           const std::wstring& destination, UINT_PTR operation_id,
+                           std::wstring& error) {
+    if (items.empty()) {
+        error = L"There are no items to extract.";
         return false;
     }
-    return true;
+    if (destination.empty()) {
+        error = L"The destination folder is missing.";
+        return false;
+    }
+    if (GetFileAttributesW(core::to_extended_path(destination).c_str()) ==
+        INVALID_FILE_ATTRIBUTES) {
+        error = L"The destination folder is no longer there.";
+        return false;
+    }
+
+    ExtractRequest request;
+    request.owner = owner;
+    request.items = items;
+    request.destination = destination;
+    request.operation_id = operation_id;
+    return start_extract(std::move(request), error);
 }
 
 bool rename_item(const std::wstring& path, const std::wstring& new_name, std::wstring& error) {

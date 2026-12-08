@@ -43,6 +43,8 @@ add_library(unforgettable_core STATIC
     src/core/storage/settings.h
     src/platform/windows/clipboard.cpp
     src/platform/windows/clipboard.h
+    src/platform/windows/archive.cpp
+    src/platform/windows/archive.h
     src/platform/windows/drives.cpp
     src/platform/windows/drives.h
     src/platform/windows/file_clipboard.cpp
@@ -187,6 +189,7 @@ if(UNFORGETTABLE_BUILD_TESTS)
         tests/unit/history_tests.cpp
         tests/unit/rename_history_tests.cpp
         tests/unit/preview_tests.cpp
+        tests/unit/archive_tests.cpp
     )
     target_link_libraries(unforgettable_tests PRIVATE unforgettable_core)
     target_compile_definitions(unforgettable_tests PRIVATE UNICODE _UNICODE NOMINMAX)

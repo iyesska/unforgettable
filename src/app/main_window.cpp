@@ -5,6 +5,7 @@
 #include "core/filesystem/drop_rules.h"
 #include "core/filesystem/format_utils.h"
 #include "core/filesystem/path_utils.h"
+#include "platform/windows/archive.h"
 #include "platform/windows/clipboard.h"
 #include "platform/windows/file_clipboard.h"
 #include "platform/windows/file_drag.h"
@@ -70,6 +71,7 @@ constexpr int kCommandContextDeletePermanent = 2014;
 constexpr int kCommandContextOpenSplit = 2015;
 constexpr int kCommandContextQuickLook = 2016;
 constexpr int kCommandContextExtract = 2017;
+constexpr int kCommandContextExtractItems = 2018;
 
 constexpr int kCommandBackgroundRefresh = 2101;
 constexpr int kCommandBackgroundReveal = 2102;
@@ -82,6 +84,7 @@ constexpr int kCommandBackgroundNewTextFile = 2108;
 constexpr int kCommandBackgroundOpenTab = 2109;
 constexpr int kCommandBackgroundSplit = 2110;
 constexpr int kCommandBackgroundNewWindow = 2111;
+constexpr int kCommandBackgroundExtractAll = 2112;
 
 constexpr int kCommandSidebarOpenTab = 2201;
 constexpr int kCommandSidebarFavorite = 2202;
@@ -440,6 +443,11 @@ void MainWindow::on_selection_changed(Pane pane) {
 }
 
 void MainWindow::open_quick_look() {
+    if (pane_in_archive(focused_pane())) {
+        show_status_message(
+            L"Quick Look isn't available inside archives yet. Extract the item to preview it.");
+        return;
+    }
     ui::FileListView& list = list_for(focused_pane());
     if (!list.has_selection()) {
         show_status_message(L"Select a file or folder to preview.");
@@ -522,16 +530,18 @@ std::wstring MainWindow::drop_target_at(POINT screen) const {
     const D2D1_POINT_2F point = D2D1::Point2F(static_cast<float>(client.x) / scale,
                                               static_cast<float>(client.y) / scale);
 
+    std::wstring target;
     if (ui::contains(sidebar_.bounds(), point.x, point.y)) {
-        return sidebar_.PathAt(point.x, point.y);
+        target = sidebar_.PathAt(point.x, point.y);
+    } else if (ui::contains(file_list_.bounds(), point.x, point.y)) {
+        target = file_list_.DropDestinationAt(point.x, point.y);
+    } else if (split_visible_ && ui::contains(secondary_list_.bounds(), point.x, point.y)) {
+        target = secondary_list_.DropDestinationAt(point.x, point.y);
     }
-    if (ui::contains(file_list_.bounds(), point.x, point.y)) {
-        return file_list_.DropDestinationAt(point.x, point.y);
+    if (!target.empty() && platform::locate_archive(target).valid()) {
+        return {};
     }
-    if (split_visible_ && ui::contains(secondary_list_.bounds(), point.x, point.y)) {
-        return secondary_list_.DropDestinationAt(point.x, point.y);
-    }
-    return {};
+    return target;
 }
 
 void MainWindow::on_drop_hover(const std::wstring& destination) {
@@ -552,6 +562,11 @@ void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
     file_list_.SetDropDestination({});
     secondary_list_.SetDropDestination({});
     invalidate_all();
+
+    if (platform::locate_archive(destination).valid()) {
+        show_status_message(L"Copying into an archive isn't supported yet.");
+        return;
+    }
 
     const std::vector<std::wstring> accepted =
         core::filter_drop_sources(sources, destination);
@@ -580,6 +595,13 @@ void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
 void MainWindow::start_drag_from_list() {
     drag_pending_ = false;
     if (drag_paths_.empty()) {
+        return;
+    }
+    if (platform::locate_archive(path_for(focused_pane())).valid()) {
+        drag_paths_.clear();
+        show_status_message(
+            L"Dragging out of an archive isn't supported yet. Use Extract next to archive.");
+        invalidate_all();
         return;
     }
 
@@ -639,6 +661,9 @@ std::wstring MainWindow::resolve_initial_path() const {
         if (normalized.empty()) {
             return {};
         }
+        if (platform::locate_archive(normalized).valid()) {
+            return normalized;
+        }
         const DWORD attributes = GetFileAttributesW(normalized.c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES) {
             return {};
@@ -695,6 +720,10 @@ core::NavigationHistory& MainWindow::history_for(Pane pane) {
 
 bool MainWindow::loading_for(Pane pane) const {
     return pane == Pane::Secondary ? secondary_loading_ : loading_;
+}
+
+bool MainWindow::pane_in_archive(Pane pane) const {
+    return platform::locate_archive(path_for(pane)).valid();
 }
 
 void MainWindow::set_focused_pane(Pane pane) {
@@ -1113,7 +1142,8 @@ void MainWindow::start_load(bool keep_listing) {
     TabState& tab = tabs_[active_tab_];
     tab.path = current_path_;
     if (watcher_) {
-        watcher_->Watch(current_path_);
+        watcher_->Watch(platform::locate_archive(current_path_).valid() ? std::wstring{}
+                                                                        : current_path_);
     }
     if (!keep_listing) {
         file_list_.SetListing(nullptr);
@@ -1141,7 +1171,9 @@ void MainWindow::start_load_secondary(bool keep_listing) {
         return;
     }
     if (secondary_watcher_) {
-        secondary_watcher_->Watch(secondary_path_);
+        secondary_watcher_->Watch(platform::locate_archive(secondary_path_).valid()
+                                      ? std::wstring{}
+                                      : secondary_path_);
     }
     if (!keep_listing) {
         secondary_list_.SetListing(nullptr);
@@ -1688,6 +1720,11 @@ void MainWindow::copy_selected_paths(Pane pane) {
 }
 
 void MainWindow::copy_selection(Pane pane, bool move) {
+    if (pane_in_archive(pane)) {
+        show_status_message(
+            L"Copy and cut aren't available inside archives. Use Extract here instead.");
+        return;
+    }
     const std::vector<const core::FileEntry*> entries = list_for(pane).selected_entries();
     if (entries.empty()) {
         return;
@@ -1712,6 +1749,10 @@ void MainWindow::copy_selection(Pane pane, bool move) {
 }
 
 void MainWindow::paste_clipboard(Pane pane) {
+    if (pane_in_archive(pane)) {
+        show_status_message(L"Pasting into an archive isn't supported yet.");
+        return;
+    }
     const std::wstring destination = path_for(pane);
     if (destination.empty()) {
         return;
@@ -1780,6 +1821,11 @@ void MainWindow::paste_clipboard(Pane pane) {
 }
 
 void MainWindow::delete_selection(Pane pane, bool permanent) {
+    if (pane_in_archive(pane)) {
+        show_status_message(
+            L"Deleting inside an archive isn't supported. Extract the item first.");
+        return;
+    }
     const std::vector<const core::FileEntry*> entries =
         list_for(pane).selected_entries();
     if (entries.empty()) {
@@ -1831,6 +1877,11 @@ void MainWindow::delete_selection(Pane pane, bool permanent) {
 }
 
 void MainWindow::begin_rename() {
+    if (pane_in_archive(focused_pane())) {
+        show_status_message(
+            L"Renaming inside an archive isn't supported. Extract the item first.");
+        return;
+    }
     const std::size_t count = list_for(focused_pane()).selected_count();
     if (count == 0) {
         show_status_message(L"Select an item to rename.");
@@ -1848,6 +1899,10 @@ void MainWindow::begin_rename() {
 }
 
 void MainWindow::create_folder(Pane pane) {
+    if (pane_in_archive(pane)) {
+        show_status_message(L"New items can't be created inside an archive.");
+        return;
+    }
     const std::wstring folder = path_for(pane);
     if (folder.empty()) {
         return;
@@ -1881,6 +1936,10 @@ void MainWindow::create_folder(Pane pane) {
 }
 
 void MainWindow::create_text_file(Pane pane) {
+    if (pane_in_archive(pane)) {
+        show_status_message(L"New items can't be created inside an archive.");
+        return;
+    }
     const std::wstring folder = path_for(pane);
     if (folder.empty()) {
         return;
@@ -1918,6 +1977,10 @@ void MainWindow::create_text_file(Pane pane) {
 }
 
 void MainWindow::create_shortcut_for_entry(Pane pane, const core::FileEntry& entry) {
+    if (pane_in_archive(pane)) {
+        show_status_message(L"Shortcuts can't be created inside an archive.");
+        return;
+    }
     const std::wstring folder = path_for(pane);
     const std::wstring target = entry_full_path(folder, entry);
     if (target.empty() || folder.empty()) {
@@ -1949,23 +2012,32 @@ void MainWindow::create_shortcut_for_entry(Pane pane, const core::FileEntry& ent
     refresh_pane(pane);
 }
 
-void MainWindow::extract_zip_entry(Pane pane, const core::FileEntry& entry) {
-    const std::wstring folder = path_for(pane);
-    if (folder.empty() || entry.name.size() <= 4) {
+void MainWindow::extract_archive_to_new_folder(const std::wstring& archive, Pane pane) {
+    if (archive.empty()) {
+        return;
+    }
+    const std::wstring parent = core::parent_path(archive);
+    if (parent.empty()) {
         return;
     }
 
-    std::wstring base = entry.name.substr(0, entry.name.size() - 4);
+    std::wstring base = core::file_name(archive);
+    if (base.size() > 4) {
+        base.resize(base.size() - 4);
+    } else {
+        base.clear();
+    }
     if (base.empty()) {
         base = L"Archive";
     }
+
     std::wstring destination_name = base;
-    std::wstring destination = core::join_path(folder, destination_name);
+    std::wstring destination = core::join_path(parent, destination_name);
     int suffix = 2;
     while (GetFileAttributesW(core::to_extended_path(destination).c_str()) !=
            INVALID_FILE_ATTRIBUTES) {
         destination_name = base + L" (" + std::to_wstring(suffix) + L")";
-        destination = core::join_path(folder, destination_name);
+        destination = core::join_path(parent, destination_name);
         ++suffix;
     }
 
@@ -1977,24 +2049,88 @@ void MainWindow::extract_zip_entry(Pane pane, const core::FileEntry& entry) {
 
     const UINT_PTR operation_id = next_operation_id_++;
     std::wstring error;
-    if (!platform::extract_archive(window_, entry_full_path(folder, entry), destination,
-                                   operation_id, error)) {
+    if (!platform::extract_archive(window_, archive, destination, operation_id, error)) {
         RemoveDirectoryW(core::to_extended_path(destination).c_str());
         platform::show_operation_error(window_, L"The archive could not be extracted.", error);
         return;
     }
 
-    if (pane == Pane::Secondary) {
-        secondary_pending_select_name_ = destination_name;
-    } else {
-        pending_select_name_ = destination_name;
+    if (core::paths_equal(path_for(pane), parent)) {
+        if (pane == Pane::Secondary) {
+            secondary_pending_select_name_ = destination_name;
+        } else {
+            pending_select_name_ = destination_name;
+        }
     }
-    active_operations_[operation_id] = L"Extracted " + entry.name + L".";
-    show_status_message(L"Extracting " + entry.name + L"...");
+    const std::wstring name = core::file_name(archive);
+    active_operations_[operation_id] = L"Extracted " + name + L".";
+    show_status_message(L"Extracting " + name + L"...");
+}
+
+void MainWindow::extract_zip_entry(Pane pane, const core::FileEntry& entry) {
+    if (pane_in_archive(pane) || entry.name.size() <= 4) {
+        return;
+    }
+    const std::wstring folder = path_for(pane);
+    if (folder.empty()) {
+        return;
+    }
+    extract_archive_to_new_folder(core::join_path(folder, entry.name), pane);
+}
+
+void MainWindow::extract_current_archive(Pane pane) {
+    const platform::ArchiveLocation location = platform::locate_archive(path_for(pane));
+    if (!location.valid()) {
+        return;
+    }
+    extract_archive_to_new_folder(location.archive, pane);
+}
+
+void MainWindow::extract_archive_selection(Pane pane) {
+    const platform::ArchiveLocation location = platform::locate_archive(path_for(pane));
+    if (!location.valid()) {
+        return;
+    }
+    const std::vector<const core::FileEntry*> entries = list_for(pane).selected_entries();
+    if (entries.empty()) {
+        return;
+    }
+
+    std::vector<std::wstring> items;
+    items.reserve(entries.size());
+    for (const core::FileEntry* entry : entries) {
+        if (entry != nullptr) {
+            items.push_back(entry_full_path(path_for(pane), *entry));
+        }
+    }
+    if (items.empty()) {
+        return;
+    }
+
+    const std::wstring destination = core::parent_path(location.archive);
+    if (destination.empty()) {
+        show_status_message(L"The archive's folder is no longer available.");
+        return;
+    }
+
+    const UINT_PTR operation_id = next_operation_id_++;
+    std::wstring error;
+    if (!platform::extract_archive_items(window_, items, destination, operation_id, error)) {
+        platform::show_operation_error(window_, L"The items could not be extracted.", error);
+        return;
+    }
+
+    const std::wstring label = item_count_label(items.size());
+    active_operations_[operation_id] = L"Extracted " + label + L".";
+    show_status_message(L"Extracting " + label + L" next to " + core::file_name(location.archive) +
+                        L"...");
 }
 
 void MainWindow::rename_entry(Pane pane, const core::FileEntry& entry,
                               const std::wstring& new_name) {
+    if (pane_in_archive(pane)) {
+        return;
+    }
     const std::wstring folder = path_for(pane);
     const std::wstring old_path = entry_full_path(folder, entry);
     std::wstring error;
@@ -2025,6 +2161,9 @@ void MainWindow::batch_rename_entries(Pane pane,
                                       const std::vector<const core::FileEntry*>& entries,
                                       const std::wstring& base,
                                       const std::wstring& anchor_name) {
+    if (pane_in_archive(pane)) {
+        return;
+    }
     ui::FileListView& list = list_for(pane);
     const core::DirectoryListing* listing = list.listing();
     if (listing == nullptr || listing->entries == nullptr || entries.size() < 2) {
@@ -2251,8 +2390,10 @@ void MainWindow::open_entry(Pane pane, const core::FileEntry& entry) {
         pane = Pane::Primary;
     }
     set_focused_pane(pane);
-    const std::wstring path = entry_full_path(path_for(pane), entry);
-    if (entry.is_directory) {
+    const std::wstring folder = path_for(pane);
+    const std::wstring path = entry_full_path(folder, entry);
+    const bool in_archive = platform::locate_archive(folder).valid();
+    if (entry.is_directory || (!in_archive && is_zip_file(entry.name))) {
         if (pane == Pane::Secondary) {
             navigate_secondary_to(path, true);
         } else {
@@ -2415,77 +2556,99 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
     }
 
     const bool single = context_entries_.size() == 1;
+    const bool in_archive = platform::locate_archive(context_base_path_).valid();
     std::vector<MenuItem> items;
     std::wstring heading;
 
     if (single) {
         const core::FileEntry& entry = *context_entries_.front();
         heading = entry.name;
+        const bool zip = !in_archive && !entry.is_directory && is_zip_file(entry.name);
+        const bool container = entry.is_directory || zip;
+
         items.push_back({ kCommandContextOpen,
-                          entry.is_directory ? L"Open folder" : L"Open file", L"Enter",
-                          entry.is_directory ? Icon::Folder : Icon::File, false, true, false,
+                          entry.is_directory ? L"Open folder"
+                                             : (zip ? L"Open archive" : L"Open file"),
+                          L"Enter", container ? Icon::Folder : Icon::File, false, true, false,
                           false, false });
-        items.push_back({ kCommandContextQuickLook, L"Quick Look", L"Space", Icon::Info, false,
-                          true, false, false, false });
-        if (entry.is_directory) {
+        if (!in_archive && !zip) {
+            items.push_back({ kCommandContextQuickLook, L"Quick Look", L"Space", Icon::Info,
+                              false, true, false, false, false });
+        }
+        if (container) {
             items.push_back({ kCommandContextOpenTab, L"Open in new tab", L"Middle-click",
                               Icon::External, false, true, false, false, false });
             items.push_back({ kCommandContextOpenSplit, L"Open in split view", L"",
                               Icon::Split, false, true, false, false, false });
-        } else {
+        } else if (!in_archive) {
             items.push_back({ kCommandContextOpenWith, L"Open with\u2026", L"", Icon::External,
                               false, true, false, false, false });
         }
-        if (!entry.is_directory && is_zip_file(entry.name)) {
-            items.push_back({ kCommandContextExtract, L"Extract here", L"", Icon::Folder, false,
-                              true, false, false, false });
+
+        if (in_archive) {
+            items.push_back({ kCommandContextExtractItems, L"Extract next to archive", L"",
+                              Icon::Folder, false, true, false, false, false });
+            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+            items.push_back({ kCommandContextCopyPath, L"Copy path", L"Ctrl+Shift+C", Icon::Copy,
+                              false, true, false, false, false });
+        } else {
+            if (zip) {
+                items.push_back({ kCommandContextExtract, L"Extract here", L"", Icon::Folder,
+                                  false, true, false, false, false });
+            }
+            items.push_back({ kCommandContextReveal, L"Show in Explorer", L"", Icon::External,
+                              false, true, false, false, false });
+            if (entry.is_directory) {
+                const bool favorite =
+                    is_favorite(core::join_path(context_base_path_, entry.name));
+                items.push_back({ favorite ? kCommandContextUnfavorite : kCommandContextFavorite,
+                                  favorite ? L"Remove from favorites" : L"Add to favorites", L"",
+                                  Icon::Star, false, true, false, false, false });
+            }
+            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+            items.push_back({ kCommandContextCut, L"Cut", L"Ctrl+X", Icon::None, false, true,
+                              false, false, false });
+            items.push_back({ kCommandContextCopy, L"Copy", L"Ctrl+C", Icon::Copy, false, true,
+                              false, false, false });
+            items.push_back({ kCommandContextRename, L"Rename", L"F2", Icon::Pencil, false, true,
+                              false, false, false });
+            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+            items.push_back({ kCommandContextDelete, L"Delete", L"Del", Icon::None, false, true,
+                              false, false, true });
+            items.push_back({ kCommandContextDeletePermanent, L"Delete permanently", L"Shift+Del",
+                              Icon::None, false, true, false, false, true });
+            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+            items.push_back({ kCommandContextShortcut, L"Create shortcut", L"", Icon::External,
+                              false, true, false, false, false });
+            items.push_back({ kCommandContextCopyPath, L"Copy path", L"Ctrl+Shift+C", Icon::Copy,
+                              false, true, false, false, false });
+            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+            items.push_back({ kCommandContextProperties, L"Properties", L"Alt+Enter", Icon::Info,
+                              false, true, false, false, false });
         }
-        items.push_back({ kCommandContextReveal, L"Show in Explorer", L"", Icon::External,
-                          false, true, false, false, false });
-        if (entry.is_directory) {
-            const bool favorite =
-                is_favorite(core::join_path(context_base_path_, entry.name));
-            items.push_back({ favorite ? kCommandContextUnfavorite : kCommandContextFavorite,
-                              favorite ? L"Remove from favorites" : L"Add to favorites", L"",
-                              Icon::Star, false, true, false, false, false });
-        }
-        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-        items.push_back({ kCommandContextCut, L"Cut", L"Ctrl+X", Icon::None, false, true, false,
-                          false, false });
-        items.push_back({ kCommandContextCopy, L"Copy", L"Ctrl+C", Icon::Copy, false, true, false,
-                          false, false });
-        items.push_back({ kCommandContextRename, L"Rename", L"F2", Icon::Pencil, false, true,
-                          false, false, false });
-        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-        items.push_back({ kCommandContextDelete, L"Delete", L"Del", Icon::None, false, true,
-                          false, false, true });
-        items.push_back({ kCommandContextDeletePermanent, L"Delete permanently", L"Shift+Del",
-                          Icon::None, false, true, false, false, true });
-        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-        items.push_back({ kCommandContextShortcut, L"Create shortcut", L"", Icon::External, false,
-                          true, false, false, false });
-        items.push_back({ kCommandContextCopyPath, L"Copy path", L"Ctrl+Shift+C", Icon::Copy,
-                          false, true, false, false, false });
-        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-        items.push_back({ kCommandContextProperties, L"Properties", L"Alt+Enter", Icon::Info,
-                          false, true, false, false, false });
     } else {
         heading = std::to_wstring(context_entries_.size()) + L" items";
-        items.push_back({ kCommandContextQuickLook, L"Quick Look", L"Space", Icon::Info, false,
-                          true, false, false, false });
-        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-        items.push_back({ kCommandContextCut, L"Cut", L"Ctrl+X", Icon::None, false, true, false,
-                          false, false });
-        items.push_back({ kCommandContextCopy, L"Copy", L"Ctrl+C", Icon::Copy, false, true, false,
-                          false, false });
-        items.push_back({ kCommandContextRename, L"Batch rename\u2026", L"F2", Icon::Pencil,
-                          false, true, false, false, false });
-        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-        items.push_back({ kCommandContextDelete, L"Delete", L"Del", Icon::None, false, true, false,
-                          false, true });
-        items.push_back({ kCommandContextDeletePermanent, L"Delete permanently", L"Shift+Del",
-                          Icon::None, false, true, false, false, true });
-        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+        if (in_archive) {
+            items.push_back({ kCommandContextExtractItems, L"Extract next to archive", L"",
+                              Icon::Folder, false, true, false, false, false });
+            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+        } else {
+            items.push_back({ kCommandContextQuickLook, L"Quick Look", L"Space", Icon::Info,
+                              false, true, false, false, false });
+            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+            items.push_back({ kCommandContextCut, L"Cut", L"Ctrl+X", Icon::None, false, true,
+                              false, false, false });
+            items.push_back({ kCommandContextCopy, L"Copy", L"Ctrl+C", Icon::Copy, false, true,
+                              false, false, false });
+            items.push_back({ kCommandContextRename, L"Batch rename\u2026", L"F2", Icon::Pencil,
+                              false, true, false, false, false });
+            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+            items.push_back({ kCommandContextDelete, L"Delete", L"Del", Icon::None, false, true,
+                              false, false, true });
+            items.push_back({ kCommandContextDeletePermanent, L"Delete permanently", L"Shift+Del",
+                              Icon::None, false, true, false, false, true });
+            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+        }
         items.push_back({ kCommandContextCopyPath, L"Copy paths", L"Ctrl+Shift+C", Icon::Copy,
                           false, true, false, false, false });
     }
@@ -2502,8 +2665,27 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     context_base_path_ = path_for(pane);
     list_for(pane).ClearSelection();
     context_entries_.clear();
-    const bool can_paste = IsClipboardFormatAvailable(CF_HDROP) != FALSE;
     std::vector<MenuItem> items;
+
+    if (platform::locate_archive(context_base_path_).valid()) {
+        items.push_back({ kCommandBackgroundExtractAll, L"Extract all", L"", Icon::Folder, false,
+                          true, false, false, false });
+        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+        items.push_back({ kCommandBackgroundRefresh, L"Refresh", L"F5", Icon::Refresh, false,
+                          true, false, false, false });
+        items.push_back({ kCommandBackgroundOpenTab, L"Open in new tab", L"", Icon::External,
+                          false, true, false, false, false });
+        items.push_back({ kCommandBackgroundNewWindow, L"Open in new window", L"Ctrl+N",
+                          Icon::External, false, true, false, false, false });
+        items.push_back({ kCommandBackgroundSplit,
+                          split_visible_ ? L"Close split view" : L"Split view", L"Ctrl+Shift+E",
+                          Icon::Split, split_visible_, true, false, false, false });
+        popup_.Show(renderer_, std::move(items), anchor, false, L"ARCHIVE", context_base_path_);
+        invalidate_all();
+        return;
+    }
+
+    const bool can_paste = IsClipboardFormatAvailable(CF_HDROP) != FALSE;
     items.push_back({ kCommandBackgroundNewFolder, L"New folder", L"Ctrl+Shift+N", Icon::Folder,
                       false, true, false, false, false });
     items.push_back({ kCommandBackgroundNewTextFile, L"New text file", L"", Icon::File, false,
@@ -2598,14 +2780,20 @@ void MainWindow::handle_command(int command) {
         }
         break;
     case kCommandContextOpenSplit:
-        if (context_entries_.size() == 1 && context_entries_.front()->is_directory) {
-            const std::wstring path =
-                entry_full_path(context_base_path_, *context_entries_.front());
-            if (!split_visible_) {
-                toggle_split();
+        if (context_entries_.size() == 1) {
+            const core::FileEntry& entry = *context_entries_.front();
+            const bool container =
+                entry.is_directory ||
+                (!platform::locate_archive(context_base_path_).valid() &&
+                 is_zip_file(entry.name));
+            if (container) {
+                const std::wstring path = entry_full_path(context_base_path_, entry);
+                if (!split_visible_) {
+                    toggle_split();
+                }
+                navigate_secondary_to(path, true);
+                set_focused_pane(Pane::Secondary);
             }
-            navigate_secondary_to(path, true);
-            set_focused_pane(Pane::Secondary);
         }
         break;
     case kCommandContextOpenWith:
@@ -2618,6 +2806,9 @@ void MainWindow::handle_command(int command) {
         if (context_entries_.size() == 1) {
             extract_zip_entry(context_pane_, *context_entries_.front());
         }
+        break;
+    case kCommandContextExtractItems:
+        extract_archive_selection(context_pane_);
         break;
     case kCommandContextShortcut:
         if (context_entries_.size() == 1) {
@@ -2700,6 +2891,9 @@ void MainWindow::handle_command(int command) {
         break;
     case kCommandBackgroundPaste:
         paste_clipboard(context_pane_);
+        break;
+    case kCommandBackgroundExtractAll:
+        extract_current_archive(context_pane_);
         break;
     case kCommandBackgroundOpenTab:
         if (!context_base_path_.empty()) {
@@ -2901,7 +3095,8 @@ void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
             set_focused_pane(pane);
             focus_ = FocusArea::List;
             changed = list.OnMouseDown(x, y, modifiers);
-            if (list.CanStartDrag(x, y)) {
+            if (list.CanStartDrag(x, y) &&
+                !platform::locate_archive(path_for(pane)).valid()) {
                 const std::vector<const core::FileEntry*> entries = list.selected_entries();
                 drag_paths_.reserve(entries.size());
                 for (const core::FileEntry* entry : entries) {
@@ -2948,7 +3143,10 @@ void MainWindow::handle_middle_click(float x, float y) {
 
     if (split_visible_ && ui::contains(secondary_list_.bounds(), x, y)) {
         const core::FileEntry* entry = secondary_list_.EntryAt(x, y);
-        if (entry != nullptr && entry->is_directory) {
+        if (entry != nullptr &&
+            (entry->is_directory ||
+             (!platform::locate_archive(secondary_path_).valid() &&
+              is_zip_file(entry->name)))) {
             open_in_new_tab(core::join_path(secondary_path_, entry->name));
         }
         return;
@@ -2957,7 +3155,9 @@ void MainWindow::handle_middle_click(float x, float y) {
         return;
     }
     const core::FileEntry* entry = file_list_.EntryAt(x, y);
-    if (entry != nullptr && entry->is_directory) {
+    if (entry != nullptr &&
+        (entry->is_directory ||
+         (!platform::locate_archive(current_path_).valid() && is_zip_file(entry->name)))) {
         open_in_new_tab(core::join_path(current_path_, entry->name));
     }
 }

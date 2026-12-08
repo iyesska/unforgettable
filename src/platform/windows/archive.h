@@ -1,0 +1,36 @@
+#pragma once
+
+#include "core/filesystem/file_entry.h"
+
+#include <windows.h>
+
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace uf::platform {
+
+/// A path that resolves inside a ZIP archive. The archive is a real file on
+/// disk; `internal` is the backslash-separated path kept inside it and is empty
+/// at the archive root.
+struct ArchiveLocation {
+    std::wstring archive;
+    std::wstring internal;
+
+    [[nodiscard]] bool valid() const noexcept {
+        return !archive.empty();
+    }
+};
+
+/// Finds the outermost ZIP file that contains `path`. Paths that merely look
+/// like archives but point at real directories are treated as normal folders.
+ArchiveLocation locate_archive(const std::wstring& path);
+
+/// Enumerates a folder inside a ZIP archive through the Windows shell namespace.
+/// Blocking; call from a worker thread. Returns false and fills `error` when the
+/// archive or the internal folder can't be read.
+bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileEntry>& entries,
+                       std::wstring& error,
+                       const std::function<bool()>& is_canceled = {});
+
+} // namespace uf::platform

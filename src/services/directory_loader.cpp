@@ -1,7 +1,9 @@
 #include "services/directory_loader.h"
 #include "core/filesystem/directory_enumerator.h"
+#include "platform/windows/archive.h"
 #include "platform/windows/drives.h"
 
+#include <algorithm>
 #include <chrono>
 #include <objbase.h>
 #include <utility>
@@ -125,8 +127,27 @@ void DirectoryLoader::Run() {
             auto is_canceled = [this, token]() {
                 return generation_.load(std::memory_order_relaxed) != token;
             };
-            core::EnumerationResult enumerated =
-                core::DirectoryEnumerator::Enumerate(task.path, task.options, is_canceled);
+            const platform::ArchiveLocation archive = platform::locate_archive(task.path);
+            core::EnumerationResult enumerated;
+            if (archive.valid()) {
+                std::wstring error;
+                if (!platform::enumerate_archive(task.path, enumerated.entries, error,
+                                                 is_canceled)) {
+                    enumerated.error_message = std::move(error);
+                }
+                if (!task.options.include_hidden) {
+                    std::erase_if(enumerated.entries,
+                                  [](const core::FileEntry& entry) { return entry.is_hidden(); });
+                }
+                if (!task.options.include_system) {
+                    std::erase_if(enumerated.entries,
+                                  [](const core::FileEntry& entry) { return entry.is_system(); });
+                }
+                enumerated.elapsed_microseconds = elapsed_microseconds(start);
+            } else {
+                enumerated =
+                    core::DirectoryEnumerator::Enumerate(task.path, task.options, is_canceled);
+            }
 
             if (generation_.load(std::memory_order_relaxed) != token) {
                 continue;
@@ -137,6 +158,7 @@ void DirectoryLoader::Run() {
             outcome.error = enumerated.error_message;
             outcome.elapsed_microseconds = enumerated.elapsed_microseconds;
             outcome.has_free_space =
+                !archive.valid() &&
                 platform::free_space_for_path(task.path, outcome.free_bytes, outcome.total_bytes);
             outcome.listing = core::make_listing(task.path, std::move(enumerated.entries), task.sort,
                                                 enumerated.error_message);

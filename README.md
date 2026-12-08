@@ -26,12 +26,12 @@ The UI is English-only. Light and dark themes are complete, as is a system theme
 - **Split view** with two independent panes. Toggle it from the toolbar button, the folder menu or `Ctrl`+`Shift`+`E`; press `F6` to move focus between panes. Each pane keeps its own folder, history, sort, filter, selection and column widths, and every file action applies to the focused pane. Drag the divider to resize the panes.
 - **File management** through Windows `IFileOperation`: copy, cut, paste, rename inline and delete with native progress and error reporting. Deletions go to the Recycle Bin by default; permanent deletion requires an explicit confirmation. Copying into the same folder generates Explorer-style `- Copy` names.
 - **Batch rename**: select several items, press `F2` and type a base name. Items become `Base (1).ext`, `Base (2).ext` and so on in list order, each keeping its own extension. Existing names are skipped and every generated name is validated before the first rename runs.
-- **ZIP extraction**: right-click a `.zip` and choose “Extract here”. The archive is unpacked by the Windows shell namespace into a new sibling folder with an Explorer-style unique name, on a background thread with the native progress UI. The new folder is selected when it finishes.
+- **ZIP archives**: double-click a `.zip` to browse it in place. Folders, names, sizes and dates come from the Windows shell archive namespace, so navigation, sorting, filtering, tabs, split view and multiple windows work on the virtual path. Select entries and choose “Extract next to archive” to copy only those items into the archive's real folder, or choose “Extract all” in the background menu to unpack everything into a new sibling folder. Both run on a background thread with the native progress UI.
 - **Undo and redo for renames**: `Ctrl+Z` reverts the last rename or batch rename and `Ctrl+Y` (or `Ctrl+Shift+Z`) applies it again. Every step is checked for missing sources and name collisions before anything is touched, and starting a copy, move or delete clears the rename history so it can never act on stale paths.
 - **Drag and drop** between Unforgettable and Explorer or any other shell application. Drop onto empty list space, a folder row or a sidebar place; hold `Ctrl` to copy and `Shift` to move. Internal drags highlight the exact destination, and external drags show the native Windows drag image.
 - **Places and favorites sidebar** for Home, Desktop, Downloads, Documents, Pictures, Music, Videos and OneDrive when available, plus a FAVORITES section and every local or mapped network drive with its actual free space. UNC paths can also be typed in the path bar.
 - **Custom window chrome** drawn with Direct2D: borderless window with native resize borders, snapping, shadow, maximize handling and taskbar icon. The supplied Unforgettable mark is used as the app icon and title-bar mark.
-- **Context menus** drawn inside the window: open, open in a new tab or split view, open with, extract a ZIP, show in Windows Explorer, cut, copy, rename, delete (including permanent), create shortcut, add to favorites, copy path(s), new folder, new text file, paste and the standard Windows Properties sheet.
+- **Context menus** drawn inside the window: open, open an archive, open in a new tab or split view, open with, extract a ZIP or the selected entries, show in Windows Explorer, cut, copy, rename, delete (including permanent), create shortcut, add to favorites, copy path(s), new folder, new text file, paste and the standard Windows Properties sheet.
 - **Status bar** with real data only: item and folder counts, selected size, drive free space, process working set and CPU usage.
 - **Keyboard-first operation**, with range and multi-selection plus direct path editing.
 - **Marquee selection**: drag a rectangle over empty list space to select every row it touches, or hold `Ctrl` to add those rows to the current selection.
@@ -146,7 +146,7 @@ Pass `-Sign -CertificateThumbprint <SHA1>` (or set `UNFORGETTABLE_CERT_THUMBPRIN
 | --- | --- |
 | `src/core` | Path normalization and breadcrumbs, directory enumeration, immutable listings and sort indices, navigation history, settings, value formatting. No UI dependencies. |
 | `src/services` | `DirectoryLoader`: one background worker per tab, coalesced navigation requests, generation tokens and cancellation, asynchronous sorting. |
-| `src/platform/windows` | Drives, known folders, shell actions, file clipboard, OLE drag and drop, `IFileOperation` file management, task dialogs, system theme, process metrics, and English Win32/HRESULT error mapping. |
+| `src/platform/windows` | Drives, known folders, shell actions, ZIP namespace enumeration and extraction, file clipboard, OLE drag and drop, `IFileOperation` file management, task dialogs, system theme, process metrics, and English Win32/HRESULT error mapping. |
 | `src/ui` | Direct2D/DirectWrite renderer, theme tokens, icons, custom title bar, tab strip, toolbar, sidebar, status bar, popup menus and the virtualized details view. |
 | `src/app` | Window creation, message loop, layout, commands and resource wiring. |
 
@@ -190,7 +190,7 @@ These are measurements, not budgets. Enumeration and sorting stay off the UI thr
 
 ## Testing
 
-The native test executable covers path normalization, listing construction and sorting, directory enumeration, formatting, file-name validation, drop destination rules, settings round-trips, navigation history and preview classification. Run it with:
+The native test executable covers path normalization, listing construction and sorting, directory enumeration, formatting, file-name validation, drop destination rules, settings round-trips, navigation history, preview classification and ZIP path detection. Run it with:
 
 ```powershell
 ctest --preset release
@@ -202,7 +202,7 @@ or directly:
 .\build\release\bin\unforgettable-tests.exe
 ```
 
-The suite currently has **80 cases** and passes. GitHub Actions builds and runs it on x64 Debug, x64 Release and a native Windows 11 ARM64 runner, and produces the x64 installer, x64 portable archive and ARM64 portable archive as artifacts. UI behavior - window chrome, themes, menus, path editing, keyboard navigation, inline rename, batch rename, rename undo and redo, new folder, copy/cut/paste, Recycle Bin, permanent deletion, ZIP extraction, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, Quick Look previews, tab creation, switching, session restoration and closing, split view, multiple windows, OneDrive browsing, and installer installation and uninstallation - was verified manually on a disposable folder. There is no automated UI test harness yet.
+The suite currently has **84 cases** and passes. GitHub Actions builds and runs it on x64 Debug, x64 Release and a native Windows 11 ARM64 runner, and produces the x64 installer, x64 portable archive and ARM64 portable archive as artifacts. UI behavior - window chrome, themes, menus, path editing, keyboard navigation, inline rename, batch rename, rename undo and redo, new folder, copy/cut/paste, Recycle Bin, permanent deletion, ZIP browsing and both extraction modes, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, Quick Look previews, tab creation, switching, session restoration and closing, split view, multiple windows, OneDrive browsing, and installer installation and uninstallation - was verified manually on a disposable folder. There is no automated UI test harness yet.
 
 ## Scope and limitations
 
@@ -212,7 +212,7 @@ Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of e
 - Tabs do not reorder by dragging and do not expose a tab context menu.
 - Copy, move and delete are delegated to the Windows shell engine, so conflict, elevation and long-operation prompts are the native Windows ones. In-app undo and redo cover renames only; deleted items are restored from the Recycle Bin.
 - No search or indexing. Quick Look previews text and images, but the list uses shell icons rather than thumbnail tiles.
-- ZIP archives can be extracted into a sibling folder; browsing inside an archive, creating archives and editing their contents are later phases.
+- ZIP archives are browsable and extractable, but read-only: creating, editing, renaming or deleting entries, dragging files into or out of an archive, browsing a ZIP inside another ZIP, and Quick Look inside archives are later phases. Opening an archived file hands it to its default app.
 - Network shares and cloud placeholders go through the same Windows filesystem APIs as local folders: mapped drives appear in the sidebar, UNC paths work in the path bar, and opening a placeholder hydrates it through its provider. Credential and provider prompts are the Windows ones. Arrival and removal of removable media is not watched.
 - English-only interface. Windows error codes are mapped to English text rather than the system language.
 - Windows open as independent processes with tabs. Settings are per user and shared between windows; secondary windows never replace the primary session or write the settings file. The app never requests elevation.
