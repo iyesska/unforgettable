@@ -62,14 +62,20 @@ jobs:
           UNFORGETTABLE_CERT_PASSWORD: ${{ secrets.UNFORGETTABLE_CERT_PASSWORD }}
         shell: pwsh
         run: |
-          $arguments = @('-Configuration', 'Release', '-Architecture', 'x64', '-SkipBuild', '-Installer')
+          $parameters = @{
+            Configuration = 'Release'
+            Architecture = 'x64'
+            SkipBuild = $true
+            Installer = $true
+          }
           $pfx = Join-Path $env:RUNNER_TEMP 'unforgettable-signing.pfx'
           if ($env:UNFORGETTABLE_CERT_BASE64) {
             [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:UNFORGETTABLE_CERT_BASE64))
-            $arguments += @('-Sign', '-CertificatePath', $pfx)
+            $parameters.Sign = $true
+            $parameters.CertificatePath = $pfx
           }
           try {
-            ./scripts/package.ps1 @arguments
+            ./scripts/package.ps1 @parameters
           } finally {
             Remove-Item $pfx -Force -ErrorAction SilentlyContinue
           }
