@@ -2883,8 +2883,7 @@ void MainWindow::open_entry(Pane pane, const core::FileEntry& entry) {
     set_focused_pane(pane);
     const std::wstring folder = path_for(pane);
     const std::wstring path = entry_full_path(folder, entry);
-    const bool in_archive = platform::locate_archive(folder).valid();
-    if (entry.is_directory || (!in_archive && is_zip_file(entry.name))) {
+    if (entry.is_directory || is_zip_file(entry.name)) {
         if (pane == Pane::Secondary) {
             navigate_secondary_to(path, true);
         } else {
@@ -3256,7 +3255,7 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
     if (single) {
         const core::FileEntry& entry = *context_entries_.front();
         heading = entry.name;
-        const bool zip = !in_archive && !entry.is_directory && is_zip_file(entry.name);
+        const bool zip = !entry.is_directory && is_zip_file(entry.name);
         const bool container = entry.is_directory || zip;
 
         items.push_back({ kCommandContextOpen,
@@ -3570,9 +3569,7 @@ void MainWindow::handle_command(int command) {
         if (context_entries_.size() == 1) {
             const core::FileEntry& entry = *context_entries_.front();
             const bool container =
-                entry.is_directory ||
-                (!platform::locate_archive(context_base_path_).valid() &&
-                 is_zip_file(entry.name));
+                entry.is_directory || is_zip_file(entry.name);
             if (container) {
                 const std::wstring path = entry_full_path(context_base_path_, entry);
                 if (!split_visible_) {
@@ -4020,9 +4017,7 @@ void MainWindow::handle_middle_click(float x, float y) {
     if (split_visible_ && ui::contains(secondary_list_.bounds(), x, y)) {
         const core::FileEntry* entry = secondary_list_.EntryAt(x, y);
         if (entry != nullptr &&
-            (entry->is_directory ||
-             (!platform::locate_archive(secondary_path_).valid() &&
-              is_zip_file(entry->name)))) {
+            (entry->is_directory || is_zip_file(entry->name))) {
             open_in_new_tab(core::join_path(secondary_path_, entry->name));
         }
         return;
@@ -4032,8 +4027,7 @@ void MainWindow::handle_middle_click(float x, float y) {
     }
     const core::FileEntry* entry = file_list_.EntryAt(x, y);
     if (entry != nullptr &&
-        (entry->is_directory ||
-         (!platform::locate_archive(current_path_).valid() && is_zip_file(entry->name)))) {
+        (entry->is_directory || is_zip_file(entry->name))) {
         open_in_new_tab(core::join_path(current_path_, entry->name));
     }
 }

@@ -3,6 +3,8 @@
 #include "core/filesystem/path_utils.h"
 #include "core/text/localization.h"
 #include "platform/windows/shell_icon.h"
+#include "platform/windows/win32_error.h"
+#include "platform/windows/zip_reader.h"
 
 #include <propsys.h>
 #include <propkey.h>
@@ -15,6 +17,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <chrono>
+#include <filesystem>
+#include <map>
 #include <memory>
 #include <string_view>
 #include <unordered_map>
@@ -26,6 +30,8 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr std::size_t kZipExtensionLength = 4;
+constexpr std::uint64_t kMaxNestedArchiveBytes = 512ULL * 1024ULL * 1024ULL;
+constexpr std::uint64_t kMaxNestedExtractBytes = 1024ULL * 1024ULL * 1024ULL;
 
 bool has_zip_extension(std::wstring_view name) {
     if (name.size() <= kZipExtensionLength) {
@@ -89,6 +95,436 @@ bool same_name(std::wstring_view left, std::wstring_view right) {
     }
     return CompareStringOrdinal(left.data(), static_cast<int>(left.size()), right.data(),
                                 static_cast<int>(right.size()), TRUE) == CSTR_EQUAL;
+}
+
+std::vector<std::wstring> split_archive_internal(std::wstring_view path) {
+    std::vector<std::wstring> parts;
+    std::wstring current;
+    for (const wchar_t character : path) {
+        if (character == L'\\' || character == L'/') {
+            if (!current.empty()) {
+                parts.push_back(std::move(current));
+                current.clear();
+            }
+        } else {
+            current.push_back(character);
+        }
+    }
+    if (!current.empty()) {
+        parts.push_back(std::move(current));
+    }
+    return parts;
+}
+
+std::wstring join_archive_internal(std::wstring_view prefix, std::wstring_view name) {
+    if (prefix.empty()) {
+        return std::wstring(name);
+    }
+    std::wstring result(prefix);
+    result.push_back(L'/');
+    result.append(name);
+    return result;
+}
+
+/// True when at least one entry lives below `path`, which makes `path` an
+/// implicit directory even without its own central-directory record.
+bool has_internal_prefix(const ZipReader& reader, const std::wstring& path) {
+    if (path.empty()) {
+        return true;
+    }
+    for (const ZipReaderEntry& entry : reader.entries()) {
+        if (entry.name.size() <= path.size() || entry.name[path.size()] != L'/') {
+            continue;
+        }
+        if (CompareStringOrdinal(entry.name.c_str(), static_cast<int>(path.size()),
+                                 path.c_str(), static_cast<int>(path.size()),
+                                 TRUE) == CSTR_EQUAL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+struct CaseInsensitiveLess {
+    bool operator()(const std::wstring& left, const std::wstring& right) const {
+        return CompareStringOrdinal(left.c_str(), static_cast<int>(left.size()),
+                                    right.c_str(), static_cast<int>(right.size()),
+                                    TRUE) == CSTR_LESS_THAN;
+    }
+};
+
+enum class ZipChainMode { Folder, File };
+
+bool open_nested_archive(const ZipReader& parent, const ZipReaderEntry& entry,
+                         std::shared_ptr<const ZipReader>& reader, std::wstring& error) {
+    if (entry.size > kMaxNestedArchiveBytes) {
+        error = core::tr(L"This archive is too large to open from inside another archive.");
+        return false;
+    }
+    std::vector<std::uint8_t> bytes;
+    if (!parent.read_entry(entry, bytes, static_cast<std::size_t>(kMaxNestedArchiveBytes),
+                           error)) {
+        return false;
+    }
+    reader = ZipReader::open_memory(std::move(bytes), error);
+    return reader != nullptr;
+}
+
+/// Walks an archive path segment by segment, opening archives nested inside
+/// other archives along the way. In File mode the last segment must be a file;
+/// in Folder mode a trailing `.zip` file is opened and its root is listed.
+bool open_zip_chain(const ArchiveLocation& location, ZipChainMode mode,
+                    std::shared_ptr<const ZipReader>& reader, std::wstring& target,
+                    bool& nested, std::wstring& error) {
+    reader = ZipReader::open_file(location.archive, error);
+    if (reader == nullptr) {
+        return false;
+    }
+
+    nested = false;
+    target.clear();
+    const std::vector<std::wstring> parts = split_archive_internal(location.internal);
+    for (std::size_t index = 0; index < parts.size(); ++index) {
+        const bool last = index + 1 == parts.size();
+        const std::wstring candidate = join_archive_internal(target, parts[index]);
+        const ZipReaderEntry* entry = reader->find_entry(candidate);
+
+        if (last && mode == ZipChainMode::File) {
+            if (entry == nullptr || entry->is_directory) {
+                error = core::tr(L"This file isn't inside the archive.");
+                return false;
+            }
+            target = entry->name;
+            return true;
+        }
+
+        if (entry != nullptr && entry->is_directory) {
+            target = entry->name;
+            if (last) {
+                return true;
+            }
+            continue;
+        }
+
+        if (entry == nullptr && has_internal_prefix(*reader, candidate)) {
+            target = candidate;
+            if (last) {
+                return true;
+            }
+            continue;
+        }
+
+        if (entry != nullptr && has_zip_extension(entry->name)) {
+            if (!open_nested_archive(*reader, *entry, reader, error)) {
+                return false;
+            }
+            nested = true;
+            target.clear();
+            if (last) {
+                return true;
+            }
+            continue;
+        }
+
+        error = core::tr(L"This folder isn't inside the archive.");
+        return false;
+    }
+    return true;
+}
+
+/// Lists the direct children of a folder in an already-open archive.
+bool enumerate_zip_folder(const ArchiveLocation& location, std::vector<core::FileEntry>& entries,
+                          bool& nested, std::wstring& error,
+                          const std::function<bool()>& is_canceled) {
+    std::shared_ptr<const ZipReader> reader;
+    std::wstring folder;
+    if (!open_zip_chain(location, ZipChainMode::Folder, reader, folder, nested, error)) {
+        return false;
+    }
+
+    const std::wstring root = folder.empty() ? std::wstring{} : folder + L"/";
+    std::map<std::wstring, core::FileEntry, CaseInsensitiveLess> children;
+    std::size_t checked = 0;
+    for (const ZipReaderEntry& item : reader->entries()) {
+        if ((++checked & 255U) == 0U && is_canceled && is_canceled()) {
+            break;
+        }
+        if (!root.empty()) {
+            if (item.name.size() <= root.size() ||
+                CompareStringOrdinal(item.name.c_str(), static_cast<int>(root.size()),
+                                     root.c_str(), static_cast<int>(root.size()),
+                                     TRUE) != CSTR_EQUAL) {
+                continue;
+            }
+        }
+
+        const std::wstring_view remainder(item.name.data() + root.size(),
+                                          item.name.size() - root.size());
+        if (remainder.empty()) {
+            continue;
+        }
+        const std::size_t slash = remainder.find(L'/');
+        if (slash != std::wstring_view::npos) {
+            const std::wstring name(remainder.substr(0, slash));
+            auto [position, inserted] = children.try_emplace(name);
+            if (inserted) {
+                core::FileEntry& directory = position->second;
+                directory.name = name;
+                directory.is_directory = true;
+                directory.attributes = FILE_ATTRIBUTE_DIRECTORY;
+                directory.icon_index = -1;
+            }
+            continue;
+        }
+
+        const std::wstring name(remainder);
+        if (children.contains(name)) {
+            continue;
+        }
+        core::FileEntry entry;
+        entry.name = name;
+        entry.is_directory = item.is_directory;
+        entry.size = item.is_directory ? 0 : item.size;
+        entry.last_write_ticks = item.modified_ticks;
+        entry.attributes = item.external_attributes & 0xFFU;
+        if (entry.attributes == 0) {
+            entry.attributes = FILE_ATTRIBUTE_NORMAL;
+        }
+        if (entry.is_directory) {
+            entry.attributes |= FILE_ATTRIBUTE_DIRECTORY;
+            entry.size = 0;
+            entry.icon_index = -1;
+        }
+        children.emplace(name, std::move(entry));
+    }
+
+    entries.clear();
+    entries.reserve(children.size());
+    std::unordered_map<std::wstring, int> file_icons;
+    for (auto& [name, entry] : children) {
+        if (!entry.is_directory) {
+            const std::wstring extension = entry.extension_lower();
+            const auto cached = file_icons.find(extension);
+            if (cached != file_icons.end()) {
+                entry.icon_index = cached->second;
+            } else {
+                entry.icon_index =
+                    shell_icon_index(entry.name, false, entry.attributes);
+                if (file_icons.size() < 256) {
+                    file_icons.emplace(extension, entry.icon_index);
+                }
+            }
+        }
+        entries.push_back(std::move(entry));
+    }
+    return true;
+}
+
+struct ResolvedZipItem {
+    std::shared_ptr<const ZipReader> reader;
+    std::wstring path;
+    bool is_directory = false;
+};
+
+/// Resolves a path inside an archive without opening the last segment, so both
+/// files and folders stored in nested archives can be extracted.
+bool resolve_zip_item(const std::wstring& virtual_path, ResolvedZipItem& item,
+                      std::wstring& error) {
+    const ArchiveLocation location = locate_archive(virtual_path);
+    if (!location.valid() || location.internal.empty()) {
+        error = core::tr(L"This file isn't inside the archive.");
+        return false;
+    }
+
+    item.reader = ZipReader::open_file(location.archive, error);
+    if (item.reader == nullptr) {
+        return false;
+    }
+    item.path.clear();
+    item.is_directory = false;
+
+    const std::vector<std::wstring> parts = split_archive_internal(location.internal);
+    for (std::size_t index = 0; index < parts.size(); ++index) {
+        const bool last = index + 1 == parts.size();
+        const std::wstring candidate = join_archive_internal(item.path, parts[index]);
+        const ZipReaderEntry* entry = item.reader->find_entry(candidate);
+        if (last) {
+            if (entry != nullptr) {
+                item.path = entry->name;
+                item.is_directory = entry->is_directory;
+                return true;
+            }
+            if (has_internal_prefix(*item.reader, candidate)) {
+                item.path = candidate;
+                item.is_directory = true;
+                return true;
+            }
+            error = core::tr(L"This file isn't inside the archive.");
+            return false;
+        }
+        if (entry != nullptr && entry->is_directory) {
+            item.path = entry->name;
+            continue;
+        }
+        if (entry == nullptr && has_internal_prefix(*item.reader, candidate)) {
+            item.path = candidate;
+            continue;
+        }
+        if (entry != nullptr && has_zip_extension(entry->name)) {
+            if (!open_nested_archive(*item.reader, *entry, item.reader, error)) {
+                return false;
+            }
+            item.path.clear();
+            continue;
+        }
+        error = core::tr(L"This file isn't inside the archive.");
+        return false;
+    }
+    return true;
+}
+
+/// Joins a ZIP-relative path to a destination, rejecting traversal attempts.
+std::wstring join_extracted_path(const std::wstring& base, std::wstring_view relative) {
+    std::wstring result = base;
+    std::size_t start = 0;
+    while (start < relative.size()) {
+        std::size_t end = relative.find(L'/', start);
+        if (end == std::wstring_view::npos) {
+            end = relative.size();
+        }
+        const std::wstring_view part = relative.substr(start, end - start);
+        if (!part.empty() && part != L".") {
+            if (part == L".." || part.find(L':') != std::wstring_view::npos) {
+                return {};
+            }
+            if (!result.empty() && result.back() != L'\\') {
+                result.push_back(L'\\');
+            }
+            result.append(part);
+        }
+        start = end + 1;
+    }
+    return result;
+}
+
+HRESULT ensure_directory(const std::wstring& path) {
+    if (path.empty()) {
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    }
+    const DWORD attributes = GetFileAttributesW(core::to_extended_path(path).c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES) {
+        return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0
+                   ? S_OK
+                   : HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+    }
+    std::error_code code;
+    std::filesystem::create_directories(std::filesystem::path(path), code);
+    if (code) {
+        return HRESULT_FROM_WIN32(ERROR_CANNOT_MAKE);
+    }
+    return S_OK;
+}
+
+HRESULT write_zip_entry(const ZipReader& reader, const ZipReaderEntry& entry,
+                        const std::wstring& path, std::wstring& error) {
+    if (entry.size > kMaxNestedExtractBytes) {
+        error = core::tr(L"This file is too large to extract from the archive.");
+        return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+    }
+    const std::wstring extended = core::to_extended_path(path);
+    if (GetFileAttributesW(extended.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        error = core::tr(L"\"{}\" already exists.", { core::file_name(path) });
+        return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+    }
+
+    std::vector<std::uint8_t> bytes;
+    std::wstring read_error;
+    if (!reader.read_entry(entry, bytes, static_cast<std::size_t>(kMaxNestedExtractBytes),
+                           read_error)) {
+        error = std::move(read_error);
+        return HRESULT_FROM_WIN32(ERROR_READ_FAULT);
+    }
+
+    HANDLE file = CreateFileW(extended.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+
+    HRESULT result = S_OK;
+    std::size_t written = 0;
+    while (written < bytes.size()) {
+        const DWORD chunk = static_cast<DWORD>(
+            std::min<std::size_t>(bytes.size() - written, 1024U * 1024U));
+        DWORD count = 0;
+        if (WriteFile(file, bytes.data() + written, chunk, &count, nullptr) == FALSE ||
+            count == 0) {
+            result = HRESULT_FROM_WIN32(GetLastError());
+            break;
+        }
+        written += count;
+    }
+    if (SUCCEEDED(result) && entry.modified_ticks != 0) {
+        ULARGE_INTEGER ticks{};
+        ticks.QuadPart = entry.modified_ticks;
+        FILETIME modified{ ticks.LowPart, ticks.HighPart };
+        SetFileTime(file, nullptr, nullptr, &modified);
+    }
+    CloseHandle(file);
+    if (FAILED(result)) {
+        DeleteFileW(extended.c_str());
+        error = format_hresult(result);
+    }
+    return result;
+}
+
+HRESULT extract_zip_tree(const ZipReader& reader, const std::wstring& folder,
+                         const std::wstring& destination, std::wstring& error) {
+    HRESULT result = ensure_directory(destination);
+    if (FAILED(result)) {
+        error = format_hresult(result);
+        return result;
+    }
+
+    const std::wstring root = folder.empty() ? std::wstring{} : folder + L"/";
+    for (const ZipReaderEntry& entry : reader.entries()) {
+        std::wstring_view relative;
+        if (root.empty()) {
+            relative = entry.name;
+        } else if (entry.name.size() > root.size() &&
+                   CompareStringOrdinal(entry.name.c_str(), static_cast<int>(root.size()),
+                                        root.c_str(), static_cast<int>(root.size()),
+                                        TRUE) == CSTR_EQUAL) {
+            relative = std::wstring_view(entry.name).substr(root.size());
+        } else {
+            continue;
+        }
+        if (relative.empty()) {
+            continue;
+        }
+
+        const std::wstring target = join_extracted_path(destination, relative);
+        if (target.empty()) {
+            error = core::tr(L"An item in the archive has a path that can't be extracted.");
+            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        }
+
+        if (entry.is_directory) {
+            result = ensure_directory(target);
+        } else {
+            result = ensure_directory(core::parent_path(target));
+            if (SUCCEEDED(result)) {
+                result = write_zip_entry(reader, entry, target, error);
+            }
+        }
+        if (FAILED(result)) {
+            if (error.empty()) {
+                error = format_hresult(result);
+            }
+            return result;
+        }
+    }
+    return S_OK;
 }
 
 struct ArchiveStamp {
@@ -160,7 +596,7 @@ bool read_archive_stream(const std::wstring& virtual_path, std::size_t max_bytes
 
 bool read_archive_text(const std::wstring& virtual_path, std::vector<char>& bytes) {
     std::vector<std::uint8_t> data;
-    if (!read_archive_stream(virtual_path, core::kMaxContentBytes, data)) {
+    if (!read_archive_bytes(virtual_path, core::kMaxContentBytes, data)) {
         bytes.clear();
         return false;
     }
@@ -188,7 +624,135 @@ struct ExpectedArchiveItem {
 
 bool read_archive_bytes(const std::wstring& virtual_path, std::size_t max_bytes,
                         std::vector<std::uint8_t>& bytes) {
+    bytes.clear();
+    if (max_bytes == 0) {
+        return false;
+    }
+    const ArchiveLocation location = locate_archive(virtual_path);
+    if (!location.valid() || location.internal.empty()) {
+        return false;
+    }
+
+    std::shared_ptr<const ZipReader> reader;
+    std::wstring target;
+    bool nested = false;
+    std::wstring error;
+    if (open_zip_chain(location, ZipChainMode::File, reader, target, nested, error)) {
+        const ZipReaderEntry* entry = reader->find_entry(target);
+        if (entry != nullptr && !entry->is_directory && entry->size <= max_bytes &&
+            reader->read_entry(*entry, bytes, max_bytes, error) && !bytes.empty()) {
+            return true;
+        }
+        if (nested) {
+            return false;
+        }
+    } else if (nested) {
+        return false;
+    }
     return read_archive_stream(virtual_path, max_bytes, bytes);
+}
+
+bool is_nested_archive_path(const std::wstring& path) {
+    const ArchiveLocation location = locate_archive(path);
+    if (!location.valid()) {
+        return false;
+    }
+    const std::vector<std::wstring> parts = split_archive_internal(location.internal);
+    if (parts.size() < 2) {
+        return false;
+    }
+
+    std::wstring error;
+    std::shared_ptr<const ZipReader> reader = ZipReader::open_file(location.archive, error);
+    if (reader == nullptr) {
+        return false;
+    }
+
+    std::wstring prefix;
+    for (std::size_t index = 0; index + 1 < parts.size(); ++index) {
+        const std::wstring candidate = join_archive_internal(prefix, parts[index]);
+        const ZipReaderEntry* entry = reader->find_entry(candidate);
+        if (entry != nullptr && entry->is_directory) {
+            prefix = entry->name;
+            continue;
+        }
+        if (entry == nullptr && has_internal_prefix(*reader, candidate)) {
+            prefix = candidate;
+            continue;
+        }
+        if (entry != nullptr && has_zip_extension(entry->name)) {
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+HRESULT extract_nested_archive_items(const std::vector<std::wstring>& items,
+                                     const std::wstring& destination, std::wstring& error) {
+    error.clear();
+    if (items.empty() || destination.empty()) {
+        return E_INVALIDARG;
+    }
+    const DWORD attributes =
+        GetFileAttributesW(core::to_extended_path(destination).c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES ||
+        (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        error = core::tr(L"The destination folder is no longer there.");
+        return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+    }
+
+    for (const std::wstring& item : items) {
+        ResolvedZipItem resolved;
+        if (!resolve_zip_item(item, resolved, error)) {
+            return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+        }
+        const std::wstring name = core::file_name(item);
+        if (name.empty()) {
+            error = core::tr(L"The item could not be extracted.");
+            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        }
+        const std::wstring target = core::join_path(destination, name);
+
+        HRESULT result = S_OK;
+        if (resolved.is_directory) {
+            if (GetFileAttributesW(core::to_extended_path(target).c_str()) !=
+                INVALID_FILE_ATTRIBUTES) {
+                error = core::tr(L"\"{}\" already exists.", { name });
+                return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+            }
+            result = extract_zip_tree(*resolved.reader, resolved.path, target, error);
+        } else {
+            const ZipReaderEntry* entry = resolved.reader->find_entry(resolved.path);
+            if (entry == nullptr || entry->is_directory) {
+                error = core::tr(L"This file isn't inside the archive.");
+                return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+            }
+            result = write_zip_entry(*resolved.reader, *entry, target, error);
+        }
+        if (FAILED(result)) {
+            return result;
+        }
+    }
+    return S_OK;
+}
+
+HRESULT extract_nested_archive(const std::wstring& archive, const std::wstring& destination,
+                               std::wstring& error) {
+    error.clear();
+    const ArchiveLocation location = locate_archive(archive);
+    if (!location.valid()) {
+        error = core::tr(L"The archive couldn't be opened. It may be damaged or not a ZIP file.");
+        return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME);
+    }
+
+    std::shared_ptr<const ZipReader> reader;
+    std::wstring root;
+    bool nested = false;
+    if (!open_zip_chain(location, ZipChainMode::Folder, reader, root, nested, error)) {
+        return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+    }
+    return extract_zip_tree(*reader, root, destination, error);
 }
 
 ArchiveLocation locate_archive(const std::wstring& path) {
@@ -229,8 +793,9 @@ ArchiveLocation locate_archive(const std::wstring& path) {
     return {};
 }
 
-bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileEntry>& entries,
-                       std::wstring& error, const std::function<bool()>& is_canceled) {
+bool enumerate_archive_shell(const std::wstring& virtual_path,
+                             std::vector<core::FileEntry>& entries, std::wstring& error,
+                             const std::function<bool()>& is_canceled) {
     entries.clear();
     error.clear();
 
@@ -331,6 +896,45 @@ bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileE
     }
 
     return true;
+}
+
+bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileEntry>& entries,
+                       std::wstring& error, const std::function<bool()>& is_canceled) {
+    entries.clear();
+    error.clear();
+    if (virtual_path.empty()) {
+        error = core::tr(L"The archive path is empty.");
+        return false;
+    }
+
+    const ArchiveLocation location = locate_archive(virtual_path);
+    if (!location.valid()) {
+        error = core::tr(L"The archive couldn't be opened. It may be damaged or not a ZIP file.");
+        return false;
+    }
+
+    std::wstring zip_error;
+    bool nested = false;
+    std::vector<core::FileEntry> zip_entries;
+    if (enumerate_zip_folder(location, zip_entries, nested, zip_error, is_canceled)) {
+        entries = std::move(zip_entries);
+        return true;
+    }
+    if (is_canceled && is_canceled()) {
+        return true;
+    }
+    if (nested) {
+        error = std::move(zip_error);
+        return false;
+    }
+
+    if (enumerate_archive_shell(virtual_path, entries, error, is_canceled)) {
+        return true;
+    }
+    if (!zip_error.empty()) {
+        error = std::move(zip_error);
+    }
+    return false;
 }
 
 core::SearchResult SearchArchiveTree(const std::wstring& virtual_root, const std::wstring& query,
@@ -438,6 +1042,9 @@ HRESULT copy_into_archive(const std::wstring& virtual_folder,
                           const std::vector<std::wstring>& paths) {
     if (virtual_folder.empty() || paths.empty()) {
         return E_INVALIDARG;
+    }
+    if (is_nested_archive_path(virtual_folder)) {
+        return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     }
 
     const ArchiveLocation location = locate_archive(virtual_folder);

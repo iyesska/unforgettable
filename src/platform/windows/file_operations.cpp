@@ -340,6 +340,30 @@ HRESULT copy_shell_items(HWND owner, const std::vector<ComPtr<IShellItem>>& item
 }
 
 HRESULT run_extract(ExtractRequest request) {
+    if (!request.archive.empty()) {
+        const ArchiveLocation location = locate_archive(request.archive);
+        if (location.valid() && !location.internal.empty()) {
+            std::wstring error;
+            const HRESULT result =
+                extract_nested_archive(request.archive, request.destination, error);
+            PostMessageW(request.owner, kFileOperationFinishedMessage,
+                         static_cast<WPARAM>(request.operation_id),
+                         static_cast<LPARAM>(result));
+            return result;
+        }
+    } else if (std::any_of(request.items.begin(), request.items.end(),
+                           [](const std::wstring& path) {
+                               return is_nested_archive_path(path);
+                           })) {
+        std::wstring error;
+        const HRESULT result =
+            extract_nested_archive_items(request.items, request.destination, error);
+        PostMessageW(request.owner, kFileOperationFinishedMessage,
+                     static_cast<WPARAM>(request.operation_id),
+                     static_cast<LPARAM>(result));
+        return result;
+    }
+
     HRESULT result =
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     if (SUCCEEDED(result)) {
@@ -457,6 +481,9 @@ HRESULT rename_archive_sync(HWND owner, const std::wstring& virtual_path,
     if (!location.valid() || location.internal.empty() || parent.empty() || old_name.empty()) {
         return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
     }
+    if (is_nested_archive_path(virtual_path)) {
+        return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    }
 
     std::vector<core::FileEntry> entries;
     std::wstring enumerate_error;
@@ -564,6 +591,9 @@ HRESULT delete_archive_sync(const std::vector<std::wstring>& paths) {
         if (!location.valid() || location.internal.empty()) {
             return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
         }
+        if (is_nested_archive_path(path)) {
+            return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        }
         const auto found =
             std::find_if(groups.begin(), groups.end(), [&](const Group& group) {
                 return core::paths_equal(group.archive, location.archive);
@@ -598,6 +628,12 @@ bool delete_archive_entries(HWND owner, const std::vector<std::wstring>& paths,
         error = core::tr(L"There are no items to process.");
         return false;
     }
+    for (const std::wstring& path : paths) {
+        if (is_nested_archive_path(path)) {
+            error = core::tr(L"This action isn't supported inside a nested archive.");
+            return false;
+        }
+    }
 
     ArchiveDeleteRequest request;
     request.owner = owner;
@@ -627,6 +663,10 @@ bool paste_into_archive(HWND owner, const std::wstring& virtual_folder,
         error = core::tr(L"There are no items to process.");
         return false;
     }
+    if (is_nested_archive_path(virtual_folder)) {
+        error = core::tr(L"This action isn't supported inside a nested archive.");
+        return false;
+    }
 
     ArchiveCopyRequest request;
     request.owner = owner;
@@ -649,6 +689,10 @@ bool rename_archive_entry(HWND owner, const std::wstring& virtual_path,
                           std::wstring& error) {
     if (virtual_path.empty() || new_name.empty()) {
         error = core::tr(L"The item could not be renamed.");
+        return false;
+    }
+    if (is_nested_archive_path(virtual_path)) {
+        error = core::tr(L"This action isn't supported inside a nested archive.");
         return false;
     }
     const core::FileNameError name_error = core::validate_file_name(new_name);
@@ -711,8 +755,11 @@ bool extract_archive(HWND owner, const std::wstring& archive, const std::wstring
         return false;
     }
     if (GetFileAttributesW(core::to_extended_path(archive).c_str()) == INVALID_FILE_ATTRIBUTES) {
-        error = core::tr(L"The archive is no longer there.");
-        return false;
+        const ArchiveLocation location = locate_archive(archive);
+        if (!location.valid() || location.internal.empty()) {
+            error = core::tr(L"The archive is no longer there.");
+            return false;
+        }
     }
 
     ExtractRequest request;
@@ -771,6 +818,24 @@ std::wstring extract_archive_items_for_drag(HWND owner,
     if (code) {
         error = core::tr(L"The temporary folder could not be created.");
         return {};
+    }
+
+    const bool nested = std::any_of(items.begin(), items.end(),
+                                    [](const std::wstring& path) {
+                                        return is_nested_archive_path(path);
+                                    });
+    if (nested) {
+        std::wstring extract_error;
+        const HRESULT result =
+            extract_nested_archive_items(items, directory.wstring(), extract_error);
+        if (FAILED(result)) {
+            std::error_code remove_error;
+            std::filesystem::remove_all(directory, remove_error);
+            error = extract_error.empty() ? core::tr(L"The items could not be prepared for dragging.")
+                                          : std::move(extract_error);
+            return {};
+        }
+        return directory.wstring();
     }
 
     std::vector<ComPtr<IShellItem>> shell_items;

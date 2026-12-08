@@ -27,6 +27,7 @@ using Microsoft::WRL::ComPtr;
 
 constexpr std::uint32_t kMaxImageDimension = 1280;
 constexpr std::size_t kMaxTextRead = 64 * 1024;
+constexpr std::size_t kMaxArchiveTextRead = 1024 * 1024;
 constexpr std::size_t kMaxArchiveImageBytes = 128 * 1024 * 1024;
 
 constexpr std::array<std::wstring_view, 16> kImageExtensions{
@@ -187,51 +188,15 @@ bool read_file_head(const std::wstring& path, std::string& bytes, std::wstring& 
     return true;
 }
 
-bool read_shell_item_stream(const std::wstring& path, std::size_t max_bytes, std::string& bytes,
-                            std::wstring& detail, bool& truncated) {
+bool read_archive_stream(const std::wstring& path, std::size_t max_bytes, std::string& bytes,
+                         std::wstring& detail, bool& truncated) {
     truncated = false;
-    ComPtr<IShellItem> item;
-    if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr,
-                                           IID_PPV_ARGS(item.GetAddressOf())))) {
-        detail = core::tr(L"The file could not be opened.");
-        return false;
-    }
-    ComPtr<IStream> stream;
-    if (FAILED(item->BindToHandler(nullptr, BHID_Stream,
-                                   IID_PPV_ARGS(stream.GetAddressOf())))) {
+    std::vector<std::uint8_t> data;
+    if (!platform::read_archive_bytes(path, max_bytes, data) || data.empty()) {
         detail = core::tr(L"The file could not be read.");
         return false;
     }
-    ULARGE_INTEGER size{};
-    STATSTG stat{};
-    if (SUCCEEDED(stream->Stat(&stat, STATFLAG_NONAME))) {
-        size = stat.cbSize;
-    }
-    if (size.QuadPart == 0) {
-        detail = core::tr(L"This file is empty.");
-        return false;
-    }
-    const std::uint64_t available =
-        size.QuadPart == 0 ? static_cast<std::uint64_t>(max_bytes) : size.QuadPart;
-    const std::size_t read_size =
-        static_cast<std::size_t>(std::min<std::uint64_t>(available, max_bytes));
-    bytes.resize(read_size);
-    std::size_t total = 0;
-    while (total < read_size) {
-        ULONG chunk = 0;
-        const HRESULT hr = stream->Read(bytes.data() + total,
-                                        static_cast<ULONG>(read_size - total), &chunk);
-        if (FAILED(hr) || chunk == 0) {
-            break;
-        }
-        total += chunk;
-    }
-    bytes.resize(total);
-    truncated = size.QuadPart > max_bytes;
-    if (total == 0) {
-        detail = core::tr(L"The file could not be read.");
-        return false;
-    }
+    bytes.assign(data.begin(), data.end());
     return true;
 }
 
@@ -385,7 +350,7 @@ PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t 
         std::wstring detail;
         bool truncated = false;
         const bool read =
-            in_archive ? read_shell_item_stream(path, kMaxTextRead, bytes, detail, truncated)
+            in_archive ? read_archive_stream(path, kMaxArchiveTextRead, bytes, detail, truncated)
                        : read_file_head(path, bytes, detail);
         if (read && !looks_binary(bytes)) {
             result.text = make_text_snippet(bytes);
@@ -401,7 +366,7 @@ PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t 
         std::string bytes;
         std::wstring detail;
         bool truncated = false;
-        if (read_shell_item_stream(path, kMaxArchiveImageBytes, bytes, detail, truncated) &&
+        if (read_archive_stream(path, kMaxArchiveImageBytes, bytes, detail, truncated) &&
             !truncated) {
             ComPtr<IStream> stream;
             stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(bytes.data()),

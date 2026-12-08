@@ -29,16 +29,20 @@ struct ArchiveLocation {
 /// like archives but point at real directories are treated as normal folders.
 ArchiveLocation locate_archive(const std::wstring& path);
 
-/// Enumerates a folder inside a ZIP archive through the Windows shell namespace.
-/// Blocking; call from a worker thread. Returns false and fills `error` when the
-/// archive or the internal folder can't be read.
+/// True when `path` points inside an archive that is itself stored in another
+/// archive, where the Windows shell namespace can't address entries directly.
+bool is_nested_archive_path(const std::wstring& path);
+
+/// Enumerates a folder inside a ZIP archive, including archives nested inside
+/// other archives. Blocking; call from a worker thread. Returns false and fills
+/// `error` when the archive or the internal folder can't be read.
 bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileEntry>& entries,
                        std::wstring& error,
                        const std::function<bool()>& is_canceled = {});
 
-/// Reads up to `max_bytes` of a file inside a ZIP archive through the shell
-/// stream handler. Blocking; call from a worker thread with COM initialized.
-/// Returns false when the entry can't be opened or is empty.
+/// Reads up to `max_bytes` of a file inside a ZIP archive, including nested
+/// archives. Blocking; call from a worker thread. Returns false when the entry
+/// can't be opened, is empty, or is larger than `max_bytes`.
 bool read_archive_bytes(const std::wstring& virtual_path, std::size_t max_bytes,
                         std::vector<std::uint8_t>& bytes);
 
@@ -56,5 +60,16 @@ core::SearchResult SearchArchiveTree(const std::wstring& virtual_root, const std
 /// S_OK or a failure HRESULT suitable for format_hresult.
 HRESULT copy_into_archive(const std::wstring& virtual_folder,
                           const std::vector<std::wstring>& paths);
+
+/// Extracts items stored inside a nested archive to a real folder. Folders are
+/// extracted recursively and existing destination items are rejected. Blocking;
+/// call from a worker thread.
+HRESULT extract_nested_archive_items(const std::vector<std::wstring>& items,
+                                     const std::wstring& destination, std::wstring& error);
+
+/// Extracts every entry of an archive that is itself stored inside another
+/// archive into a real folder. Blocking; call from a worker thread.
+HRESULT extract_nested_archive(const std::wstring& archive, const std::wstring& destination,
+                               std::wstring& error);
 
 } // namespace uf::platform
