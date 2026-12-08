@@ -2,7 +2,9 @@
 
 #include "core/filesystem/drop_rules.h"
 #include "core/filesystem/path_utils.h"
+#include "core/text/localization.h"
 #include "platform/windows/win32_error.h"
+#include "core/text/localization.h"
 
 #include <objidl.h>
 #include <ole2.h>
@@ -507,14 +509,14 @@ private:
 
 bool register_file_drop_target(HWND window, FileDropCallbacks callbacks, std::wstring& error) {
     if (window == nullptr) {
-        error = L"The window is not available.";
+        error = core::tr(L"The window is not available.");
         return false;
     }
 
     auto target = ComPtr<FileDropTarget>(new (std::nothrow)
                                              FileDropTarget(window, std::move(callbacks)));
     if (!target) {
-        error = L"There is not enough memory to enable drag and drop.";
+        error = core::tr(L"There is not enough memory to enable drag and drop.");
         return false;
     }
 

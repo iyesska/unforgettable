@@ -1,5 +1,6 @@
 #include "platform/windows/drives.h"
 #include "core/filesystem/path_utils.h"
+#include "core/text/localization.h"
 
 #include <windows.h>
 
@@ -27,16 +28,16 @@ int type_priority(UINT type) {
 std::wstring fallback_label(UINT type) {
     switch (type) {
     case DRIVE_REMOVABLE:
-        return L"Removable Disk";
+        return core::tr(L"Removable Disk");
     case DRIVE_REMOTE:
-        return L"Network Drive";
+        return core::tr(L"Network Drive");
     case DRIVE_CDROM:
-        return L"Disc Drive";
+        return core::tr(L"Disc Drive");
     case DRIVE_RAMDISK:
-        return L"RAM Disk";
+        return core::tr(L"RAM Disk");
     case DRIVE_FIXED:
     default:
-        return L"Local Disk";
+        return core::tr(L"Local Disk");
     }
 }
 

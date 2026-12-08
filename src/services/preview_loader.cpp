@@ -1,4 +1,5 @@
 #include "services/preview_loader.h"
+#include "core/text/localization.h"
 
 #include "platform/windows/archive.h"
 
@@ -158,18 +159,18 @@ bool read_file_head(const std::wstring& path, std::string& bytes, std::wstring& 
                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
-        detail = L"The file could not be opened.";
+        detail = core::tr(L"The file could not be opened.");
         return false;
     }
     LARGE_INTEGER size{};
     if (GetFileSizeEx(file, &size) == FALSE) {
         CloseHandle(file);
-        detail = L"The file size could not be read.";
+        detail = core::tr(L"The file size could not be read.");
         return false;
     }
     if (size.QuadPart == 0) {
         CloseHandle(file);
-        detail = L"This file is empty.";
+        detail = core::tr(L"This file is empty.");
         return false;
     }
     const std::size_t read_size = static_cast<std::size_t>(
@@ -179,7 +180,7 @@ bool read_file_head(const std::wstring& path, std::string& bytes, std::wstring& 
     const BOOL ok = ReadFile(file, bytes.data(), static_cast<DWORD>(read_size), &read, nullptr);
     CloseHandle(file);
     if (ok == FALSE) {
-        detail = L"The file could not be read.";
+        detail = core::tr(L"The file could not be read.");
         return false;
     }
     bytes.resize(read);
@@ -192,13 +193,13 @@ bool read_shell_item_stream(const std::wstring& path, std::size_t max_bytes, std
     ComPtr<IShellItem> item;
     if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr,
                                            IID_PPV_ARGS(item.GetAddressOf())))) {
-        detail = L"The file could not be opened.";
+        detail = core::tr(L"The file could not be opened.");
         return false;
     }
     ComPtr<IStream> stream;
     if (FAILED(item->BindToHandler(nullptr, BHID_Stream,
                                    IID_PPV_ARGS(stream.GetAddressOf())))) {
-        detail = L"The file could not be read.";
+        detail = core::tr(L"The file could not be read.");
         return false;
     }
     ULARGE_INTEGER size{};
@@ -207,7 +208,7 @@ bool read_shell_item_stream(const std::wstring& path, std::size_t max_bytes, std
         size = stat.cbSize;
     }
     if (size.QuadPart == 0) {
-        detail = L"This file is empty.";
+        detail = core::tr(L"This file is empty.");
         return false;
     }
     const std::uint64_t available =
@@ -228,7 +229,7 @@ bool read_shell_item_stream(const std::wstring& path, std::size_t max_bytes, std
     bytes.resize(total);
     truncated = size.QuadPart > max_bytes;
     if (total == 0) {
-        detail = L"The file could not be read.";
+        detail = core::tr(L"The file could not be read.");
         return false;
     }
     return true;
@@ -410,13 +411,13 @@ PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t 
                 return result;
             }
         }
-        result.detail = L"This image could not be decoded.";
+        result.detail = core::tr(L"This image could not be decoded.");
     } else if (result.kind == PreviewKind::Image) {
         if (decode_image(path, result)) {
             result.kind = PreviewKind::Image;
             return result;
         }
-        result.detail = L"This image could not be decoded.";
+        result.detail = core::tr(L"This image could not be decoded.");
     }
 
     if (load_shell_image(path, result)) {
@@ -426,7 +427,7 @@ PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t 
     }
     result.kind = PreviewKind::Unavailable;
     if (result.detail.empty()) {
-        result.detail = L"No preview available.";
+        result.detail = core::tr(L"No preview available.");
     }
     return result;
 }

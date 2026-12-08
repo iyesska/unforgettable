@@ -1,6 +1,7 @@
 #include "platform/windows/archive.h"
 
 #include "core/filesystem/path_utils.h"
+#include "core/text/localization.h"
 #include "platform/windows/shell_icon.h"
 
 #include <propsys.h>
@@ -114,7 +115,7 @@ bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileE
     error.clear();
 
     if (virtual_path.empty()) {
-        error = L"The archive path is empty.";
+        error = core::tr(L"The archive path is empty.");
         return false;
     }
 
@@ -122,7 +123,7 @@ bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileE
     HRESULT result = SHCreateItemFromParsingName(virtual_path.c_str(), nullptr,
                                                  IID_PPV_ARGS(folder.GetAddressOf()));
     if (FAILED(result) || folder == nullptr) {
-        error = L"The archive couldn't be opened. It may be damaged or not a ZIP file.";
+        error = core::tr(L"The archive couldn't be opened. It may be damaged or not a ZIP file.");
         return false;
     }
 
@@ -130,7 +131,7 @@ bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileE
     result = folder->BindToHandler(nullptr, BHID_EnumItems,
                                    IID_PPV_ARGS(children.GetAddressOf()));
     if (FAILED(result) || children == nullptr) {
-        error = L"This folder isn't inside the archive.";
+        error = core::tr(L"This folder isn't inside the archive.");
         return false;
     }
 
@@ -150,7 +151,7 @@ bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileE
             break;
         }
         if (FAILED(next)) {
-            error = L"The archive couldn't be read completely.";
+            error = core::tr(L"The archive couldn't be read completely.");
             return false;
         }
         if (child == nullptr) {

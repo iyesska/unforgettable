@@ -1,4 +1,5 @@
 #include "platform/windows/win32_error.h"
+#include "core/text/localization.h"
 
 #include <comdef.h>
 
@@ -19,58 +20,58 @@ std::wstring format_win32_error(DWORD error_code) {
     // surfacing FormatMessage's system-language text.
     switch (error_code) {
     case ERROR_FILE_NOT_FOUND:
-        return L"The item could not be found";
+        return core::tr(L"The item could not be found");
     case ERROR_PATH_NOT_FOUND:
-        return L"The folder could not be found";
+        return core::tr(L"The folder could not be found");
     case ERROR_ACCESS_DENIED:
-        return L"Access was denied";
+        return core::tr(L"Access was denied");
     case ERROR_INVALID_HANDLE:
-        return L"The folder handle is not valid";
+        return core::tr(L"The folder handle is not valid");
     case ERROR_NOT_ENOUGH_MEMORY:
     case ERROR_OUTOFMEMORY:
-        return L"There is not enough memory";
+        return core::tr(L"There is not enough memory");
     case ERROR_INVALID_DRIVE:
-        return L"The drive is not available";
+        return core::tr(L"The drive is not available");
     case ERROR_NOT_READY:
-        return L"The drive is not ready";
+        return core::tr(L"The drive is not ready");
     case ERROR_SHARING_VIOLATION:
     case ERROR_LOCK_VIOLATION:
-        return L"The item is in use by another program";
+        return core::tr(L"The item is in use by another program");
     case ERROR_FILE_EXISTS:
-        return L"The file already exists";
+        return core::tr(L"The file already exists");
     case ERROR_INVALID_NAME:
     case ERROR_BAD_PATHNAME:
-        return L"The path contains invalid characters";
+        return core::tr(L"The path contains invalid characters");
     case ERROR_DIRECTORY:
-        return L"The path is not a folder";
+        return core::tr(L"The path is not a folder");
     case ERROR_FILENAME_EXCED_RANGE:
-        return L"The path is too long";
+        return core::tr(L"The path is too long");
     case ERROR_DISK_FULL:
-        return L"There is not enough space on the disk";
+        return core::tr(L"There is not enough space on the disk");
     case ERROR_WRITE_PROTECT:
-        return L"The disk is write-protected";
+        return core::tr(L"The disk is write-protected");
     case ERROR_BAD_NETPATH:
-        return L"The network path could not be found";
+        return core::tr(L"The network path could not be found");
     case ERROR_NETWORK_ACCESS_DENIED:
-        return L"Network access was denied";
+        return core::tr(L"Network access was denied");
     case ERROR_CANCELLED:
     case ERROR_OPERATION_ABORTED:
     case ERROR_REQUEST_ABORTED:
-        return L"The operation was cancelled";
+        return core::tr(L"The operation was cancelled");
     case ERROR_INVALID_PARAMETER:
-        return L"The request was not valid";
+        return core::tr(L"The request was not valid");
     case ERROR_TOO_MANY_OPEN_FILES:
-        return L"Too many files are open";
+        return core::tr(L"Too many files are open");
     case ERROR_GEN_FAILURE:
-        return L"The device reported an error";
+        return core::tr(L"The device reported an error");
     case ERROR_NETNAME_DELETED:
-        return L"The network connection was lost";
+        return core::tr(L"The network connection was lost");
     case ERROR_DEVICE_NOT_CONNECTED:
-        return L"The device is not connected";
+        return core::tr(L"The device is not connected");
     case ERROR_UNRECOGNIZED_VOLUME:
-        return L"The volume is not recognized";
+        return core::tr(L"The volume is not recognized");
     case WAIT_TIMEOUT:
-        return L"The operation timed out";
+        return core::tr(L"The operation timed out");
     default:
         break;
     }
@@ -87,7 +88,7 @@ std::wstring format_win32_error(DWORD error_code) {
         trim_message(message);
     }
     if (message.empty()) {
-        message = L"Windows error " + std::to_wstring(error_code);
+        message = core::tr(L"Windows error {}", { std::to_wstring(error_code) });
     }
     return message;
 }
@@ -99,22 +100,22 @@ std::wstring format_hresult(HRESULT result) {
 
     switch (result) {
     case E_OUTOFMEMORY:
-        return L"There is not enough memory";
+        return core::tr(L"There is not enough memory");
     case E_ACCESSDENIED:
-        return L"Access was denied";
+        return core::tr(L"Access was denied");
     case E_INVALIDARG:
     case E_POINTER:
-        return L"The request was not valid";
+        return core::tr(L"The request was not valid");
     case E_NOTIMPL:
-        return L"The operation is not supported";
+        return core::tr(L"The operation is not supported");
     case E_FAIL:
-        return L"The operation failed";
+        return core::tr(L"The operation failed");
     case CO_E_NOTINITIALIZED:
-        return L"The Windows component library was not initialized";
+        return core::tr(L"The Windows component library was not initialized");
     case REGDB_E_CLASSNOTREG:
-        return L"A required component is not registered";
+        return core::tr(L"A required component is not registered");
     case static_cast<HRESULT>(0x8899000C): // D2DERR_RECREATE_TARGET
-        return L"The graphics device was lost";
+        return core::tr(L"The graphics device was lost");
     default:
         break;
     }

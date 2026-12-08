@@ -1,7 +1,9 @@
 #include "core/filesystem/directory_enumerator.h"
 #include "core/filesystem/path_utils.h"
+#include "core/text/localization.h"
 #include "platform/windows/shell_icon.h"
 #include "platform/windows/win32_error.h"
+#include "core/text/localization.h"
 
 #include <windows.h>
 
@@ -48,7 +50,7 @@ EnumerationResult DirectoryEnumerator::Enumerate(const std::wstring& canonical_p
 
     if (canonical_path.empty()) {
         result.error_code = ERROR_INVALID_PARAMETER;
-        result.error_message = L"The folder path is empty.";
+        result.error_message = core::tr(L"The folder path is empty.");
         return result;
     }
 

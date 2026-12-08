@@ -1,6 +1,8 @@
 #include "platform/windows/shell_actions.h"
 #include "core/filesystem/path_utils.h"
+#include "core/text/localization.h"
 #include "platform/windows/win32_error.h"
+#include "core/text/localization.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -73,7 +75,7 @@ bool create_shortcut(const std::wstring& target, const std::wstring& shortcut_pa
                      std::wstring& error) {
     error.clear();
     if (target.empty() || shortcut_path.empty()) {
-        error = L"The target path is not valid.";
+        error = core::tr(L"The target path is not valid.");
         return false;
     }
 

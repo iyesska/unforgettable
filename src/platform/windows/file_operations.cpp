@@ -2,6 +2,7 @@
 
 #include "core/filesystem/file_name.h"
 #include "core/filesystem/path_utils.h"
+#include "core/text/localization.h"
 #include "platform/windows/win32_error.h"
 
 #include <shobjidl.h>
@@ -186,10 +187,10 @@ HRESULT add_items(IFileOperation* operation, const std::vector<std::wstring>& pa
                    INVALID_FILE_ATTRIBUTES;
         };
 
-        std::wstring candidate = stem + L" - Copy" + extension;
+        std::wstring candidate = core::tr(L"{} - Copy", { stem }) + extension;
         int suffix = 2;
         while (exists(candidate)) {
-            candidate = stem + L" - Copy (" + std::to_wstring(suffix) + L")" + extension;
+            candidate = core::tr(L"{} - Copy ({})", { stem, std::to_wstring(suffix) }) + extension;
             ++suffix;
         }
         planned_names.push_back(candidate);
@@ -276,7 +277,7 @@ HRESULT run_operation(OperationRequest request) {
 bool start_operation(HWND owner, const std::vector<std::wstring>& paths,
                      const std::wstring& destination, FileOperationKind kind, DWORD flags,
                      UINT_PTR operation_id, std::wstring& error) {    if (paths.empty()) {
-        error = L"There are no items to process.";
+        error = core::tr(L"There are no items to process.");
         return false;
     }
 
@@ -292,7 +293,7 @@ bool start_operation(HWND owner, const std::vector<std::wstring>& paths,
             run_operation(std::move(request));
         }).detach();
     } catch (const std::system_error&) {
-        error = L"The background operation could not be started.";
+        error = core::tr(L"The background operation could not be started.");
         return false;
     }
     return true;
@@ -394,7 +395,7 @@ bool start_extract(ExtractRequest request, std::wstring& error) {
             run_extract(std::move(request));
         }).detach();
     } catch (const std::system_error&) {
-        error = L"The background operation could not be started.";
+        error = core::tr(L"The background operation could not be started.");
         return false;
     }
     return true;
@@ -425,11 +426,11 @@ bool delete_items(HWND owner, const std::vector<std::wstring>& paths, bool perma
 bool extract_archive(HWND owner, const std::wstring& archive, const std::wstring& destination,
                      UINT_PTR operation_id, std::wstring& error) {
     if (archive.empty() || destination.empty()) {
-        error = L"The archive or destination is missing.";
+        error = core::tr(L"The archive or destination is missing.");
         return false;
     }
     if (GetFileAttributesW(core::to_extended_path(archive).c_str()) == INVALID_FILE_ATTRIBUTES) {
-        error = L"The archive is no longer there.";
+        error = core::tr(L"The archive is no longer there.");
         return false;
     }
 
@@ -445,16 +446,16 @@ bool extract_archive_items(HWND owner, const std::vector<std::wstring>& items,
                            const std::wstring& destination, UINT_PTR operation_id,
                            std::wstring& error) {
     if (items.empty()) {
-        error = L"There are no items to extract.";
+        error = core::tr(L"There are no items to extract.");
         return false;
     }
     if (destination.empty()) {
-        error = L"The destination folder is missing.";
+        error = core::tr(L"The destination folder is missing.");
         return false;
     }
     if (GetFileAttributesW(core::to_extended_path(destination).c_str()) ==
         INVALID_FILE_ATTRIBUTES) {
-        error = L"The destination folder is no longer there.";
+        error = core::tr(L"The destination folder is no longer there.");
         return false;
     }
 
