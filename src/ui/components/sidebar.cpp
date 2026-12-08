@@ -50,16 +50,49 @@ void Sidebar::Layout(D2D1_RECT_F bounds) {
 
 void Sidebar::RebuildLayout() {
     rows_.clear();
+    has_favorites_ = false;
+    has_network_ = false;
+    content_height_ = 0.0f;
     if (rect_width(bounds_) <= 0.0f) {
         return;
     }
 
-    float y = bounds_.top + 20.0f;
+    std::size_t place_count = 0;
+    std::size_t favorite_count = 0;
+    std::size_t drive_count = 0;
+    std::size_t network_count = 0;
+    for (const SidebarItem& item : items_) {
+        if (item.is_drive) {
+            ++drive_count;
+        } else if (item.is_favorite) {
+            ++favorite_count;
+        } else if (item.is_network) {
+            ++network_count;
+        } else {
+            ++place_count;
+        }
+    }
+    has_favorites_ = favorite_count > 0;
+    has_network_ = network_count > 0;
+
+    float height = 20.0f + kHeaderHeight + static_cast<float>(place_count) * kItemHeight;
+    if (has_favorites_) {
+        height += 18.0f + kHeaderHeight + static_cast<float>(favorite_count) * kItemHeight;
+    }
+    height += 18.0f + kHeaderHeight + static_cast<float>(drive_count) * kDriveHeight;
+    if (has_network_) {
+        height += 18.0f + kHeaderHeight + static_cast<float>(network_count) * kItemHeight;
+    }
+    content_height_ = height;
+    const float max_scroll = std::max(0.0f, content_height_ - rect_height(bounds_));
+    scroll_ = std::clamp(scroll_, 0.0f, max_scroll);
+
+    float y = bounds_.top + 20.0f - scroll_;
     places_header_ = D2D1::RectF(bounds_.left, y, bounds_.right, y + kHeaderHeight);
     y += kHeaderHeight;
 
     for (std::size_t index = 0; index < items_.size(); ++index) {
-        if (items_[index].is_drive || items_[index].is_favorite) {
+        if (items_[index].is_drive || items_[index].is_favorite || items_[index].is_network) {
             continue;
         }
         rows_.push_back({ D2D1::RectF(bounds_.left + kSidePadding, y,
@@ -68,13 +101,6 @@ void Sidebar::RebuildLayout() {
         y += kItemHeight;
     }
 
-    has_favorites_ = false;
-    for (const SidebarItem& item : items_) {
-        if (item.is_favorite) {
-            has_favorites_ = true;
-            break;
-        }
-    }
     if (has_favorites_) {
         y += 18.0f;
         favorites_header_ = D2D1::RectF(bounds_.left, y, bounds_.right, y + kHeaderHeight);
@@ -102,6 +128,21 @@ void Sidebar::RebuildLayout() {
                                       bounds_.right - kSidePadding, y + kDriveHeight),
                           index });
         y += kDriveHeight;
+    }
+
+    if (has_network_) {
+        y += 18.0f;
+        network_header_ = D2D1::RectF(bounds_.left, y, bounds_.right, y + kHeaderHeight);
+        y += kHeaderHeight;
+        for (std::size_t index = 0; index < items_.size(); ++index) {
+            if (!items_[index].is_network) {
+                continue;
+            }
+            rows_.push_back({ D2D1::RectF(bounds_.left + kSidePadding, y,
+                                          bounds_.right - kSidePadding, y + kItemHeight),
+                              index });
+            y += kItemHeight;
+        }
     }
 }
 
@@ -136,6 +177,13 @@ void Sidebar::Paint(Renderer& renderer, const Theme& theme) {
                                D2D1::RectF(drives_header_.left + 20.0f, drives_header_.top,
                                            drives_header_.right - 12.0f, drives_header_.bottom),
                                9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text_muted, 1.25f);
+    if (has_network_) {
+        renderer.draw_tracked_text(
+            core::tr(L"NETWORK"),
+            D2D1::RectF(network_header_.left + 20.0f, network_header_.top,
+                        network_header_.right - 12.0f, network_header_.bottom),
+            9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text_muted, 1.25f);
+    }
 
     for (std::size_t row_index = 0; row_index < rows_.size(); ++row_index) {
         const Row& row = rows_[row_index];
@@ -263,6 +311,20 @@ bool Sidebar::OnRightClick(float x, float y) {
     }
     const SidebarItem& item = items_[rows_[static_cast<std::size_t>(hit)].item_index];
     callbacks_.context_menu(item.path, D2D1::Point2F(x, y));
+    return true;
+}
+
+bool Sidebar::OnMouseWheel(float delta) {
+    const float max_scroll = std::max(0.0f, content_height_ - rect_height(bounds_));
+    if (max_scroll <= 0.0f) {
+        return false;
+    }
+    const float before = scroll_;
+    scroll_ = std::clamp(scroll_ - (delta / 120.0f) * kItemHeight * 3.0f, 0.0f, max_scroll);
+    if (scroll_ == before) {
+        return false;
+    }
+    RebuildLayout();
     return true;
 }
 

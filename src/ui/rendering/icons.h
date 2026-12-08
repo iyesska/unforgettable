@@ -40,6 +40,7 @@ enum class Icon {
     Info,
     Alert,
     Split,
+    Network,
     Cloud,
 };
 

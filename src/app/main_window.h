@@ -8,6 +8,7 @@
 #include "platform/windows/process_metrics.h"
 #include "services/directory_loader.h"
 #include "services/directory_watcher.h"
+#include "services/network_discovery.h"
 #include "services/preview_loader.h"
 #include "services/thumbnail_loader.h"
 #include "ui/components/popup_menu.h"
@@ -82,6 +83,7 @@ private:
     static constexpr UINT kSecondaryDirectoryChangedMessage = WM_APP + 3;
     static constexpr UINT kPreviewReadyMessage = WM_APP + 4;
     static constexpr UINT kThumbnailMessage = WM_APP + 5;
+    static constexpr UINT kNetworkMessage = WM_APP + 6;
 
     LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
@@ -184,6 +186,9 @@ private:
     void show_context_menu(D2D1_POINT_2F anchor);
     void show_background_menu(Pane pane, D2D1_POINT_2F anchor);
     void show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F anchor);
+    void show_network_menu(D2D1_POINT_2F anchor);
+    void refresh_network_scan();
+    bool drain_network_results();
     void add_favorite(const std::wstring& path);
     void remove_favorite(const std::wstring& path);
     [[nodiscard]] bool is_favorite(const std::wstring& path) const;
@@ -241,6 +246,7 @@ private:
     std::unique_ptr<services::DirectoryWatcher> watcher_;
     std::unique_ptr<services::PreviewLoader> preview_loader_;
     std::unique_ptr<services::ThumbnailLoader> thumbnail_loader_;
+    std::unique_ptr<services::NetworkDiscovery> network_discovery_;
     std::uint64_t preview_generation_ = 0;
 
     bool split_visible_ = false;
@@ -268,6 +274,9 @@ private:
     core::SortSpec sort_;
     std::vector<platform::UserPlace> places_;
     std::vector<platform::DriveInfo> drives_;
+    std::vector<platform::NetworkServer> network_servers_;
+    std::vector<std::wstring> network_menu_paths_;
+    bool network_scan_running_ = true;
     platform::ProcessMetrics metrics_;
 
     bool loading_ = false;

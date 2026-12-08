@@ -18,6 +18,7 @@ struct SidebarItem {
     Icon icon = Icon::Folder;
     bool is_drive = false;
     bool is_favorite = false;
+    bool is_network = false;
     std::uint64_t free_bytes = 0;
     std::uint64_t total_bytes = 0;
 };
@@ -40,6 +41,7 @@ public:
     bool OnMouseDown(float x, float y);
     bool OnMouseUp(float x, float y);
     bool OnRightClick(float x, float y);
+    bool OnMouseWheel(float delta);
     void OnMouseLeave();
 
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
@@ -60,7 +62,11 @@ private:
     D2D1_RECT_F places_header_{};
     D2D1_RECT_F favorites_header_{};
     D2D1_RECT_F drives_header_{};
+    D2D1_RECT_F network_header_{};
     bool has_favorites_ = false;
+    bool has_network_ = false;
+    float scroll_ = 0.0f;
+    float content_height_ = 0.0f;
     std::wstring current_path_;
     std::wstring drop_path_;
     int hovered_ = -1;

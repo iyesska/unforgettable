@@ -93,6 +93,11 @@ constexpr int kCommandSidebarOpenTab = 2201;
 constexpr int kCommandSidebarFavorite = 2202;
 constexpr int kCommandSidebarUnfavorite = 2203;
 
+constexpr int kCommandNetworkServerBase = 3000;
+constexpr int kCommandNetworkRefresh = 3900;
+
+constexpr wchar_t kNetworkRootPath[] = L"\\\\";
+
 constexpr DWORD kDwmUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmWindowCornerPreference = 33;
 
@@ -190,6 +195,9 @@ MainWindow::MainWindow() = default;
 MainWindow::~MainWindow() {
     if (thumbnail_loader_) {
         thumbnail_loader_->Stop();
+    }
+    if (network_discovery_) {
+        network_discovery_->Stop();
     }
     if (preview_loader_) {
         preview_loader_->Stop();
@@ -350,11 +358,13 @@ bool MainWindow::initialize(std::wstring& error) {
         std::make_unique<services::DirectoryWatcher>(window_, kSecondaryDirectoryChangedMessage);
     preview_loader_ = std::make_unique<services::PreviewLoader>(window_, kPreviewReadyMessage);
     thumbnail_loader_ = std::make_unique<services::ThumbnailLoader>(window_, kThumbnailMessage);
+    network_discovery_ = std::make_unique<services::NetworkDiscovery>(window_, kNetworkMessage);
     active_tab_ = 0;
     const std::size_t restored_active =
         std::min(static_cast<std::size_t>(std::max(0, settings_.active_tab)),
                  tabs_.size() - 1);
     initialized_ = true;
+    initialize_sidebar();
 
     SetTimer(window_, kCaretTimerId, kCaretIntervalMs, nullptr);
     SetTimer(window_, kMetricsTimerId, kMetricsIntervalMs, nullptr);
@@ -393,9 +403,25 @@ void MainWindow::initialize_callbacks() {
     toolbar_.SetCallbacks(std::move(toolbar_callbacks));
 
     ui::Sidebar::Callbacks sidebar_callbacks;
-    sidebar_callbacks.open_path = [this](const std::wstring& path) { navigate_to(path, true); };
+    sidebar_callbacks.open_path = [this](const std::wstring& path) {
+        if (path == kNetworkRootPath) {
+            POINT cursor{};
+            if (GetCursorPos(&cursor) != FALSE && window_ != nullptr &&
+                ScreenToClient(window_, &cursor) != FALSE) {
+                const float scale = dip_scale();
+                show_network_menu(D2D1::Point2F(static_cast<float>(cursor.x) / scale,
+                                               static_cast<float>(cursor.y) / scale));
+            }
+            return;
+        }
+        navigate_to(path, true);
+    };
     sidebar_callbacks.context_menu =
         [this](const std::wstring& path, D2D1_POINT_2F anchor) {
+            if (path == kNetworkRootPath) {
+                show_network_menu(anchor);
+                return;
+            }
             show_sidebar_menu(path, anchor);
         };
     sidebar_.SetCallbacks(std::move(sidebar_callbacks));
@@ -666,6 +692,22 @@ void MainWindow::initialize_sidebar() {
         items.push_back(std::move(item));
     }
 
+    ui::SidebarItem network;
+    network.label = core::tr(L"Network");
+    network.path = kNetworkRootPath;
+    network.icon = ui::Icon::Network;
+    network.is_network = true;
+    items.push_back(std::move(network));
+
+    for (const platform::NetworkServer& server : network_servers_) {
+        ui::SidebarItem item;
+        item.label = server.display_name;
+        item.path = server.remote_name;
+        item.icon = ui::Icon::Network;
+        item.is_network = true;
+        items.push_back(std::move(item));
+    }
+
     sidebar_.SetItems(std::move(items), current_path_);
 }
 
@@ -676,6 +718,9 @@ std::wstring MainWindow::resolve_initial_path() const {
             return {};
         }
         if (platform::locate_archive(normalized).valid()) {
+            return normalized;
+        }
+        if (platform::is_network_server_path(normalized)) {
             return normalized;
         }
         const DWORD attributes = GetFileAttributesW(normalized.c_str());
@@ -2603,6 +2648,63 @@ void MainWindow::show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F ancho
     invalidate_all();
 }
 
+void MainWindow::show_network_menu(D2D1_POINT_2F anchor) {
+    using ui::Icon;
+    using ui::MenuItem;
+
+    drain_network_results();
+    std::vector<MenuItem> items;
+    network_menu_paths_.clear();
+    for (const platform::NetworkServer& server : network_servers_) {
+        const int command = kCommandNetworkServerBase + static_cast<int>(network_menu_paths_.size());
+        network_menu_paths_.push_back(server.remote_name);
+        items.push_back({ command, server.display_name, server.remote_name, Icon::Network, false,
+                          true, false, false, false });
+    }
+    if (items.empty()) {
+        items.push_back({ 0, network_scan_running_ ? core::tr(L"Scanning the network\u2026")
+                                                    : core::tr(L"No network servers found."),
+                          L"", Icon::None, false, false, false, false, false });
+    }
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ kCommandNetworkRefresh, core::tr(L"Refresh"), L"", Icon::Refresh, false, true,
+                      false, false, false });
+    popup_.Show(renderer_, std::move(items), anchor, false, core::tr(L"NETWORK"), L"");
+    invalidate_all();
+}
+
+void MainWindow::refresh_network_scan() {
+    if (window_ == nullptr) {
+        return;
+    }
+    if (network_scan_running_) {
+        show_status_message(core::tr(L"Scanning the network\u2026"));
+        return;
+    }
+    network_scan_running_ = true;
+    network_servers_.clear();
+    network_discovery_ = std::make_unique<services::NetworkDiscovery>(window_, kNetworkMessage);
+    initialize_sidebar();
+    show_status_message(core::tr(L"Scanning the network\u2026"));
+    invalidate_all();
+}
+
+bool MainWindow::drain_network_results() {
+    if (!network_discovery_) {
+        return false;
+    }
+    std::vector<platform::NetworkServer> servers;
+    if (!network_discovery_->TryTake(servers)) {
+        return false;
+    }
+    network_scan_running_ = false;
+    network_servers_ = std::move(servers);
+    if (initialized_) {
+        initialize_sidebar();
+    }
+    return true;
+}
+
 void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
     using ui::Icon;
     using ui::MenuItem;
@@ -2773,6 +2875,18 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
 }
 
 void MainWindow::handle_command(int command) {
+    if (command >= kCommandNetworkServerBase &&
+        command < kCommandNetworkServerBase + static_cast<int>(network_menu_paths_.size())) {
+        const std::size_t index = static_cast<std::size_t>(command - kCommandNetworkServerBase);
+        const std::wstring path = network_menu_paths_[index];
+        network_menu_paths_.clear();
+        navigate_to(path, true);
+        return;
+    }
+    if (command == kCommandNetworkRefresh) {
+        refresh_network_scan();
+        return;
+    }
     switch (command) {
     case kCommandThemeSystem:
         settings_.theme = core::ThemeMode::System;
@@ -3272,6 +3386,10 @@ void MainWindow::handle_mouse_wheel(float x, float y, float delta) {
         return;
     }
     if (ui::contains(tab_strip_.bounds(), x, y) && tab_strip_.OnMouseWheel(delta)) {
+        invalidate_all();
+        return;
+    }
+    if (ui::contains(sidebar_.bounds(), x, y) && sidebar_.OnMouseWheel(delta)) {
         invalidate_all();
         return;
     }
@@ -4016,6 +4134,13 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             changed = true;
         }
         if (changed) {
+            invalidate_all();
+        }
+        return 0;
+    }
+
+    case kNetworkMessage: {
+        if (drain_network_results()) {
             invalidate_all();
         }
         return 0;

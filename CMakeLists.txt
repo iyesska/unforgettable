@@ -59,6 +59,8 @@ add_library(unforgettable_core STATIC
     src/platform/windows/file_operations.h
     src/platform/windows/known_folders.cpp
     src/platform/windows/known_folders.h
+    src/platform/windows/network.cpp
+    src/platform/windows/network.h
     src/platform/windows/process_metrics.cpp
     src/platform/windows/process_metrics.h
     src/platform/windows/shell_actions.cpp
@@ -77,6 +79,8 @@ add_library(unforgettable_core STATIC
     src/services/directory_watcher.h
     src/services/preview_loader.cpp
     src/services/preview_loader.h
+    src/services/network_discovery.cpp
+    src/services/network_discovery.h
     src/services/thumbnail_loader.cpp
     src/services/thumbnail_loader.h
 )
@@ -101,6 +105,8 @@ target_compile_options(unforgettable_core PRIVATE
 target_link_libraries(unforgettable_core PUBLIC
     advapi32
     comctl32
+    mpr
+    netapi32
     ole32
     pathcch
     psapi
@@ -200,6 +206,7 @@ if(UNFORGETTABLE_BUILD_TESTS)
         tests/unit/archive_tests.cpp
         tests/unit/localization_tests.cpp
         tests/unit/thumbnail_tests.cpp
+        tests/unit/network_tests.cpp
     )
     target_link_libraries(unforgettable_tests PRIVATE unforgettable_core)
     target_compile_definitions(unforgettable_tests PRIVATE UNICODE _UNICODE NOMINMAX)

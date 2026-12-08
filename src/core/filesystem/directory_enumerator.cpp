@@ -1,11 +1,12 @@
 #include "core/filesystem/directory_enumerator.h"
 #include "core/filesystem/path_utils.h"
 #include "core/text/localization.h"
+#include "platform/windows/network.h"
 #include "platform/windows/shell_icon.h"
 #include "platform/windows/win32_error.h"
-#include "core/text/localization.h"
 
 #include <windows.h>
+#include <lmerr.h>
 
 #include <chrono>
 #include <unordered_map>
@@ -51,6 +52,37 @@ EnumerationResult DirectoryEnumerator::Enumerate(const std::wstring& canonical_p
     if (canonical_path.empty()) {
         result.error_code = ERROR_INVALID_PARAMETER;
         result.error_message = core::tr(L"The folder path is empty.");
+        return result;
+    }
+
+    if (platform::is_network_server_path(canonical_path)) {
+        std::vector<platform::NetworkShare> shares;
+        DWORD error_code = platform::enumerate_network_shares(canonical_path, shares);
+        if (error_code >= NERR_BASE) {
+            error_code = ERROR_BAD_NETPATH;
+        }
+        if (error_code != NO_ERROR) {
+            result.error_code = error_code;
+            result.error_message = platform::format_win32_error(error_code);
+            result.elapsed_microseconds = static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::microseconds>(clock::now() - started)
+                    .count());
+            return result;
+        }
+
+        for (const platform::NetworkShare& share : shares) {
+            FileEntry entry;
+            entry.name = share.name;
+            entry.attributes = FILE_ATTRIBUTE_DIRECTORY;
+            entry.is_directory = true;
+            entry.icon_index =
+                platform::shell_icon_index(join_path(canonical_path, entry.name), true,
+                                           entry.attributes);
+            result.entries.push_back(std::move(entry));
+        }
+
+        result.elapsed_microseconds = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(clock::now() - started).count());
         return result;
     }
 

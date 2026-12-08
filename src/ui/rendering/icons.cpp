@@ -361,6 +361,11 @@ void draw_icon(Renderer& renderer, Icon icon, D2D1_RECT_F bounds, D2D1_COLOR_F c
         paint.rounded_rect(3.4f, 4.8f, 20.6f, 19.2f, 2.2f, line_width);
         paint.line(12.0f, 4.8f, 12.0f, 19.2f, line_width);
         break;
+    case Icon::Network:
+        paint.ellipse(12.0f, 12.0f, 7.5f, 7.5f, line_width);
+        paint.ellipse(12.0f, 12.0f, 3.2f, 7.5f, line_width);
+        paint.line(4.5f, 12.0f, 19.5f, 12.0f, line_width);
+        break;
     case Icon::Cloud:
         paint.polyline({ paint.p(7.0f, 18.2f), paint.p(5.2f, 16.4f), paint.p(5.5f, 13.8f),
                          paint.p(7.5f, 12.5f), paint.p(8.4f, 10.0f), paint.p(10.9f, 8.3f),
