@@ -1,6 +1,7 @@
 #include "ui/components/quick_look.h"
 
 #include "core/filesystem/format_utils.h"
+#include "core/text/localization.h"
 #include "ui/rendering/icons.h"
 #include "ui/ui_geometry.h"
 
@@ -37,7 +38,7 @@ void QuickLook::ShowEntry(const core::FileEntry& entry, std::wstring full_path) 
     selection_summary_ = false;
     close_hovered_ = false;
     title_ = entry.name;
-    subtitle_ = entry.is_directory ? L"Folder" : entry.type_label();
+    subtitle_ = entry.is_directory ? core::tr(L"Folder") : entry.type_label();
     if (!entry.is_directory) {
         subtitle_ += L"  \u00B7  " + core::format_file_size(entry.size);
     }
@@ -63,8 +64,8 @@ void QuickLook::ShowSelection(std::size_t count, std::uint64_t bytes) {
     is_directory_ = false;
     selection_summary_ = true;
     close_hovered_ = false;
-    title_ = core::format_item_count(count) + L" selected";
-    subtitle_ = L"Selection summary";
+    title_ = core::count_message(count, L"1 item selected", L"{} items selected");
+    subtitle_ = core::tr(L"Selection summary");
     path_.clear();
     detail_.clear();
     text_.clear();
@@ -246,7 +247,7 @@ void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
                                              center_y + 10.0f),
                            32.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text,
                            DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        renderer.draw_text(L"total size", D2D1::RectF(body_.left, center_y + 14.0f,
+        renderer.draw_text(core::tr(L"total size"), D2D1::RectF(body_.left, center_y + 14.0f,
                                                       body_.right, center_y + 38.0f),
                            11.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
                            DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -260,7 +261,7 @@ void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
                   D2D1::RectF(center_x - 24.0f, center_y - 52.0f, center_x + 24.0f,
                               center_y - 4.0f),
                   theme.text_muted, 1.2f);
-        renderer.draw_text(L"Loading preview\u2026",
+        renderer.draw_text(core::tr(L"Loading preview…"),
                            D2D1::RectF(body_.left, center_y + 12.0f, body_.right,
                                        center_y + 36.0f),
                            11.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
@@ -337,9 +338,10 @@ void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
     const float center_x = (body_.left + body_.right) * 0.5f;
     const float center_y = (body_.top + body_.bottom) * 0.5f;
     const std::wstring message =
-        bitmap_failed_ ? L"This preview could not be shown."
-                       : (detail_.empty() ? (is_directory_ ? L"" : L"No preview available.")
-                                          : detail_);
+        bitmap_failed_ ? core::tr(L"This preview could not be shown.")
+                       : (detail_.empty()
+                              ? (is_directory_ ? L"" : core::tr(L"No preview available."))
+                              : detail_);
     const bool has_message = !message.empty();
     draw_icon(renderer, is_directory_ ? Icon::Folder : Icon::File,
               D2D1::RectF(center_x - 28.0f, has_message ? center_y - 70.0f : center_y - 34.0f,
@@ -376,7 +378,7 @@ void QuickLook::PaintFooter(Renderer& renderer, const Theme& theme) {
             10.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
             DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
-    renderer.draw_text(L"Space / Esc to close",
+    renderer.draw_text(core::tr(L"Space / Esc to close"),
                        D2D1::RectF(panel_.right - 176.0f, footer_top, panel_.right - 24.0f,
                                    panel_.bottom - 12.0f),
                        10.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,

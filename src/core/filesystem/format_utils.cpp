@@ -1,5 +1,7 @@
 #include "core/filesystem/format_utils.h"
 
+#include "core/text/localization.h"
+
 #include <windows.h>
 
 #include <algorithm>
@@ -36,12 +38,16 @@ std::int64_t civil_day_number(int year, unsigned month, unsigned day) {
            719468;
 }
 
-// The interface is written in English, so dates follow it rather than the
-// system locale. Anything else produces lines like "Yesterday, 01:05 p.m."
-// next to English column headers.
+// Dates follow the UI language rather than the system locale, so they always
+// agree with the column headers and status text around them.
+const wchar_t* date_locale() {
+    return language() == Language::Spanish ? L"es-ES" : L"en-US";
+}
+
 std::wstring format_time(const SYSTEMTIME& st) {
     wchar_t buffer[64]{};
-    int count = GetTimeFormatEx(L"en-US", TIME_NOSECONDS, &st, L"h:mm tt", buffer,
+    const wchar_t* pattern = language() == Language::Spanish ? L"H:mm" : L"h:mm tt";
+    int count = GetTimeFormatEx(date_locale(), TIME_NOSECONDS, &st, pattern, buffer,
                                 static_cast<int>(std::size(buffer)) - 1);
     if (count <= 0) {
         return L"--:--";
@@ -52,7 +58,8 @@ std::wstring format_time(const SYSTEMTIME& st) {
 
 std::wstring format_date(const SYSTEMTIME& st) {
     wchar_t buffer[128]{};
-    int count = GetDateFormatEx(L"en-US", 0, &st, L"MMM d, yyyy", buffer,
+    const wchar_t* pattern = language() == Language::Spanish ? L"d MMM yyyy" : L"MMM d, yyyy";
+    int count = GetDateFormatEx(date_locale(), 0, &st, pattern, buffer,
                                 static_cast<int>(std::size(buffer)) - 1, nullptr);
     if (count <= 0) {
         return L"--";
@@ -83,7 +90,7 @@ std::wstring format_file_size(std::uint64_t bytes) {
 }
 
 std::wstring format_item_count(std::size_t count) {
-    return std::to_wstring(count) + (count == 1 ? L" item" : L" items");
+    return count == 1 ? tr(L"1 item") : tr(L"{} items", { std::to_wstring(count) });
 }
 
 std::wstring format_filetime(std::uint64_t filetime_ticks) {
@@ -104,10 +111,10 @@ std::wstring format_filetime(std::uint64_t filetime_ticks) {
         civil_day_number(st.wYear, st.wMonth, st.wDay);
 
     if (day_difference == 0) {
-        return L"Today, " + format_time(st);
+        return tr(L"Today, {}", { format_time(st) });
     }
     if (day_difference == 1) {
-        return L"Yesterday, " + format_time(st);
+        return tr(L"Yesterday, {}", { format_time(st) });
     }
 
     return format_date(st) + L", " + format_time(st);

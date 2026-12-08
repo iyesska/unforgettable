@@ -1,11 +1,13 @@
 #include "platform/windows/known_folders.h"
 #include "core/filesystem/path_utils.h"
+#include "core/text/localization.h"
 
 #include <windows.h>
 #include <knownfolders.h>
 #include <shlobj.h>
 
 #include <array>
+#include <utility>
 
 namespace uf::platform {
 namespace {
@@ -30,6 +32,24 @@ const std::array<FolderDefinition, 8> kFolders{ {
 bool directory_exists(const std::wstring& path) {
     const DWORD attributes = GetFileAttributesW(path.c_str());
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+/// Explorer's own localized name for a known folder, so the sidebar matches the
+/// names Windows uses in every display language.
+std::wstring shell_display_name(const KNOWNFOLDERID& folder_id) {
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    if (FAILED(SHGetKnownFolderIDList(folder_id, KF_FLAG_DEFAULT, nullptr, &pidl)) ||
+        pidl == nullptr) {
+        return {};
+    }
+    PWSTR name = nullptr;
+    std::wstring display;
+    if (SUCCEEDED(SHGetNameFromIDList(pidl, SIGDN_NORMALDISPLAY, &name)) && name != nullptr) {
+        display.assign(name);
+        CoTaskMemFree(name);
+    }
+    CoTaskMemFree(pidl);
+    return display;
 }
 
 } // namespace
@@ -62,7 +82,11 @@ std::vector<UserPlace> load_user_places() {
             continue;
         }
 
-        places.push_back({ definition.id, definition.label, path });
+        std::wstring label = shell_display_name(definition.folder_id);
+        if (label.empty()) {
+            label = core::tr(definition.label);
+        }
+        places.push_back({ definition.id, std::move(label), path });
     }
     return places;
 }

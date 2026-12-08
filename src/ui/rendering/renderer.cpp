@@ -2,6 +2,7 @@
 
 #include "app/app_resources.h"
 #include "platform/windows/win32_error.h"
+#include "core/text/localization.h"
 
 #include <algorithm>
 #include <array>
@@ -66,17 +67,17 @@ Renderer::~Renderer() {
 bool Renderer::Initialize(HWND window, std::wstring& error) {
     window_ = window;
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d_factory_.GetAddressOf()))) {
-        error = L"Direct2D could not be initialized.";
+        error = core::tr(L"Direct2D could not be initialized.");
         return false;
     }
     if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                    reinterpret_cast<IUnknown**>(dwrite_factory_.GetAddressOf())))) {
-        error = L"DirectWrite could not be initialized.";
+        error = core::tr(L"DirectWrite could not be initialized.");
         return false;
     }
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARGS(wic_factory_.ReleaseAndGetAddressOf())))) {
-        error = L"Windows Imaging Component could not be initialized.";
+        error = core::tr(L"Windows Imaging Component could not be initialized.");
         return false;
     }
     if (FAILED(dwrite_factory_.As(&dwrite_factory5_))) {
@@ -85,7 +86,7 @@ bool Renderer::Initialize(HWND window, std::wstring& error) {
 
     std::wstring font_warning;
     if (!load_fonts(font_warning)) {
-        error = font_warning.empty() ? L"The typography system could not be initialized." : font_warning;
+        error = font_warning.empty() ? core::tr(L"The typography system could not be initialized.") : font_warning;
         return false;
     }
 
@@ -98,7 +99,7 @@ bool Renderer::Initialize(HWND window, std::wstring& error) {
         dpi_ = 96.0f;
     }
     if (!create_target()) {
-        error = L"The Direct2D render target could not be created.";
+        error = core::tr(L"The Direct2D render target could not be created.");
         return false;
     }
     load_logo(error);
@@ -182,7 +183,7 @@ bool Renderer::load_fonts(std::wstring& error) {
         ComPtr<IDWriteFontCollection> system_collection;
         if (FAILED(dwrite_factory_->GetSystemFontCollection(system_collection.GetAddressOf(),
                                                             FALSE))) {
-            error = L"The Windows font collection is unavailable.";
+            error = core::tr(L"The Windows font collection is unavailable.");
             return false;
         }
         BOOL exists = FALSE;
@@ -200,7 +201,7 @@ bool Renderer::load_fonts(std::wstring& error) {
     }
 
     if (!font_collection_) {
-        error = L"No font collection could be loaded.";
+        error = core::tr(L"No font collection could be loaded.");
         return false;
     }
     return true;
@@ -557,7 +558,7 @@ bool Renderer::load_logo(std::wstring& error) {
         !load_mark(IDR_LOGO_MARK_DARK, logo_dark_theme_)) {
         logo_light_theme_.Reset();
         logo_dark_theme_.Reset();
-        error = L"The brand image could not be decoded.";
+        error = core::tr(L"The brand image could not be decoded.");
         return false;
     }
     error.clear();

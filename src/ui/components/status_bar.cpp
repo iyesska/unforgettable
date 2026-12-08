@@ -1,6 +1,7 @@
 #include "ui/components/status_bar.h"
 
 #include "core/filesystem/format_utils.h"
+#include "core/text/localization.h"
 
 namespace uf::ui {
 namespace {
@@ -12,16 +13,16 @@ std::wstring build_left_text(const StatusInfo& info) {
 
     std::wstring text = core::format_item_count(info.item_count);
     if (info.selected_count > 0) {
-        text += L"  \u00B7  " + std::to_wstring(info.selected_count) +
-                (info.selected_count == 1 ? L" item selected" : L" items selected");
+        text += L"  \u00B7  " +
+                core::count_message(info.selected_count, L"1 item selected",
+                                    L"{} items selected");
         if (info.selected_bytes > 0) {
             text += L"  \u00B7  " + core::format_file_size(info.selected_bytes);
         }
     } else if (info.item_count > 0) {
-        text += L"  \u00B7  " + std::to_wstring(info.folder_count) +
-                (info.folder_count == 1 ? L" folder" : L" folders") + L", " +
-                std::to_wstring(info.file_count) +
-                (info.file_count == 1 ? L" file" : L" files");
+        text += L"  \u00B7  " +
+                core::count_message(info.folder_count, L"1 folder", L"{} folders") + L", " +
+                core::count_message(info.file_count, L"1 file", L"{} files");
     }
     return text;
 }
@@ -29,7 +30,7 @@ std::wstring build_left_text(const StatusInfo& info) {
 std::wstring build_right_text(const StatusInfo& info) {
     std::wstring text;
     if (info.has_free_space) {
-        text += core::format_file_size(info.free_bytes) + L" free";
+        text += core::tr(L"{} free", { core::format_file_size(info.free_bytes) });
     }
     if (info.working_set_bytes > 0) {
         if (!text.empty()) {
@@ -80,8 +81,8 @@ void StatusBar::Paint(Renderer& renderer, const Theme& theme, const StatusInfo& 
     const D2D1_RECT_F left_rect =
         D2D1::RectF(bounds_.left + 16.0f, bounds_.top, right_left - 20.0f, bounds_.bottom);
     renderer.push_clip(left_rect);
-    renderer.draw_text(info.loading ? L"Reading folder\u2026" : build_left_text(info), left_rect,
-                       10.5f, DWRITE_FONT_WEIGHT_MEDIUM,
+    renderer.draw_text(info.loading ? core::tr(L"Reading folder…") : build_left_text(info),
+                       left_rect, 10.5f, DWRITE_FONT_WEIGHT_MEDIUM,
                        info.loading ? theme.accent : theme.text_muted);
     renderer.pop_clip();
 }

@@ -4,6 +4,7 @@
 #include "core/filesystem/filter.h"
 #include "core/filesystem/format_utils.h"
 #include "core/filesystem/path_utils.h"
+#include "core/text/localization.h"
 #include "ui/rendering/icons.h"
 
 #include <algorithm>
@@ -505,12 +506,13 @@ void FileListView::PaintHeader(Renderer& renderer, const Theme& theme) {
         const D2D1_RECT_F label_rect =
             D2D1::RectF(column.rect.left + 3.0f, column.rect.top, column.rect.right - 14.0f,
                         column.rect.bottom);
-        renderer.draw_text(column.label, label_rect, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        const std::wstring header = core::tr(column.label);
+        renderer.draw_text(header, label_rect, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                            hovered ? theme.text_secondary : theme.text_muted, column.alignment);
 
         if (listing_ && listing_->sort.key == column.key) {
             const float label_width =
-                renderer.measure_text(column.label, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                renderer.measure_text(header, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
             float icon_left = column.rect.left + label_width + 7.0f;
             if (column.alignment == DWRITE_TEXT_ALIGNMENT_TRAILING) {
                 icon_left = column.rect.right - 16.0f - label_width;
@@ -557,7 +559,7 @@ void FileListView::PaintEmptyState(Renderer& renderer, const Theme& theme) {
                   D2D1::RectF(center_x - 15.0f, center_y - 48.0f, center_x + 15.0f,
                               center_y - 18.0f),
                   theme.warning, 1.35f);
-        renderer.draw_text(L"This folder can't be opened",
+        renderer.draw_text(core::tr(L"This folder can't be opened"),
                            D2D1::RectF(center_x - 280.0f, center_y - 6.0f, center_x + 280.0f,
                                        center_y + 20.0f),
                            14.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text,
@@ -578,7 +580,8 @@ void FileListView::PaintEmptyState(Renderer& renderer, const Theme& theme) {
             renderer.target()->DrawRoundedRectangle(D2D1::RoundedRect(retry, 7.0f, 7.0f), border,
                                                     1.0f);
         }
-        renderer.draw_text(L"Try again", retry, 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        renderer.draw_text(core::tr(L"Try again"), retry, 11.5f,
+                           DWRITE_FONT_WEIGHT_SEMI_BOLD,
                            retry_hovered_ ? theme.accent : theme.text_secondary,
                            DWRITE_TEXT_ALIGNMENT_CENTER);
         return;
@@ -589,7 +592,7 @@ void FileListView::PaintEmptyState(Renderer& renderer, const Theme& theme) {
                   D2D1::RectF(center_x - 20.0f, center_y - 54.0f, center_x + 20.0f,
                               center_y - 14.0f),
                   theme.text_muted, 1.25f);
-        renderer.draw_text(L"Reading folder\u2026",
+        renderer.draw_text(core::tr(L"Reading folder…"),
                            D2D1::RectF(center_x - 220.0f, center_y + 2.0f, center_x + 220.0f,
                                        center_y + 28.0f),
                            13.0f, DWRITE_FONT_WEIGHT_MEDIUM, theme.text_secondary,
@@ -602,12 +605,12 @@ void FileListView::PaintEmptyState(Renderer& renderer, const Theme& theme) {
                   D2D1::RectF(center_x - 20.0f, center_y - 54.0f, center_x + 20.0f,
                               center_y - 14.0f),
                   theme.text_muted, 1.25f);
-        renderer.draw_text(L"No items match your filter",
+        renderer.draw_text(core::tr(L"No items match your filter"),
                            D2D1::RectF(center_x - 220.0f, center_y - 2.0f, center_x + 220.0f,
                                        center_y + 24.0f),
                            14.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text,
                            DWRITE_TEXT_ALIGNMENT_CENTER);
-        renderer.draw_text(L"Try a different word or clear the filter.",
+        renderer.draw_text(core::tr(L"Try a different word or clear the filter."),
                            D2D1::RectF(center_x - 220.0f, center_y + 28.0f, center_x + 220.0f,
                                        center_y + 52.0f),
                            11.5f, DWRITE_FONT_WEIGHT_REGULAR, theme.text_muted,
@@ -619,12 +622,12 @@ void FileListView::PaintEmptyState(Renderer& renderer, const Theme& theme) {
               D2D1::RectF(center_x - 20.0f, center_y - 54.0f, center_x + 20.0f,
                           center_y - 14.0f),
               theme.text_muted, 1.25f);
-    renderer.draw_text(L"This folder is empty",
+    renderer.draw_text(core::tr(L"This folder is empty"),
                        D2D1::RectF(center_x - 220.0f, center_y - 2.0f, center_x + 220.0f,
                                    center_y + 24.0f),
                        14.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text,
                        DWRITE_TEXT_ALIGNMENT_CENTER);
-    renderer.draw_text(L"There are no visible items here.",
+    renderer.draw_text(core::tr(L"There are no visible items here."),
                        D2D1::RectF(center_x - 220.0f, center_y + 28.0f, center_x + 220.0f,
                                    center_y + 52.0f),
                        11.5f, DWRITE_FONT_WEIGHT_REGULAR, theme.text_muted,

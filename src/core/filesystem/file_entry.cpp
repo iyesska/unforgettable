@@ -1,5 +1,7 @@
 #include "core/filesystem/file_entry.h"
+
 #include "core/filesystem/format_utils.h"
+#include "core/text/localization.h"
 
 #include <algorithm>
 #include <array>
@@ -91,7 +93,7 @@ std::wstring FileEntry::type_label() const {
 
 std::wstring file_type_label(std::wstring_view name, bool is_directory) {
     if (is_directory) {
-        return L"Folder";
+        return tr(L"Folder");
     }
 
     const std::size_t slash = name.find_last_of(L"\\/");
@@ -100,13 +102,13 @@ std::wstring file_type_label(std::wstring_view name, bool is_directory) {
     }
     const std::size_t dot = name.find_last_of(L'.');
     if (dot == std::wstring_view::npos || dot == 0 || dot + 1 >= name.size()) {
-        return L"File";
+        return tr(L"File");
     }
 
     const std::wstring extension = lowercase_ascii(name.substr(dot + 1));
     for (const auto& mapping : kTypeMappings) {
         if (extension == mapping.extension) {
-            return std::wstring(mapping.label);
+            return tr(mapping.label);
         }
     }
 
@@ -114,7 +116,7 @@ std::wstring file_type_label(std::wstring_view name, bool is_directory) {
     std::ranges::transform(upper, upper.begin(), [](wchar_t ch) {
         return (ch >= L'a' && ch <= L'z') ? static_cast<wchar_t>(ch - L'a' + L'A') : ch;
     });
-    return upper + L" file";
+    return tr(L"{} file", { upper });
 }
 
 } // namespace uf::core

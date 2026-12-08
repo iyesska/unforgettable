@@ -53,6 +53,9 @@ constexpr int kCommandToggleHidden = 1010;
 constexpr int kCommandToggleSystem = 1011;
 constexpr int kCommandToggleFoldersFirst = 1012;
 constexpr int kCommandOpenSettingsFolder = 1020;
+constexpr int kCommandLanguageSystem = 1030;
+constexpr int kCommandLanguageEnglish = 1031;
+constexpr int kCommandLanguageSpanish = 1032;
 
 constexpr int kCommandContextOpen = 2001;
 constexpr int kCommandContextReveal = 2002;
@@ -136,9 +139,8 @@ bool register_window_class(HINSTANCE instance, std::wstring& error) {
         if (GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
             return true;
         }
-        error = L"The window class could not be registered (";
-        error += platform::format_win32_error(GetLastError());
-        error += L").";
+        error = core::tr(L"The window class could not be registered ({}).",
+                         { platform::format_win32_error(GetLastError()) });
         return false;
     }
     return true;
@@ -157,7 +159,7 @@ std::wstring entry_full_path(const std::wstring& folder, const core::FileEntry& 
 }
 
 std::wstring item_count_label(std::size_t count) {
-    return count == 1 ? L"1 item" : std::to_wstring(count) + L" items";
+    return core::format_item_count(count);
 }
 
 bool is_path_within(const std::wstring& child, const std::wstring& parent) {
@@ -205,6 +207,7 @@ bool MainWindow::Create(HINSTANCE instance, std::wstring initial_path, int show_
     persist_session_ = !child_window;
     settings_path_ = core::default_settings_path();
     settings_ = core::load_settings(settings_path_);
+    core::set_language(settings_.language);
     sort_ = settings_.sort;
 
     if (!register_window_class(instance, error)) {
@@ -241,9 +244,8 @@ bool MainWindow::Create(HINSTANCE instance, std::wstring initial_path, int show_
                               window_x, window_y, window_width, window_height, nullptr, nullptr,
                               instance, this);
     if (window_ == nullptr) {
-        error = L"The main window could not be created (";
-        error += platform::format_win32_error(GetLastError());
-        error += L").";
+        error = core::tr(L"The main window could not be created ({}).",
+                         { platform::format_win32_error(GetLastError()) });
         return false;
     }
 
@@ -445,7 +447,7 @@ void MainWindow::on_selection_changed(Pane pane) {
 void MainWindow::open_quick_look() {
     ui::FileListView& list = list_for(focused_pane());
     if (!list.has_selection()) {
-        show_status_message(L"Select a file or folder to preview.");
+        show_status_message(core::tr(L"Select a file or folder to preview."));
         return;
     }
     update_quick_look();
@@ -506,7 +508,7 @@ void MainWindow::initialize_drag_drop() {
 
     std::wstring error;
     if (!platform::register_file_drop_target(window_, std::move(callbacks), error)) {
-        show_status_message(L"Drag and drop is unavailable. " + error);
+        show_status_message(core::tr(L"Drag and drop is unavailable. {}", { error }));
     } else {
         drop_registered_ = true;
     }
@@ -559,7 +561,7 @@ void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
     invalidate_all();
 
     if (platform::locate_archive(destination).valid()) {
-        show_status_message(L"Copying into an archive isn't supported yet.");
+        show_status_message(core::tr(L"Copying into an archive isn't supported yet."));
         return;
     }
 
@@ -570,21 +572,26 @@ void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
     }
 
     const UINT_PTR operation_id = next_operation_id_++;
-    const std::wstring label = item_count_label(accepted.size());
     std::wstring error;
     const bool started =
         move ? platform::move_items(window_, accepted, destination, operation_id, error)
              : platform::copy_items(window_, accepted, destination, operation_id, error);
     if (!started) {
         platform::show_operation_error(
-            window_, move ? L"The items could not be moved." : L"The items could not be copied.",
+            window_,
+            move ? core::tr(L"The items could not be moved.")
+                 : core::tr(L"The items could not be copied."),
             error);
         return;
     }
 
     rename_history_.Clear();
-    active_operations_[operation_id] = (move ? L"Moved " : L"Copied ") + label + L".";
-    show_status_message((move ? L"Moving " : L"Copying ") + label + L"...");
+    active_operations_[operation_id] =
+        move ? core::count_message(accepted.size(), L"1 item moved.", L"{} items moved.")
+             : core::count_message(accepted.size(), L"1 item copied.", L"{} items copied.");
+    show_status_message(
+        move ? core::count_message(accepted.size(), L"Moving 1 item…", L"Moving {} items…")
+             : core::count_message(accepted.size(), L"Copying 1 item…", L"Copying {} items…"));
 }
 
 void MainWindow::start_drag_from_list() {
@@ -594,8 +601,8 @@ void MainWindow::start_drag_from_list() {
     }
     if (platform::locate_archive(path_for(focused_pane())).valid()) {
         drag_paths_.clear();
-        show_status_message(
-            L"Dragging out of an archive isn't supported yet. Use Extract next to archive.");
+        show_status_message(core::tr(
+            L"Dragging out of an archive isn't supported yet. Use Extract next to archive."));
         invalidate_all();
         return;
     }
@@ -910,8 +917,11 @@ ui::StatusInfo MainWindow::build_status_info() const {
     if (info.message.empty() && !list.filter().empty()) {
         const std::size_t total = list.listing() ? list.listing()->size() : 0;
         const std::size_t shown = list.visible_count();
-        info.message = L"Filtered: " + std::to_wstring(shown) + L" of " +
-                       std::to_wstring(total) + (total == 1 ? L" item" : L" items");
+        info.message =
+            total == 1
+                ? core::tr(L"Filtered: {} of 1 item", { std::to_wstring(shown) })
+                : core::tr(L"Filtered: {} of {} items",
+                           { std::to_wstring(shown), std::to_wstring(total) });
     }
     return info;
 }
@@ -982,7 +992,7 @@ void MainWindow::navigate_primary_to(std::wstring path, bool add_history) {
     close_quick_look();
     std::wstring normalized = core::normalize_path(path);
     if (normalized.empty()) {
-        show_status_message(L"That path is not valid.");
+        show_status_message(core::tr(L"That path is not valid."));
         return;
     }
 
@@ -1021,7 +1031,7 @@ void MainWindow::navigate_secondary_to(std::wstring path, bool add_history) {
     close_quick_look();
     std::wstring normalized = core::normalize_path(path);
     if (normalized.empty()) {
-        show_status_message(L"That path is not valid.");
+        show_status_message(core::tr(L"That path is not valid."));
         return;
     }
 
@@ -1075,14 +1085,14 @@ void MainWindow::toggle_split() {
         const bool same = secondary_list_.listing() != nullptr &&
                           core::paths_equal(secondary_list_.listing()->path, secondary_path_);
         start_load_secondary(same);
-        show_status_message(L"Split view on. Click a pane to work in it.");
+        show_status_message(core::tr(L"Split view on. Click a pane to work in it."));
     } else {
         if (secondary_watcher_) {
             secondary_watcher_->Stop();
         }
         active_pane_ = Pane::Primary;
         layout();
-        show_status_message(L"Split view off.");
+        show_status_message(core::tr(L"Split view off."));
     }
     sidebar_.SetCurrentPath(path_for(focused_pane()));
     update_toolbar();
@@ -1254,7 +1264,7 @@ void MainWindow::on_directory_result() {
                     file_list_.SetLoading(false);
                     file_list_.SetListing(outcome.listing, preserve_selection_on_result_);
                     if (!outcome.error.empty()) {
-                        show_status_message(L"Some items in this folder could not be read.");
+                        show_status_message(core::tr(L"Some items in this folder could not be read."));
                     }
                     if (!pending_select_name_.empty()) {
                         const std::wstring select_name = std::move(pending_select_name_);
@@ -1326,7 +1336,7 @@ void MainWindow::on_secondary_result() {
             secondary_list_.SetListing(outcome.listing,
                                        secondary_preserve_selection_on_result_);
             if (!outcome.error.empty() && focused_pane() == Pane::Secondary) {
-                show_status_message(L"Some items in this folder could not be read.");
+                show_status_message(core::tr(L"Some items in this folder could not be read."));
             }
             if (!secondary_pending_select_name_.empty()) {
                 const std::wstring select_name = std::move(secondary_pending_select_name_);
@@ -1487,7 +1497,7 @@ void MainWindow::store_active_tab() {
 
 std::wstring MainWindow::tab_title(const std::wstring& path) const {
     if (path.empty()) {
-        return L"New tab";
+        return core::tr(L"New tab");
     }
     if (core::is_root_path(path)) {
         std::wstring root = path;
@@ -1526,7 +1536,7 @@ void MainWindow::open_new_window(const std::wstring& folder) {
         const DWORD length = GetModuleFileNameW(nullptr, executable.data(),
                                                 static_cast<DWORD>(executable.size()));
         if (length == 0) {
-            show_status_message(L"A new window could not be opened.");
+            show_status_message(core::tr(L"A new window could not be opened."));
             return;
         }
         if (length < executable.size()) {
@@ -1546,7 +1556,7 @@ void MainWindow::open_new_window(const std::wstring& folder) {
     PROCESS_INFORMATION process{};
     if (CreateProcessW(executable.c_str(), command_line.data(), nullptr, nullptr, FALSE, 0,
                        nullptr, nullptr, &startup, &process) == FALSE) {
-        show_status_message(L"A new window could not be opened.");
+        show_status_message(core::tr(L"A new window could not be opened."));
         return;
     }
     CloseHandle(process.hThread);
@@ -1708,16 +1718,17 @@ void MainWindow::copy_selected_paths(Pane pane) {
     }
 
     if (platform::set_clipboard_text(window_, text)) {
-        show_status_message(entries.size() == 1 ? L"Path copied." : L"Paths copied.");
+        show_status_message(entries.size() == 1 ? core::tr(L"Path copied.")
+                                                : core::tr(L"Paths copied."));
     } else {
-        show_status_message(L"The path could not be copied.");
+        show_status_message(core::tr(L"The path could not be copied."));
     }
 }
 
 void MainWindow::copy_selection(Pane pane, bool move) {
     if (pane_in_archive(pane)) {
-        show_status_message(
-            L"Copy and cut aren't available inside archives. Use Extract here instead.");
+        show_status_message(core::tr(
+            L"Copy and cut aren't available inside archives. Use Extract here instead."));
         return;
     }
     const std::vector<const core::FileEntry*> entries = list_for(pane).selected_entries();
@@ -1737,15 +1748,17 @@ void MainWindow::copy_selection(Pane pane, bool move) {
     }
 
     if (!platform::set_file_clipboard(window_, paths, move)) {
-        show_status_message(L"The clipboard could not be updated.");
+        show_status_message(core::tr(L"The clipboard could not be updated."));
         return;
     }
-    show_status_message((move ? L"Cut " : L"Copied ") + item_count_label(paths.size()) + L".");
+    show_status_message(
+        move ? core::count_message(paths.size(), L"1 item cut.", L"{} items cut.")
+             : core::count_message(paths.size(), L"1 item copied.", L"{} items copied."));
 }
 
 void MainWindow::paste_clipboard(Pane pane) {
     if (pane_in_archive(pane)) {
-        show_status_message(L"Pasting into an archive isn't supported yet.");
+        show_status_message(core::tr(L"Pasting into an archive isn't supported yet."));
         return;
     }
     const std::wstring destination = path_for(pane);
@@ -1755,7 +1768,7 @@ void MainWindow::paste_clipboard(Pane pane) {
     const std::optional<platform::FileClipboard> clipboard =
         platform::read_file_clipboard(window_);
     if (!clipboard) {
-        show_status_message(L"There is nothing to paste.");
+        show_status_message(core::tr(L"There is nothing to paste."));
         return;
     }
 
@@ -1770,8 +1783,9 @@ void MainWindow::paste_clipboard(Pane pane) {
         const DWORD attributes = GetFileAttributesW(core::to_extended_path(source).c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES) {
             platform::show_operation_error(
-                window_, L"Some items could not be found.",
-                L"\"" + core::file_name(source) + L"\" is no longer available. Nothing was changed.");
+                window_, core::tr(L"Some items could not be found."),
+                core::tr(L"\"{}\" is no longer available. Nothing was changed.",
+                         { core::file_name(source) }));
             return;
         }
         if (clipboard->move) {
@@ -1782,8 +1796,8 @@ void MainWindow::paste_clipboard(Pane pane) {
                 ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
                  is_path_within(destination, source))) {
                 platform::show_operation_error(
-                    window_, L"A folder can't be moved into itself.",
-                    L"Choose a different destination and try again.");
+                    window_, core::tr(L"A folder can't be moved into itself."),
+                    core::tr(L"Choose a different destination and try again."));
                 return;
             }
         }
@@ -1791,13 +1805,12 @@ void MainWindow::paste_clipboard(Pane pane) {
     }
 
     if (paths.empty()) {
-        show_status_message(clipboard->move ? L"The items are already in this folder."
-                                            : L"There is nothing to paste.");
+        show_status_message(clipboard->move ? core::tr(L"The items are already in this folder.")
+                                            : core::tr(L"There is nothing to paste."));
         return;
     }
 
     const bool move = clipboard->move;
-    const std::wstring label = item_count_label(paths.size());
     const UINT_PTR operation_id = next_operation_id_++;
     std::wstring error;
     const bool started =
@@ -1805,20 +1818,26 @@ void MainWindow::paste_clipboard(Pane pane) {
              : platform::copy_items(window_, paths, destination, operation_id, error);
     if (!started) {
         platform::show_operation_error(
-            window_, move ? L"The items could not be moved." : L"The items could not be copied.",
+            window_,
+            move ? core::tr(L"The items could not be moved.")
+                 : core::tr(L"The items could not be copied."),
             error);
         return;
     }
 
     rename_history_.Clear();
-    active_operations_[operation_id] = (move ? L"Moved " : L"Copied ") + label + L".";
-    show_status_message((move ? L"Moving " : L"Copying ") + label + L"...");
+    active_operations_[operation_id] =
+        move ? core::count_message(paths.size(), L"1 item moved.", L"{} items moved.")
+             : core::count_message(paths.size(), L"1 item copied.", L"{} items copied.");
+    show_status_message(
+        move ? core::count_message(paths.size(), L"Moving 1 item…", L"Moving {} items…")
+             : core::count_message(paths.size(), L"Copying 1 item…", L"Copying {} items…"));
 }
 
 void MainWindow::delete_selection(Pane pane, bool permanent) {
     if (pane_in_archive(pane)) {
-        show_status_message(
-            L"Deleting inside an archive isn't supported. Extract the item first.");
+        show_status_message(core::tr(
+            L"Deleting inside an archive isn't supported. Extract the item first."));
         return;
     }
     const std::vector<const core::FileEntry*> entries =
@@ -1838,20 +1857,22 @@ void MainWindow::delete_selection(Pane pane, bool permanent) {
         return;
     }
 
-    const std::wstring label = item_count_label(paths.size());
     std::wstring instruction;
     if (entries.size() == 1) {
-        const std::wstring quoted = L"\"" + entries.front()->name + L"\"";
-        instruction = permanent ? L"Delete " + quoted + L" permanently?"
-                                : L"Move " + quoted + L" to the Recycle Bin?";
+        instruction = permanent
+                          ? core::tr(L"Delete \"{}\" permanently?", { entries.front()->name })
+                          : core::tr(L"Move \"{}\" to the Recycle Bin?",
+                                     { entries.front()->name });
     } else {
-        instruction = permanent ? L"Delete " + label + L" permanently?"
-                                : L"Move " + label + L" to the Recycle Bin?";
+        const std::wstring label = item_count_label(paths.size());
+        instruction = permanent ? core::tr(L"Delete {} permanently?", { label })
+                                : core::tr(L"Move {} to the Recycle Bin?", { label });
     }
-    const std::wstring content = permanent
-                                     ? L"This action can't be undone."
-                                     : L"You can restore the items from the Recycle Bin.";
-    const std::wstring accept = permanent ? L"Delete permanently" : L"Move to Recycle Bin";
+    const std::wstring content =
+        permanent ? core::tr(L"This action can't be undone.")
+                  : core::tr(L"You can restore the items from the Recycle Bin.");
+    const std::wstring accept = permanent ? core::tr(L"Delete permanently")
+                                          : core::tr(L"Move to Recycle Bin");
     if (!platform::confirm_dangerous_operation(window_, instruction, content, accept)) {
         return;
     }
@@ -1859,27 +1880,32 @@ void MainWindow::delete_selection(Pane pane, bool permanent) {
     const UINT_PTR operation_id = next_operation_id_++;
     std::wstring error;
     if (!platform::delete_items(window_, paths, permanent, operation_id, error)) {
-        platform::show_operation_error(window_, L"The items could not be deleted.", error);
+        platform::show_operation_error(window_, core::tr(L"The items could not be deleted."), error);
         return;
     }
 
     rename_history_.Clear();
     active_operations_[operation_id] =
-        (permanent ? L"Deleted " : L"Moved ") + label +
-        (permanent ? L"." : L" to the Recycle Bin.");
-    show_status_message(permanent ? L"Deleting " + label + L"..."
-                                  : L"Moving " + label + L" to the Recycle Bin...");
+        permanent
+            ? core::count_message(paths.size(), L"1 item deleted.", L"{} items deleted.")
+            : core::count_message(paths.size(), L"1 item moved to the Recycle Bin.",
+                                  L"{} items moved to the Recycle Bin.");
+    show_status_message(
+        permanent
+            ? core::count_message(paths.size(), L"Deleting 1 item…", L"Deleting {} items…")
+            : core::count_message(paths.size(), L"Moving 1 item to the Recycle Bin…",
+                                  L"Moving {} items to the Recycle Bin…"));
 }
 
 void MainWindow::begin_rename() {
     if (pane_in_archive(focused_pane())) {
-        show_status_message(
-            L"Renaming inside an archive isn't supported. Extract the item first.");
+        show_status_message(core::tr(
+            L"Renaming inside an archive isn't supported. Extract the item first."));
         return;
     }
     const std::size_t count = list_for(focused_pane()).selected_count();
     if (count == 0) {
-        show_status_message(L"Select an item to rename.");
+        show_status_message(core::tr(L"Select an item to rename."));
         return;
     }
     close_quick_look();
@@ -1887,7 +1913,7 @@ void MainWindow::begin_rename() {
         focus_ = FocusArea::List;
         caret_visible_ = true;
         if (count > 1) {
-            show_status_message(L"Type a base name; Enter renames all selected items.");
+            show_status_message(core::tr(L"Type a base name; Enter renames all selected items."));
         }
         invalidate_all();
     }
@@ -1895,7 +1921,7 @@ void MainWindow::begin_rename() {
 
 void MainWindow::create_folder(Pane pane) {
     if (pane_in_archive(pane)) {
-        show_status_message(L"New items can't be created inside an archive.");
+        show_status_message(core::tr(L"New items can't be created inside an archive."));
         return;
     }
     const std::wstring folder = path_for(pane);
@@ -1903,17 +1929,17 @@ void MainWindow::create_folder(Pane pane) {
         return;
     }
 
-    std::wstring name = L"New folder";
+    std::wstring name = core::tr(L"New folder");
     std::wstring path = core::join_path(folder, name);
     int suffix = 2;
     while (GetFileAttributesW(core::to_extended_path(path).c_str()) != INVALID_FILE_ATTRIBUTES) {
-        name = L"New folder (" + std::to_wstring(suffix) + L")";
+        name = core::tr(L"New folder ({})", { std::to_wstring(suffix) });
         path = core::join_path(folder, name);
         ++suffix;
     }
 
     if (CreateDirectoryW(core::to_extended_path(path).c_str(), nullptr) == FALSE) {
-        platform::show_operation_error(window_, L"The folder could not be created.",
+        platform::show_operation_error(window_, core::tr(L"The folder could not be created."),
                                        platform::format_win32_error(GetLastError()));
         return;
     }
@@ -1926,13 +1952,13 @@ void MainWindow::create_folder(Pane pane) {
         pending_rename_name_ = name;
     }
     focus_ = FocusArea::List;
-    show_status_message(L"Folder created.");
+    show_status_message(core::tr(L"Folder created."));
     refresh_pane(pane);
 }
 
 void MainWindow::create_text_file(Pane pane) {
     if (pane_in_archive(pane)) {
-        show_status_message(L"New items can't be created inside an archive.");
+        show_status_message(core::tr(L"New items can't be created inside an archive."));
         return;
     }
     const std::wstring folder = path_for(pane);
@@ -1940,11 +1966,11 @@ void MainWindow::create_text_file(Pane pane) {
         return;
     }
 
-    std::wstring name = L"New text document.txt";
+    std::wstring name = core::tr(L"New text document.txt");
     std::wstring path = core::join_path(folder, name);
     int suffix = 2;
     while (GetFileAttributesW(core::to_extended_path(path).c_str()) != INVALID_FILE_ATTRIBUTES) {
-        name = L"New text document (" + std::to_wstring(suffix) + L").txt";
+        name = core::tr(L"New text document ({}).txt", { std::to_wstring(suffix) });
         path = core::join_path(folder, name);
         ++suffix;
     }
@@ -1953,7 +1979,7 @@ void MainWindow::create_text_file(Pane pane) {
         CreateFileW(core::to_extended_path(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                     FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
-        platform::show_operation_error(window_, L"The file could not be created.",
+        platform::show_operation_error(window_, core::tr(L"The file could not be created."),
                                        platform::format_win32_error(GetLastError()));
         return;
     }
@@ -1967,13 +1993,13 @@ void MainWindow::create_text_file(Pane pane) {
         pending_rename_name_ = name;
     }
     focus_ = FocusArea::List;
-    show_status_message(L"Text file created.");
+    show_status_message(core::tr(L"Text file created."));
     refresh_pane(pane);
 }
 
 void MainWindow::create_shortcut_for_entry(Pane pane, const core::FileEntry& entry) {
     if (pane_in_archive(pane)) {
-        show_status_message(L"Shortcuts can't be created inside an archive.");
+        show_status_message(core::tr(L"Shortcuts can't be created inside an archive."));
         return;
     }
     const std::wstring folder = path_for(pane);
@@ -1982,19 +2008,19 @@ void MainWindow::create_shortcut_for_entry(Pane pane, const core::FileEntry& ent
         return;
     }
 
-    std::wstring base = entry.name + L" - Shortcut";
+    std::wstring base = core::tr(L"{} - Shortcut", { entry.name });
     std::wstring shortcut = core::join_path(folder, base + L".lnk");
     int suffix = 2;
     while (GetFileAttributesW(core::to_extended_path(shortcut).c_str()) !=
            INVALID_FILE_ATTRIBUTES) {
-        base = entry.name + L" - Shortcut (" + std::to_wstring(suffix) + L")";
+        base = core::tr(L"{} - Shortcut ({})", { entry.name, std::to_wstring(suffix) });
         shortcut = core::join_path(folder, base + L".lnk");
         ++suffix;
     }
 
     std::wstring error;
     if (!platform::create_shortcut(target, shortcut, error)) {
-        platform::show_operation_error(window_, L"The shortcut could not be created.", error);
+        platform::show_operation_error(window_, core::tr(L"The shortcut could not be created."), error);
         return;
     }
 
@@ -2003,7 +2029,7 @@ void MainWindow::create_shortcut_for_entry(Pane pane, const core::FileEntry& ent
     } else {
         pending_select_name_ = base + L".lnk";
     }
-    show_status_message(L"Shortcut created.");
+    show_status_message(core::tr(L"Shortcut created."));
     refresh_pane(pane);
 }
 
@@ -2023,7 +2049,7 @@ void MainWindow::extract_archive_to_new_folder(const std::wstring& archive, Pane
         base.clear();
     }
     if (base.empty()) {
-        base = L"Archive";
+        base = core::tr(L"Archive");
     }
 
     std::wstring destination_name = base;
@@ -2037,7 +2063,7 @@ void MainWindow::extract_archive_to_new_folder(const std::wstring& archive, Pane
     }
 
     if (CreateDirectoryW(core::to_extended_path(destination).c_str(), nullptr) == FALSE) {
-        platform::show_operation_error(window_, L"The archive could not be extracted.",
+        platform::show_operation_error(window_, core::tr(L"The archive could not be extracted."),
                                        platform::format_win32_error(GetLastError()));
         return;
     }
@@ -2046,7 +2072,7 @@ void MainWindow::extract_archive_to_new_folder(const std::wstring& archive, Pane
     std::wstring error;
     if (!platform::extract_archive(window_, archive, destination, operation_id, error)) {
         RemoveDirectoryW(core::to_extended_path(destination).c_str());
-        platform::show_operation_error(window_, L"The archive could not be extracted.", error);
+        platform::show_operation_error(window_, core::tr(L"The archive could not be extracted."), error);
         return;
     }
 
@@ -2058,8 +2084,8 @@ void MainWindow::extract_archive_to_new_folder(const std::wstring& archive, Pane
         }
     }
     const std::wstring name = core::file_name(archive);
-    active_operations_[operation_id] = L"Extracted " + name + L".";
-    show_status_message(L"Extracting " + name + L"...");
+    active_operations_[operation_id] = core::tr(L"Extracted {}.", { name });
+    show_status_message(core::tr(L"Extracting {}…", { name }));
 }
 
 void MainWindow::extract_zip_entry(Pane pane, const core::FileEntry& entry) {
@@ -2104,21 +2130,25 @@ void MainWindow::extract_archive_selection(Pane pane) {
 
     const std::wstring destination = core::parent_path(location.archive);
     if (destination.empty()) {
-        show_status_message(L"The archive's folder is no longer available.");
+        show_status_message(core::tr(L"The archive's folder is no longer available."));
         return;
     }
 
     const UINT_PTR operation_id = next_operation_id_++;
     std::wstring error;
     if (!platform::extract_archive_items(window_, items, destination, operation_id, error)) {
-        platform::show_operation_error(window_, L"The items could not be extracted.", error);
+        platform::show_operation_error(window_, core::tr(L"The items could not be extracted."), error);
         return;
     }
 
-    const std::wstring label = item_count_label(items.size());
-    active_operations_[operation_id] = L"Extracted " + label + L".";
-    show_status_message(L"Extracting " + label + L" next to " + core::file_name(location.archive) +
-                        L"...");
+    const std::wstring archive_name = core::file_name(location.archive);
+    active_operations_[operation_id] =
+        core::count_message(items.size(), L"1 item extracted.", L"{} items extracted.");
+    show_status_message(
+        items.size() == 1
+            ? core::tr(L"Extracting 1 item next to {}…", { archive_name })
+            : core::tr(L"Extracting {} items next to {}…",
+                       { std::to_wstring(items.size()), archive_name }));
 }
 
 void MainWindow::rename_entry(Pane pane, const core::FileEntry& entry,
@@ -2130,7 +2160,7 @@ void MainWindow::rename_entry(Pane pane, const core::FileEntry& entry,
     const std::wstring old_path = entry_full_path(folder, entry);
     std::wstring error;
     if (!platform::rename_item(old_path, new_name, error)) {
-        platform::show_operation_error(window_, L"The item could not be renamed.", error);
+        platform::show_operation_error(window_, core::tr(L"The item could not be renamed."), error);
         return;
     }
 
@@ -2147,8 +2177,9 @@ void MainWindow::rename_entry(Pane pane, const core::FileEntry& entry,
         pending_select_name_ = new_name;
         pending_rename_name_.clear();
     }
-    show_status_message(L"Renamed to \"" + new_name + L"\"" +
-                        (recorded ? L". Ctrl+Z to undo." : L"."));
+    show_status_message(recorded
+                            ? core::tr(L"Renamed to \"{}\". Ctrl+Z to undo.", { new_name })
+                            : core::tr(L"Renamed to \"{}\".", { new_name }));
     refresh_pane(pane);
 }
 
@@ -2178,7 +2209,7 @@ void MainWindow::batch_rename_entries(Pane pane,
 
     const core::BatchRenamePlan plan = core::plan_batch_rename(targets, folder_names, base);
     if (plan.error != core::FileNameError::None) {
-        platform::show_operation_error(window_, L"The items could not be renamed.",
+        platform::show_operation_error(window_, core::tr(L"The items could not be renamed."),
                                        core::file_name_error_message(plan.error));
         return;
     }
@@ -2220,17 +2251,18 @@ void MainWindow::batch_rename_entries(Pane pane,
     refresh_pane(pane);
 
     if (!first_error.empty()) {
-        platform::show_operation_error(window_, L"Some items could not be renamed.",
+        platform::show_operation_error(window_, core::tr(L"Some items could not be renamed."),
                                        first_error);
     }
-    const std::wstring undo_hint = renamed > 0 ? L" Ctrl+Z to undo." : L"";
     if (renamed == plan.items.size()) {
-        show_status_message(L"Renamed " + core::format_item_count(renamed) + L"." + undo_hint);
+        show_status_message(core::count_message(
+            renamed, L"1 item renamed. Ctrl+Z to undo.", L"{} items renamed. Ctrl+Z to undo."));
     } else if (renamed > 0) {
-        show_status_message(L"Renamed " + std::to_wstring(renamed) + L" of " +
-                            std::to_wstring(plan.items.size()) + L" items." + undo_hint);
+        show_status_message(core::tr(L"Renamed {} of {} items. Ctrl+Z to undo.",
+                                     { std::to_wstring(renamed),
+                                       std::to_wstring(plan.items.size()) }));
     } else if (!first_error.empty()) {
-        show_status_message(L"No items were renamed.");
+        show_status_message(core::tr(L"No items were renamed."));
     }
 }
 
@@ -2238,7 +2270,7 @@ void MainWindow::undo_rename() {
     close_quick_look();
     const core::RenameRecord* record = rename_history_.UndoRecord();
     if (record == nullptr) {
-        show_status_message(L"Nothing to undo.");
+        show_status_message(core::tr(L"Nothing to undo."));
         return;
     }
 
@@ -2247,23 +2279,24 @@ void MainWindow::undo_rename() {
     if (!apply_rename_record(snapshot, true, error)) {
         rename_history_.DiscardUndo();
         refresh_after_rename_record(snapshot.folder, {});
-        platform::show_operation_error(window_, L"The rename could not be undone.", error);
+        platform::show_operation_error(window_, core::tr(L"The rename could not be undone."), error);
         return;
     }
 
     rename_history_.CommitUndo();
     refresh_after_rename_record(snapshot.folder, snapshot.items.front().first);
-    show_status_message(snapshot.items.size() == 1
-                            ? L"Undid the rename."
-                            : L"Undid the rename of " +
-                                  core::format_item_count(snapshot.items.size()) + L".");
+    show_status_message(
+        snapshot.items.size() == 1
+            ? core::tr(L"Undid the rename.")
+            : core::tr(L"Undid the rename of {}.",
+                       { core::format_item_count(snapshot.items.size()) }));
 }
 
 void MainWindow::redo_rename() {
     close_quick_look();
     const core::RenameRecord* record = rename_history_.RedoRecord();
     if (record == nullptr) {
-        show_status_message(L"Nothing to redo.");
+        show_status_message(core::tr(L"Nothing to redo."));
         return;
     }
 
@@ -2272,16 +2305,17 @@ void MainWindow::redo_rename() {
     if (!apply_rename_record(snapshot, false, error)) {
         rename_history_.DiscardRedo();
         refresh_after_rename_record(snapshot.folder, {});
-        platform::show_operation_error(window_, L"The rename could not be redone.", error);
+        platform::show_operation_error(window_, core::tr(L"The rename could not be redone."), error);
         return;
     }
 
     rename_history_.CommitRedo();
     refresh_after_rename_record(snapshot.folder, snapshot.items.front().second);
-    show_status_message(snapshot.items.size() == 1
-                            ? L"Redid the rename."
-                            : L"Redid the rename of " +
-                                  core::format_item_count(snapshot.items.size()) + L".");
+    show_status_message(
+        snapshot.items.size() == 1
+            ? core::tr(L"Redid the rename.")
+            : core::tr(L"Redid the rename of {}.",
+                       { core::format_item_count(snapshot.items.size()) }));
 }
 
 bool MainWindow::apply_rename_record(const core::RenameRecord& record, bool undo,
@@ -2302,13 +2336,13 @@ bool MainWindow::apply_rename_record(const core::RenameRecord& record, bool undo
         const std::wstring source = core::join_path(record.folder, source_name);
         if (GetFileAttributesW(core::to_extended_path(source).c_str()) ==
             INVALID_FILE_ATTRIBUTES) {
-            error = L"\"" + source_name + L"\" is no longer there.";
+            error = core::tr(L"\"{}\" is no longer there.", { source_name });
             return false;
         }
         const std::wstring target = core::join_path(record.folder, target_name);
         if (GetFileAttributesW(core::to_extended_path(target).c_str()) !=
             INVALID_FILE_ATTRIBUTES) {
-            error = L"\"" + target_name + L"\" already exists.";
+            error = core::tr(L"\"{}\" already exists.", { target_name });
             return false;
         }
         pending.push_back({ source_name, target_name });
@@ -2358,7 +2392,7 @@ void MainWindow::refresh_after_rename_record(const std::wstring& folder,
 }
 
 void MainWindow::on_file_operation_finished(WPARAM operation_id, LPARAM result) {
-    std::wstring summary = L"The operation finished.";
+    std::wstring summary = core::tr(L"The operation finished.");
     const auto pending = active_operations_.find(static_cast<UINT_PTR>(operation_id));
     if (pending != active_operations_.end()) {
         summary = pending->second;
@@ -2367,9 +2401,9 @@ void MainWindow::on_file_operation_finished(WPARAM operation_id, LPARAM result) 
 
     const HRESULT hr = static_cast<HRESULT>(result);
     if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
-        show_status_message(L"Operation cancelled.");
+        show_status_message(core::tr(L"Operation cancelled."));
     } else if (FAILED(hr)) {
-        platform::show_operation_error(window_, L"The operation could not be completed.",
+        platform::show_operation_error(window_, core::tr(L"The operation could not be completed."),
                                        platform::format_hresult(hr));
     } else {
         show_status_message(std::move(summary));
@@ -2397,7 +2431,7 @@ void MainWindow::open_entry(Pane pane, const core::FileEntry& entry) {
         return;
     }
     if (!platform::shell_open(path)) {
-        show_status_message(L"Windows could not open \"" + entry.name + L"\".");
+        show_status_message(core::tr(L"Windows could not open \"{}\".", { entry.name }));
     }
 }
 
@@ -2456,31 +2490,39 @@ void MainWindow::show_settings_menu() {
     using ui::MenuItem;
 
     std::vector<MenuItem> items;
-    items.push_back({ kCommandThemeSystem, L"Use system theme", L"Auto", Icon::None,
+    items.push_back({ kCommandThemeSystem, core::tr(L"Use system theme"), L"Auto", Icon::None,
                       settings_.theme == core::ThemeMode::System, true, false, false, false });
-    items.push_back({ kCommandThemeLight, L"Light theme", L"", Icon::None,
+    items.push_back({ kCommandThemeLight, core::tr(L"Light theme"), L"", Icon::None,
                       settings_.theme == core::ThemeMode::Light, true, false, false, false });
-    items.push_back({ kCommandThemeDark, L"Dark theme", L"", Icon::None,
+    items.push_back({ kCommandThemeDark, core::tr(L"Dark theme"), L"", Icon::None,
                       settings_.theme == core::ThemeMode::Dark, true, false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-    items.push_back({ 0, L"CONTENT", L"", Icon::None, false, true, false, true, false });
-    items.push_back({ kCommandToggleHidden, L"Show hidden items", L"", Icon::None,
+    items.push_back({ 0, core::tr(L"CONTENT"), L"", Icon::None, false, true, false, true, false });
+    items.push_back({ kCommandToggleHidden, core::tr(L"Show hidden items"), L"", Icon::None,
                       settings_.show_hidden, true, false, false, false });
-    items.push_back({ kCommandToggleSystem, L"Show protected system items", L"", Icon::None,
-                      settings_.show_system, true, false, false, false });
+    items.push_back({ kCommandToggleSystem, core::tr(L"Show protected system items"), L"",
+                      Icon::None, settings_.show_system, true, false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-    items.push_back({ 0, L"SORTING", L"", Icon::None, false, true, false, true, false });
-    items.push_back({ kCommandToggleFoldersFirst, L"Folders before files", L"", Icon::None,
-                      sort_.folders_first, true, false, false, false });
+    items.push_back({ 0, core::tr(L"SORTING"), L"", Icon::None, false, true, false, true, false });
+    items.push_back({ kCommandToggleFoldersFirst, core::tr(L"Folders before files"), L"",
+                      Icon::None, sort_.folders_first, true, false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-    items.push_back({ kCommandOpenSettingsFolder, L"Open settings folder", L"", Icon::Gear,
-                      false, true, false, false, false });
+    items.push_back({ 0, core::tr(L"LANGUAGE"), L"", Icon::None, false, true, false, true, false });
+    items.push_back({ kCommandLanguageSystem, core::tr(L"System language"), L"", Icon::None,
+                      settings_.language == core::Language::System, true, false, false, false });
+    items.push_back({ kCommandLanguageEnglish, core::tr(L"English"), L"", Icon::None,
+                      settings_.language == core::Language::English, true, false, false, false });
+    items.push_back({ kCommandLanguageSpanish, L"Español", L"", Icon::None,
+                      settings_.language == core::Language::Spanish, true, false, false, false });
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ kCommandOpenSettingsFolder, core::tr(L"Open settings folder"), L"",
+                      Icon::Gear, false, true, false, false, false });
 
     const D2D1_RECT_F toolbar_bounds = toolbar_.bounds();
     const D2D1_POINT_2F anchor =
         D2D1::Point2F(toolbar_bounds.right - 16.0f, toolbar_bounds.bottom + 6.0f);
-    popup_.Show(renderer_, std::move(items), anchor, true, L"APPEARANCE",
-                L"Unforgettable 0.2.0  \u00B7  native Windows");
+    popup_.Show(renderer_, std::move(items), anchor, true, core::tr(L"APPEARANCE"),
+                core::tr(L"Unforgettable 0.2.0  \u00B7  native Windows"));
     context_entries_.clear();
     invalidate_all();
 }
@@ -2508,7 +2550,7 @@ void MainWindow::add_favorite(const std::wstring& path) {
     }
     save_settings();
     initialize_sidebar();
-    show_status_message(L"Added to favorites.");
+    show_status_message(core::tr(L"Added to favorites."));
     invalidate_all();
 }
 
@@ -2522,7 +2564,7 @@ void MainWindow::remove_favorite(const std::wstring& path) {
     settings_.favorites.erase(removed, settings_.favorites.end());
     save_settings();
     initialize_sidebar();
-    show_status_message(L"Removed from favorites.");
+    show_status_message(core::tr(L"Removed from favorites."));
     invalidate_all();
 }
 
@@ -2532,12 +2574,13 @@ void MainWindow::show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F ancho
 
     sidebar_context_path_ = path;
     std::vector<MenuItem> items;
-    items.push_back({ kCommandSidebarOpenTab, L"Open in new tab", L"", Icon::External, false,
-                      true, false, false, false });
+    items.push_back({ kCommandSidebarOpenTab, core::tr(L"Open in new tab"), L"", Icon::External,
+                      false, true, false, false, false });
     const bool favorite = is_favorite(path);
     items.push_back({ favorite ? kCommandSidebarUnfavorite : kCommandSidebarFavorite,
-                      favorite ? L"Remove from favorites" : L"Add to favorites", L"", Icon::Star,
-                      false, true, false, false, false });
+                      favorite ? core::tr(L"Remove from favorites")
+                               : core::tr(L"Add to favorites"),
+                      L"", Icon::Star, false, true, false, false, false });
     popup_.Show(renderer_, std::move(items), anchor, false, tab_title(path), L"");
     invalidate_all();
 }
@@ -2562,89 +2605,89 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
         const bool container = entry.is_directory || zip;
 
         items.push_back({ kCommandContextOpen,
-                          entry.is_directory ? L"Open folder"
-                                             : (zip ? L"Open archive" : L"Open file"),
+                          entry.is_directory ? core::tr(L"Open folder")
+                                             : (zip ? core::tr(L"Open archive") : core::tr(L"Open file")),
                           L"Enter", container ? Icon::Folder : Icon::File, false, true, false,
                           false, false });
         if (!container) {
-            items.push_back({ kCommandContextQuickLook, L"Quick Look", L"Space", Icon::Info,
+            items.push_back({ kCommandContextQuickLook, core::tr(L"Quick Look"), L"Space", Icon::Info,
                               false, true, false, false, false });
         }
         if (container) {
-            items.push_back({ kCommandContextOpenTab, L"Open in new tab", L"Middle-click",
+            items.push_back({ kCommandContextOpenTab, core::tr(L"Open in new tab"), L"Middle-click",
                               Icon::External, false, true, false, false, false });
-            items.push_back({ kCommandContextOpenSplit, L"Open in split view", L"",
+            items.push_back({ kCommandContextOpenSplit, core::tr(L"Open in split view"), L"",
                               Icon::Split, false, true, false, false, false });
         } else if (!in_archive) {
-            items.push_back({ kCommandContextOpenWith, L"Open with\u2026", L"", Icon::External,
+            items.push_back({ kCommandContextOpenWith, core::tr(L"Open with\u2026"), L"", Icon::External,
                               false, true, false, false, false });
         }
 
         if (in_archive) {
-            items.push_back({ kCommandContextExtractItems, L"Extract next to archive", L"",
+            items.push_back({ kCommandContextExtractItems, core::tr(L"Extract next to archive"), L"",
                               Icon::Folder, false, true, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-            items.push_back({ kCommandContextCopyPath, L"Copy path", L"Ctrl+Shift+C", Icon::Copy,
+            items.push_back({ kCommandContextCopyPath, core::tr(L"Copy path"), L"Ctrl+Shift+C", Icon::Copy,
                               false, true, false, false, false });
         } else {
             if (zip) {
-                items.push_back({ kCommandContextExtract, L"Extract here", L"", Icon::Folder,
+                items.push_back({ kCommandContextExtract, core::tr(L"Extract here"), L"", Icon::Folder,
                                   false, true, false, false, false });
             }
-            items.push_back({ kCommandContextReveal, L"Show in Explorer", L"", Icon::External,
+            items.push_back({ kCommandContextReveal, core::tr(L"Show in Explorer"), L"", Icon::External,
                               false, true, false, false, false });
             if (entry.is_directory) {
                 const bool favorite =
                     is_favorite(core::join_path(context_base_path_, entry.name));
                 items.push_back({ favorite ? kCommandContextUnfavorite : kCommandContextFavorite,
-                                  favorite ? L"Remove from favorites" : L"Add to favorites", L"",
+                                  favorite ? core::tr(L"Remove from favorites") : core::tr(L"Add to favorites"), L"",
                                   Icon::Star, false, true, false, false, false });
             }
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-            items.push_back({ kCommandContextCut, L"Cut", L"Ctrl+X", Icon::None, false, true,
+            items.push_back({ kCommandContextCut, core::tr(L"Cut"), L"Ctrl+X", Icon::None, false, true,
                               false, false, false });
-            items.push_back({ kCommandContextCopy, L"Copy", L"Ctrl+C", Icon::Copy, false, true,
+            items.push_back({ kCommandContextCopy, core::tr(L"Copy"), L"Ctrl+C", Icon::Copy, false, true,
                               false, false, false });
-            items.push_back({ kCommandContextRename, L"Rename", L"F2", Icon::Pencil, false, true,
+            items.push_back({ kCommandContextRename, core::tr(L"Rename"), L"F2", Icon::Pencil, false, true,
                               false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-            items.push_back({ kCommandContextDelete, L"Delete", L"Del", Icon::None, false, true,
+            items.push_back({ kCommandContextDelete, core::tr(L"Delete"), L"Del", Icon::None, false, true,
                               false, false, true });
-            items.push_back({ kCommandContextDeletePermanent, L"Delete permanently", L"Shift+Del",
+            items.push_back({ kCommandContextDeletePermanent, core::tr(L"Delete permanently"), L"Shift+Del",
                               Icon::None, false, true, false, false, true });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-            items.push_back({ kCommandContextShortcut, L"Create shortcut", L"", Icon::External,
+            items.push_back({ kCommandContextShortcut, core::tr(L"Create shortcut"), L"", Icon::External,
                               false, true, false, false, false });
-            items.push_back({ kCommandContextCopyPath, L"Copy path", L"Ctrl+Shift+C", Icon::Copy,
+            items.push_back({ kCommandContextCopyPath, core::tr(L"Copy path"), L"Ctrl+Shift+C", Icon::Copy,
                               false, true, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-            items.push_back({ kCommandContextProperties, L"Properties", L"Alt+Enter", Icon::Info,
+            items.push_back({ kCommandContextProperties, core::tr(L"Properties"), L"Alt+Enter", Icon::Info,
                               false, true, false, false, false });
         }
     } else {
-        heading = std::to_wstring(context_entries_.size()) + L" items";
-        items.push_back({ kCommandContextQuickLook, L"Quick Look", L"Space", Icon::Info,
+        heading = core::format_item_count(context_entries_.size());
+        items.push_back({ kCommandContextQuickLook, core::tr(L"Quick Look"), L"Space", Icon::Info,
                           false, true, false, false, false });
         items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         if (in_archive) {
-            items.push_back({ kCommandContextExtractItems, L"Extract next to archive", L"",
+            items.push_back({ kCommandContextExtractItems, core::tr(L"Extract next to archive"), L"",
                               Icon::Folder, false, true, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         } else {
-            items.push_back({ kCommandContextCut, L"Cut", L"Ctrl+X", Icon::None, false, true,
+            items.push_back({ kCommandContextCut, core::tr(L"Cut"), L"Ctrl+X", Icon::None, false, true,
                               false, false, false });
-            items.push_back({ kCommandContextCopy, L"Copy", L"Ctrl+C", Icon::Copy, false, true,
+            items.push_back({ kCommandContextCopy, core::tr(L"Copy"), L"Ctrl+C", Icon::Copy, false, true,
                               false, false, false });
-            items.push_back({ kCommandContextRename, L"Batch rename\u2026", L"F2", Icon::Pencil,
+            items.push_back({ kCommandContextRename, core::tr(L"Batch rename\u2026"), L"F2", Icon::Pencil,
                               false, true, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-            items.push_back({ kCommandContextDelete, L"Delete", L"Del", Icon::None, false, true,
+            items.push_back({ kCommandContextDelete, core::tr(L"Delete"), L"Del", Icon::None, false, true,
                               false, false, true });
-            items.push_back({ kCommandContextDeletePermanent, L"Delete permanently", L"Shift+Del",
+            items.push_back({ kCommandContextDeletePermanent, core::tr(L"Delete permanently"), L"Shift+Del",
                               Icon::None, false, true, false, false, true });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         }
-        items.push_back({ kCommandContextCopyPath, L"Copy paths", L"Ctrl+Shift+C", Icon::Copy,
+        items.push_back({ kCommandContextCopyPath, core::tr(L"Copy paths"), L"Ctrl+Shift+C", Icon::Copy,
                           false, true, false, false, false });
     }
 
@@ -2663,51 +2706,51 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     std::vector<MenuItem> items;
 
     if (platform::locate_archive(context_base_path_).valid()) {
-        items.push_back({ kCommandBackgroundExtractAll, L"Extract all", L"", Icon::Folder, false,
+        items.push_back({ kCommandBackgroundExtractAll, core::tr(L"Extract all"), L"", Icon::Folder, false,
                           true, false, false, false });
         items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-        items.push_back({ kCommandBackgroundRefresh, L"Refresh", L"F5", Icon::Refresh, false,
+        items.push_back({ kCommandBackgroundRefresh, core::tr(L"Refresh"), L"F5", Icon::Refresh, false,
                           true, false, false, false });
-        items.push_back({ kCommandBackgroundOpenTab, L"Open in new tab", L"", Icon::External,
+        items.push_back({ kCommandBackgroundOpenTab, core::tr(L"Open in new tab"), L"", Icon::External,
                           false, true, false, false, false });
-        items.push_back({ kCommandBackgroundNewWindow, L"Open in new window", L"Ctrl+N",
+        items.push_back({ kCommandBackgroundNewWindow, core::tr(L"Open in new window"), L"Ctrl+N",
                           Icon::External, false, true, false, false, false });
         items.push_back({ kCommandBackgroundSplit,
-                          split_visible_ ? L"Close split view" : L"Split view", L"Ctrl+Shift+E",
+                          split_visible_ ? core::tr(L"Close split view") : core::tr(L"Split view"), L"Ctrl+Shift+E",
                           Icon::Split, split_visible_, true, false, false, false });
-        popup_.Show(renderer_, std::move(items), anchor, false, L"ARCHIVE", context_base_path_);
+        popup_.Show(renderer_, std::move(items), anchor, false, core::tr(L"ARCHIVE"), context_base_path_);
         invalidate_all();
         return;
     }
 
     const bool can_paste = IsClipboardFormatAvailable(CF_HDROP) != FALSE;
-    items.push_back({ kCommandBackgroundNewFolder, L"New folder", L"Ctrl+Shift+N", Icon::Folder,
+    items.push_back({ kCommandBackgroundNewFolder, core::tr(L"New folder"), L"Ctrl+Shift+N", Icon::Folder,
                       false, true, false, false, false });
-    items.push_back({ kCommandBackgroundNewTextFile, L"New text file", L"", Icon::File, false,
+    items.push_back({ kCommandBackgroundNewTextFile, core::tr(L"New text file"), L"", Icon::File, false,
                       true, false, false, false });
-    items.push_back({ kCommandBackgroundPaste, L"Paste", L"Ctrl+V", Icon::None, false, can_paste,
+    items.push_back({ kCommandBackgroundPaste, core::tr(L"Paste"), L"Ctrl+V", Icon::None, false, can_paste,
                       false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-    items.push_back({ kCommandBackgroundRefresh, L"Refresh", L"F5", Icon::Refresh, false, true,
+    items.push_back({ kCommandBackgroundRefresh, core::tr(L"Refresh"), L"F5", Icon::Refresh, false, true,
                       false, false, false });
-    items.push_back({ kCommandBackgroundOpenTab, L"Open in new tab", L"", Icon::External, false,
+    items.push_back({ kCommandBackgroundOpenTab, core::tr(L"Open in new tab"), L"", Icon::External, false,
                       true, false, false, false });
-    items.push_back({ kCommandBackgroundNewWindow, L"Open in new window", L"Ctrl+N",
+    items.push_back({ kCommandBackgroundNewWindow, core::tr(L"Open in new window"), L"Ctrl+N",
                       Icon::External, false, true, false, false, false });
     items.push_back({ kCommandBackgroundSplit,
-                      split_visible_ ? L"Close split view" : L"Split view", L"Ctrl+Shift+E",
+                      split_visible_ ? core::tr(L"Close split view") : core::tr(L"Split view"), L"Ctrl+Shift+E",
                       Icon::Split, split_visible_, true, false, false, false });
-    items.push_back({ kCommandBackgroundReveal, L"Show folder in Explorer", L"", Icon::External,
+    items.push_back({ kCommandBackgroundReveal, core::tr(L"Show folder in Explorer"), L"", Icon::External,
                       false, true, false, false, false });
     const bool favorite = is_favorite(context_base_path_);
     items.push_back({ favorite ? kCommandBackgroundUnfavorite : kCommandBackgroundFavorite,
-                      favorite ? L"Remove from favorites" : L"Add current folder to favorites",
+                      favorite ? core::tr(L"Remove from favorites") : core::tr(L"Add current folder to favorites"),
                       L"", Icon::Star, false, true, false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-    items.push_back({ kCommandBackgroundCopyPath, L"Copy folder path", L"", Icon::Copy, false,
+    items.push_back({ kCommandBackgroundCopyPath, core::tr(L"Copy folder path"), L"", Icon::Copy, false,
                       true, false, false, false });
 
-    popup_.Show(renderer_, std::move(items), anchor, false, L"FOLDER", context_base_path_);
+    popup_.Show(renderer_, std::move(items), anchor, false, core::tr(L"FOLDER"), context_base_path_);
     invalidate_all();
 }
 
@@ -2751,12 +2794,32 @@ void MainWindow::handle_command(int command) {
             apply_sort_change(Pane::Secondary);
         }
         break;
+    case kCommandLanguageSystem:
+    case kCommandLanguageEnglish:
+    case kCommandLanguageSpanish: {
+        const core::Language next = command == kCommandLanguageSystem
+                                        ? core::Language::System
+                                        : (command == kCommandLanguageEnglish
+                                               ? core::Language::English
+                                               : core::Language::Spanish);
+        if (settings_.language != next) {
+            settings_.language = next;
+            core::set_language(next);
+            save_settings();
+            close_quick_look();
+            places_ = platform::load_user_places();
+            initialize_sidebar();
+            invalidate_all();
+            show_status_message(core::tr(L"Language changed."));
+        }
+        break;
+    }
     case kCommandOpenSettingsFolder: {
         save_settings();
         const std::filesystem::path settings_file(settings_path_);
         const std::wstring folder = settings_file.parent_path().wstring();
         if (!folder.empty() && !platform::shell_open(folder)) {
-            show_status_message(L"The settings folder could not be opened.");
+            show_status_message(core::tr(L"The settings folder could not be opened."));
         }
         break;
     }
@@ -2815,7 +2878,7 @@ void MainWindow::handle_command(int command) {
             const std::wstring path =
                 entry_full_path(context_base_path_, *context_entries_.front());
             if (!platform::reveal_in_explorer(path)) {
-                show_status_message(L"Explorer could not show this item.");
+                show_status_message(core::tr(L"Explorer could not show this item."));
             }
         }
         break;
@@ -2847,10 +2910,10 @@ void MainWindow::handle_command(int command) {
             text += entry_full_path(context_base_path_, *entry);
         }
         if (platform::set_clipboard_text(window_, text)) {
-            show_status_message(context_entries_.size() == 1 ? L"Path copied."
-                                                             : L"Paths copied.");
+            show_status_message(context_entries_.size() == 1 ? core::tr(L"Path copied.")
+                                                             : core::tr(L"Paths copied."));
         } else {
-            show_status_message(L"The path could not be copied.");
+            show_status_message(core::tr(L"The path could not be copied."));
         }
         break;
     }
@@ -2871,7 +2934,7 @@ void MainWindow::handle_command(int command) {
             const std::wstring path =
                 entry_full_path(context_base_path_, *context_entries_.front());
             if (!platform::show_properties(window_, path)) {
-                show_status_message(L"Properties could not be opened.");
+                show_status_message(core::tr(L"Properties could not be opened."));
             }
         }
         break;
@@ -2905,14 +2968,14 @@ void MainWindow::handle_command(int command) {
         break;
     case kCommandBackgroundReveal:
         if (!context_base_path_.empty() && !platform::reveal_in_explorer(context_base_path_)) {
-            show_status_message(L"Explorer could not open this folder.");
+            show_status_message(core::tr(L"Explorer could not open this folder."));
         }
         break;
     case kCommandBackgroundCopyPath:
         if (platform::set_clipboard_text(window_, context_base_path_)) {
-            show_status_message(L"Folder path copied.");
+            show_status_message(core::tr(L"Folder path copied."));
         } else {
-            show_status_message(L"The path could not be copied.");
+            show_status_message(core::tr(L"The path could not be copied."));
         }
         break;
     case kCommandBackgroundFavorite:

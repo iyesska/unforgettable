@@ -2,6 +2,7 @@
 
 #include "core/filesystem/format_utils.h"
 #include "core/filesystem/path_utils.h"
+#include "core/text/localization.h"
 
 #include <algorithm>
 #include <utility>
@@ -15,9 +16,9 @@ constexpr float kHeaderHeight = 28.0f;
 
 std::wstring drive_detail(const SidebarItem& item) {
     if (item.total_bytes == 0) {
-        return L"Not available";
+        return core::tr(L"Not available");
     }
-    return core::format_file_size(item.free_bytes) + L" free";
+    return core::tr(L"{} free", { core::format_file_size(item.free_bytes) });
 }
 
 } // namespace
@@ -120,18 +121,18 @@ void Sidebar::Paint(Renderer& renderer, const Theme& theme) {
 
     renderer.push_clip(bounds_);
 
-    renderer.draw_tracked_text(L"PLACES",
+    renderer.draw_tracked_text(core::tr(L"PLACES"),
                                D2D1::RectF(places_header_.left + 20.0f, places_header_.top,
                                            places_header_.right - 12.0f, places_header_.bottom),
                                9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text_muted, 1.25f);
     if (has_favorites_) {
         renderer.draw_tracked_text(
-            L"FAVORITES",
+            core::tr(L"FAVORITES"),
             D2D1::RectF(favorites_header_.left + 20.0f, favorites_header_.top,
                         favorites_header_.right - 12.0f, favorites_header_.bottom),
             9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text_muted, 1.25f);
     }
-    renderer.draw_tracked_text(L"DRIVES",
+    renderer.draw_tracked_text(core::tr(L"DRIVES"),
                                D2D1::RectF(drives_header_.left + 20.0f, drives_header_.top,
                                            drives_header_.right - 12.0f, drives_header_.bottom),
                                9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text_muted, 1.25f);

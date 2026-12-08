@@ -1,6 +1,7 @@
 #include "ui/components/toolbar.h"
 
 #include "core/filesystem/path_utils.h"
+#include "core/text/localization.h"
 #include "platform/windows/clipboard.h"
 #include "ui/rendering/icons.h"
 
@@ -220,7 +221,7 @@ void Toolbar::Paint(Renderer& renderer, const Theme& theme) {
             }
         }
         if (shown.empty()) {
-            renderer.draw_text(L"Filter this folder",
+            renderer.draw_text(core::tr(L"Filter this folder"),
                                D2D1::RectF(text_rect_.left, pill_rect_.top, text_rect_.right,
                                            pill_rect_.bottom),
                                kPathFontSize, kPathFontWeight, theme.text_muted);
@@ -273,8 +274,9 @@ void Toolbar::Paint(Renderer& renderer, const Theme& theme) {
             }
         }
     } else if (crumbs_.empty()) {
-        renderer.draw_text(L"Select a folder", D2D1::RectF(text_rect_.left, pill_rect_.top,
-                                                           text_rect_.right, pill_rect_.bottom),
+        renderer.draw_text(core::tr(L"Select a folder"),
+                           D2D1::RectF(text_rect_.left, pill_rect_.top,
+                                       text_rect_.right, pill_rect_.bottom),
                            kPathFontSize, kPathFontWeight, theme.text_muted);
     } else {
         for (std::size_t index = 0; index < crumbs_.size(); ++index) {
