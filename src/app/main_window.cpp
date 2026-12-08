@@ -495,7 +495,7 @@ void MainWindow::configure_list_callbacks(ui::FileListView& list, Pane pane) {
             remember_folder_view(path_for(pane), widths);
         };
     list.SetThumbnailRequest([this](std::wstring path) {
-        if (thumbnail_loader_ && !platform::locate_archive(path).valid()) {
+        if (thumbnail_loader_) {
             thumbnail_loader_->Request(std::move(path));
         }
     });

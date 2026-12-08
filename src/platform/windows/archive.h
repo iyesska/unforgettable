@@ -5,6 +5,8 @@
 
 #include <windows.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -33,6 +35,12 @@ ArchiveLocation locate_archive(const std::wstring& path);
 bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileEntry>& entries,
                        std::wstring& error,
                        const std::function<bool()>& is_canceled = {});
+
+/// Reads up to `max_bytes` of a file inside a ZIP archive through the shell
+/// stream handler. Blocking; call from a worker thread with COM initialized.
+/// Returns false when the entry can't be opened or is empty.
+bool read_archive_bytes(const std::wstring& virtual_path, std::size_t max_bytes,
+                        std::vector<std::uint8_t>& bytes);
 
 /// Recursively searches a folder inside a ZIP archive. Matches are returned with
 /// their path relative to `virtual_root` in `name`, exactly like the filesystem

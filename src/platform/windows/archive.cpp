@@ -113,8 +113,12 @@ ArchiveStamp archive_stamp(const std::wstring& archive) {
     return { size.QuadPart, write.QuadPart };
 }
 
-bool read_archive_text(const std::wstring& virtual_path, std::vector<char>& bytes) {
+bool read_archive_stream(const std::wstring& virtual_path, std::size_t max_bytes,
+                         std::vector<std::uint8_t>& bytes) {
     bytes.clear();
+    if (max_bytes == 0) {
+        return false;
+    }
     ComPtr<IShellItem> item;
     if (FAILED(SHCreateItemFromParsingName(virtual_path.c_str(), nullptr,
                                            IID_PPV_ARGS(item.GetAddressOf()))) ||
@@ -129,13 +133,17 @@ bool read_archive_text(const std::wstring& virtual_path, std::vector<char>& byte
         return false;
     }
 
+    std::size_t read_size = max_bytes;
     STATSTG stat{};
-    if (FAILED(stream->Stat(&stat, STATFLAG_NONAME)) || stat.cbSize.QuadPart == 0 ||
-        stat.cbSize.QuadPart > core::kMaxContentBytes) {
-        return false;
+    if (SUCCEEDED(stream->Stat(&stat, STATFLAG_NONAME))) {
+        if (stat.cbSize.QuadPart == 0 ||
+            stat.cbSize.QuadPart > static_cast<ULONGLONG>(max_bytes)) {
+            return false;
+        }
+        read_size = static_cast<std::size_t>(stat.cbSize.QuadPart);
     }
 
-    bytes.resize(static_cast<std::size_t>(stat.cbSize.QuadPart));
+    bytes.resize(read_size);
     std::size_t total = 0;
     while (total < bytes.size()) {
         ULONG read = 0;
@@ -148,6 +156,17 @@ bool read_archive_text(const std::wstring& virtual_path, std::vector<char>& byte
     }
     bytes.resize(total);
     return !bytes.empty();
+}
+
+bool read_archive_text(const std::wstring& virtual_path, std::vector<char>& bytes) {
+    std::vector<std::uint8_t> data;
+    if (!read_archive_stream(virtual_path, core::kMaxContentBytes, data)) {
+        bytes.clear();
+        return false;
+    }
+    const char* start = reinterpret_cast<const char*>(data.data());
+    bytes.assign(start, start + data.size());
+    return true;
 }
 
 void pump_pending_messages() {
@@ -166,6 +185,11 @@ struct ExpectedArchiveItem {
 };
 
 } // namespace
+
+bool read_archive_bytes(const std::wstring& virtual_path, std::size_t max_bytes,
+                        std::vector<std::uint8_t>& bytes) {
+    return read_archive_stream(virtual_path, max_bytes, bytes);
+}
 
 ArchiveLocation locate_archive(const std::wstring& path) {
     if (path.empty()) {

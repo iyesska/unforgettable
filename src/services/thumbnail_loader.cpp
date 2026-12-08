@@ -1,18 +1,102 @@
 #include "services/thumbnail_loader.h"
 
+#include "platform/windows/archive.h"
+
+#include <shlwapi.h>
 #include <shobjidl.h>
+#include <wincodec.h>
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <utility>
+#include <vector>
 
 namespace uf::services {
 namespace {
 
 using Microsoft::WRL::ComPtr;
 
+constexpr std::size_t kMaxArchiveThumbnailBytes = 64 * 1024 * 1024;
+
+core::ThumbnailImage decode_archive_image(const std::wstring& path, std::uint32_t size) {
+    core::ThumbnailImage image;
+    image.path = path;
+
+    std::vector<std::uint8_t> bytes;
+    if (!platform::read_archive_bytes(path, kMaxArchiveThumbnailBytes, bytes)) {
+        return {};
+    }
+
+    ComPtr<IStream> stream;
+    stream.Attach(SHCreateMemStream(bytes.data(), static_cast<UINT>(bytes.size())));
+    if (stream == nullptr) {
+        return {};
+    }
+
+    ComPtr<IWICImagingFactory> factory;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(factory.GetAddressOf())))) {
+        return {};
+    }
+    ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr,
+                                                WICDecodeMetadataCacheOnLoad,
+                                                decoder.GetAddressOf()))) {
+        return {};
+    }
+    ComPtr<IWICBitmapFrameDecode> frame;
+    if (FAILED(decoder->GetFrame(0, &frame))) {
+        return {};
+    }
+
+    UINT source_width = 0;
+    UINT source_height = 0;
+    if (FAILED(frame->GetSize(&source_width, &source_height)) || source_width == 0 ||
+        source_height == 0) {
+        return {};
+    }
+    const float scale =
+        std::min(1.0f, static_cast<float>(size) /
+                           static_cast<float>(std::max(source_width, source_height)));
+    const UINT target_width =
+        std::max(1U, static_cast<UINT>(std::lround(source_width * scale)));
+    const UINT target_height =
+        std::max(1U, static_cast<UINT>(std::lround(source_height * scale)));
+
+    ComPtr<IWICBitmapScaler> scaler;
+    if (FAILED(factory->CreateBitmapScaler(&scaler)) ||
+        FAILED(scaler->Initialize(frame.Get(), target_width, target_height,
+                                  WICBitmapInterpolationModeFant))) {
+        return {};
+    }
+    ComPtr<IWICFormatConverter> converter;
+    if (FAILED(factory->CreateFormatConverter(&converter)) ||
+        FAILED(converter->Initialize(scaler.Get(), GUID_WICPixelFormat32bppPBGRA,
+                                     WICBitmapDitherTypeNone, nullptr, 0.0,
+                                     WICBitmapPaletteTypeCustom))) {
+        return {};
+    }
+
+    image.width = target_width;
+    image.height = target_height;
+    image.stride = target_width * 4;
+    image.has_alpha = true;
+    image.pixels.resize(static_cast<std::size_t>(image.stride) * target_height);
+    if (FAILED(converter->CopyPixels(nullptr, image.stride,
+                                     static_cast<UINT>(image.pixels.size()),
+                                     image.pixels.data()))) {
+        return {};
+    }
+    return image;
+}
+
 core::ThumbnailImage build_thumbnail(const std::wstring& path, std::uint32_t size) {
+    if (platform::locate_archive(path).valid()) {
+        return decode_archive_image(path, size);
+    }
+
     core::ThumbnailImage image;
     image.path = path;
 
