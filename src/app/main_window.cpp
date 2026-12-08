@@ -394,6 +394,9 @@ void MainWindow::initialize_callbacks() {
     tab_callbacks.select_tab = [this](std::size_t index) { activate_tab(index, true); };
     tab_callbacks.close_tab = [this](std::size_t index) { close_tab(index); };
     tab_callbacks.new_tab = [this] { create_new_tab(); };
+    tab_callbacks.move_tab = [this](std::size_t from, std::size_t to) {
+        move_tab(from, to);
+    };
     tab_callbacks.context_menu = [this](std::size_t index, D2D1_POINT_2F anchor) {
         show_tab_menu(index, anchor);
     };
@@ -1758,6 +1761,27 @@ void MainWindow::close_tab(std::size_t index) {
     }
 
     activate_tab(active_tab_, false);
+}
+
+void MainWindow::move_tab(std::size_t from, std::size_t to) {
+    if (from >= tabs_.size() || to >= tabs_.size() || from == to) {
+        return;
+    }
+    store_active_tab();
+    TabState moved = std::move(tabs_[from]);
+    tabs_.erase(tabs_.begin() + static_cast<std::ptrdiff_t>(from));
+    tabs_.insert(tabs_.begin() + static_cast<std::ptrdiff_t>(to), std::move(moved));
+
+    if (active_tab_ == from) {
+        active_tab_ = to;
+    } else if (from < active_tab_ && to >= active_tab_) {
+        --active_tab_;
+    } else if (from > active_tab_ && to <= active_tab_) {
+        ++active_tab_;
+    }
+    update_tab_strip();
+    save_settings();
+    invalidate_all();
 }
 
 void MainWindow::switch_tab(int direction) {

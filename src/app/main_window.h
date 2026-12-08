@@ -145,6 +145,7 @@ private:
     void reopen_closed_tab();
     void activate_tab(std::size_t index, bool save_current);
     void close_tab(std::size_t index);
+    void move_tab(std::size_t from, std::size_t to);
     void switch_tab(int direction);
     void store_active_tab();
     void update_tab_strip();

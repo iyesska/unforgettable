@@ -263,6 +263,27 @@ void TabStrip::Paint(Renderer& renderer, const Theme& theme) {
 }
 
 bool TabStrip::OnMouseMove(float x, float y) {
+    if (drag_candidate_) {
+        if (!dragging_ && std::abs(x - drag_start_x_) > 6.0f) {
+            dragging_ = true;
+            if (callbacks_.select_tab) {
+                callbacks_.select_tab(drag_index_);
+            }
+            pressed_ = {};
+            hovered_ = {};
+        }
+        if (dragging_) {
+            const Hit hit = HitTest(x, y);
+            if (hit.part == Part::Tab && hit.index != drag_index_) {
+                if (callbacks_.move_tab) {
+                    callbacks_.move_tab(drag_index_, hit.index);
+                }
+                drag_index_ = hit.index;
+            }
+            return true;
+        }
+    }
+
     const Hit hit = HitTest(x, y);
     if (hit.part == hovered_.part && hit.index == hovered_.index) {
         return false;
@@ -273,13 +294,23 @@ bool TabStrip::OnMouseMove(float x, float y) {
 
 bool TabStrip::OnMouseDown(float x, float y) {
     pressed_ = HitTest(x, y);
+    drag_candidate_ = pressed_.part == Part::Tab;
+    dragging_ = false;
+    drag_start_x_ = x;
+    drag_index_ = pressed_.index;
     return pressed_.part != Part::None;
 }
 
 bool TabStrip::OnMouseUp(float x, float y) {
     const Hit hit = HitTest(x, y);
     const Hit pressed = pressed_;
+    const bool was_dragging = dragging_;
     pressed_ = {};
+    drag_candidate_ = false;
+    dragging_ = false;
+    if (was_dragging) {
+        return true;
+    }
     if (pressed.part == Part::None) {
         return false;
     }

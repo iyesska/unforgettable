@@ -23,6 +23,7 @@ public:
         std::function<void(std::size_t)> select_tab;
         std::function<void(std::size_t)> close_tab;
         std::function<void()> new_tab;
+        std::function<void(std::size_t, std::size_t)> move_tab;
         std::function<void(std::size_t, D2D1_POINT_2F)> context_menu;
     };
 
@@ -69,6 +70,10 @@ private:
     bool reveal_active_ = true;
     Hit hovered_;
     Hit pressed_;
+    bool drag_candidate_ = false;
+    bool dragging_ = false;
+    float drag_start_x_ = 0.0f;
+    std::size_t drag_index_ = 0;
     Callbacks callbacks_;
 };
 
