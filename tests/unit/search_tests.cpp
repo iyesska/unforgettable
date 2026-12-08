@@ -1,0 +1,126 @@
+#include "core/filesystem/search.h"
+
+#include "test_framework.h"
+#include "test_helpers.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <string>
+
+using namespace uf::core;
+using uf::test::TempDirectory;
+
+namespace {
+
+const FileEntry* find_entry(const SearchResult& result, const std::wstring& name) {
+    const auto it = std::find_if(result.entries.begin(), result.entries.end(),
+                                 [&](const FileEntry& entry) { return entry.name == name; });
+    return it == result.entries.end() ? nullptr : &*it;
+}
+
+} // namespace
+
+UF_TEST(search_finds_files_in_subdirectories) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.write_file(L"alpha.txt", "a"));
+    UF_REQUIRE(temp.make_directory(L"sub"));
+    UF_REQUIRE(temp.write_file(L"sub\\beta.txt", "b"));
+    UF_REQUIRE(temp.make_directory(L"sub\\deep"));
+    UF_REQUIRE(temp.write_file(L"sub\\deep\\gamma.txt", "c"));
+    UF_REQUIRE(temp.write_file(L"other-alpha.txt", "d"));
+
+    const SearchResult result = SearchDirectoryTree(temp.path(), L"alpha", SearchOptions{});
+    UF_CHECK(result.error_code == ERROR_SUCCESS);
+    UF_CHECK(!result.canceled);
+    UF_CHECK(!result.truncated);
+    UF_CHECK(result.entries.size() == 2);
+    UF_CHECK(find_entry(result, L"alpha.txt") != nullptr);
+    UF_CHECK(find_entry(result, L"other-alpha.txt") != nullptr);
+}
+
+UF_TEST(search_matches_relative_paths_and_terms) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.make_directory(L"sub"));
+    UF_REQUIRE(temp.write_file(L"sub\\beta report.txt", "b"));
+    UF_REQUIRE(temp.write_file(L"beta.txt", "c"));
+
+    UF_CHECK(SearchDirectoryTree(temp.path(), L"sub beta", SearchOptions{}).entries.size() == 1);
+    UF_CHECK(SearchDirectoryTree(temp.path(), L"SUB REPORT", SearchOptions{}).entries.size() == 1);
+    UF_CHECK(SearchDirectoryTree(temp.path(), L"beta", SearchOptions{}).entries.size() == 2);
+}
+
+UF_TEST(search_matches_explicit_relative_paths) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.make_directory(L"docs"));
+    UF_REQUIRE(temp.write_file(L"docs\\annual.txt", "a"));
+    UF_REQUIRE(temp.write_file(L"annual.txt", "b"));
+
+    const SearchResult result = SearchDirectoryTree(temp.path(), L"docs\\annual", SearchOptions{});
+    UF_REQUIRE(result.entries.size() == 1);
+    UF_CHECK(result.entries.front().name == L"docs\\annual.txt");
+}
+
+UF_TEST(search_includes_matching_directories) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.make_directory(L"documents"));
+    UF_REQUIRE(temp.write_file(L"documents\\notes.txt", "n"));
+
+    const SearchResult result = SearchDirectoryTree(temp.path(), L"documents", SearchOptions{});
+    UF_REQUIRE(result.entries.size() == 1);
+    UF_CHECK(result.entries.front().is_directory);
+    UF_CHECK(result.entries.front().name == L"documents");
+}
+
+UF_TEST(search_respects_hidden_and_system_options) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.make_directory(L"secret"));
+    UF_REQUIRE(temp.write_file(L"secret\\hidden-note.txt", "h"));
+    UF_REQUIRE(temp.set_attributes(L"secret", FILE_ATTRIBUTE_HIDDEN));
+    UF_REQUIRE(temp.write_file(L"system-note.dat", "s"));
+    UF_REQUIRE(temp.set_attributes(L"system-note.dat", FILE_ATTRIBUTE_SYSTEM));
+
+    const SearchResult hidden = SearchDirectoryTree(temp.path(), L"note", SearchOptions{});
+    UF_CHECK(hidden.entries.empty());
+
+    SearchOptions with_hidden;
+    with_hidden.include_hidden = true;
+    const SearchResult visible = SearchDirectoryTree(temp.path(), L"note", with_hidden);
+    UF_CHECK(visible.entries.size() == 1);
+    UF_CHECK(find_entry(visible, L"secret\\hidden-note.txt") != nullptr);
+
+    with_hidden.include_system = true;
+    UF_CHECK(SearchDirectoryTree(temp.path(), L"note", with_hidden).entries.size() == 2);
+}
+
+UF_TEST(search_reports_truncation) {
+    TempDirectory temp;
+    for (int index = 0; index < 5; ++index) {
+        UF_REQUIRE(temp.write_file(L"match-" + std::to_wstring(index) + L".txt", "x"));
+    }
+    SearchOptions options;
+    options.max_results = 2;
+    const SearchResult result = SearchDirectoryTree(temp.path(), L"match", options);
+    UF_CHECK(result.truncated);
+    UF_CHECK(result.entries.size() == 2);
+}
+
+UF_TEST(search_can_be_canceled) {
+    TempDirectory temp;
+    for (int index = 0; index < 128; ++index) {
+        UF_REQUIRE(temp.write_file(L"file-" + std::to_wstring(index) + L".txt", "x"));
+    }
+    int calls = 0;
+    const SearchResult result =
+        SearchDirectoryTree(temp.path(), L"file", SearchOptions{}, [&calls] {
+            return ++calls > 2;
+        });
+    UF_CHECK(result.canceled);
+}
+
+UF_TEST(search_missing_root_reports_error) {
+    const std::wstring root = L"Z:\\unforgettable-missing-root";
+    const SearchResult result = SearchDirectoryTree(root, L"anything", SearchOptions{});
+    UF_CHECK(result.error_code != ERROR_SUCCESS);
+    UF_CHECK(!result.error_message.empty());
+}

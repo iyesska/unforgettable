@@ -1,5 +1,6 @@
 #include "services/directory_loader.h"
 #include "core/filesystem/directory_enumerator.h"
+#include "core/filesystem/search.h"
 #include "platform/windows/archive.h"
 #include "platform/windows/drives.h"
 
@@ -66,6 +67,24 @@ std::uint64_t DirectoryLoader::Sort(std::shared_ptr<const core::DirectoryListing
         task.kind = Task::Kind::Sort;
         task.token = token;
         task.listing = std::move(listing);
+        task.sort = sort;
+        pending_ = std::move(task);
+    }
+    task_cv_.notify_one();
+    return token;
+}
+
+std::uint64_t DirectoryLoader::Search(std::wstring root, std::wstring query,
+                                      core::EnumerationOptions options, core::SortSpec sort) {
+    const std::uint64_t token = generation_.fetch_add(1, std::memory_order_relaxed) + 1;
+    {
+        std::lock_guard lock(task_mutex_);
+        Task task;
+        task.kind = Task::Kind::Search;
+        task.token = token;
+        task.path = std::move(root);
+        task.query = std::move(query);
+        task.options = options;
         task.sort = sort;
         pending_ = std::move(task);
     }
@@ -162,6 +181,26 @@ void DirectoryLoader::Run() {
                 platform::free_space_for_path(task.path, outcome.free_bytes, outcome.total_bytes);
             outcome.listing = core::make_listing(task.path, std::move(enumerated.entries), task.sort,
                                                 enumerated.error_message);
+        } else if (task.kind == Task::Kind::Search) {
+            const std::uint64_t token = task.token;
+            auto is_canceled = [this, token]() {
+                return generation_.load(std::memory_order_relaxed) != token;
+            };
+            core::SearchOptions search_options;
+            search_options.include_hidden = task.options.include_hidden;
+            search_options.include_system = task.options.include_system;
+            core::SearchResult found =
+                core::SearchDirectoryTree(task.path, task.query, search_options, is_canceled);
+            if (generation_.load(std::memory_order_relaxed) != token) {
+                continue;
+            }
+            outcome.kind = Outcome::Kind::Search;
+            outcome.token = token;
+            outcome.error = found.error_message;
+            outcome.truncated = found.truncated;
+            outcome.elapsed_microseconds = found.elapsed_microseconds;
+            outcome.listing = core::make_listing(task.path, std::move(found.entries), task.sort,
+                                                found.error_message);
         } else {
             if (!task.listing) {
                 continue;

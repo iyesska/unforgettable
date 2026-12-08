@@ -50,6 +50,8 @@ public:
         std::wstring anchor_name;
         std::wstring error;
         std::wstring filter;
+        std::wstring empty_title;
+        std::wstring empty_hint;
         ColumnWidths column_widths{};
         float scroll = 0.0f;
         bool loading = false;
@@ -70,6 +72,9 @@ public:
     [[nodiscard]] bool WantsResizeCursor(float x, float y) const;
     void SetLoading(bool loading);
     void SetError(std::wstring message);
+    /// Replaces the usual empty-folder message, for example after a search
+    /// with no matches. Cleared automatically when a new load starts.
+    void SetEmptyMessage(std::wstring title, std::wstring hint);
     void SetDropDestination(const std::wstring& destination);
     void SetThumbnail(const core::ThumbnailImage& image);
     /// Called once per visible candidate whose thumbnail has not been tried yet.
@@ -192,6 +197,8 @@ private:
 
     bool loading_ = false;
     std::wstring error_message_;
+    std::wstring empty_title_;
+    std::wstring empty_hint_;
     Renderer* renderer_ = nullptr;
     std::optional<std::uint32_t> renaming_entry_;
     std::optional<std::uint32_t> drop_entry_;

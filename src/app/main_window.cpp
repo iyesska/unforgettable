@@ -38,6 +38,7 @@ constexpr UINT kStatusTimerId = 3;
 constexpr UINT kDropRefreshTimerId = 4;
 constexpr UINT kDrivesRefreshTimerId = 5;
 constexpr UINT kSpringOpenTimerId = 6;
+constexpr UINT kSearchTimerId = 7;
 constexpr UINT kWatchTimerId = 5;
 constexpr UINT kSecondaryWatchTimerId = 6;
 constexpr UINT kCaretIntervalMs = 530;
@@ -45,6 +46,7 @@ constexpr UINT kMetricsIntervalMs = 2000;
 constexpr UINT kStatusMessageMs = 3200;
 constexpr UINT kDropRefreshDelayMs = 700;
 constexpr UINT kSpringOpenDelayMs = 800;
+constexpr UINT kSearchDebounceMs = 250;
 constexpr UINT kWatchDebounceMs = 350;
 constexpr float kPaneHeaderHeight = 34.0f;
 constexpr float kPaneMinWidth = 260.0f;
@@ -92,6 +94,8 @@ constexpr int kCommandBackgroundNewTextFile = 2108;
 constexpr int kCommandBackgroundOpenTab = 2109;
 constexpr int kCommandBackgroundSplit = 2110;
 constexpr int kCommandBackgroundNewWindow = 2111;
+constexpr int kCommandBackgroundSearch = 2113;
+constexpr int kCommandBackgroundExitSearch = 2114;
 constexpr int kCommandBackgroundExtractAll = 2112;
 
 constexpr int kCommandSidebarOpenTab = 2201;
@@ -854,6 +858,10 @@ bool MainWindow::pane_in_archive(Pane pane) const {
     return platform::locate_archive(path_for(pane)).valid();
 }
 
+bool MainWindow::search_active_for(Pane pane) const {
+    return pane == Pane::Primary && !tabs_.empty() && tabs_[active_tab_].search_active;
+}
+
 void MainWindow::set_focused_pane(Pane pane) {
     if (!split_visible_) {
         pane = Pane::Primary;
@@ -1040,6 +1048,22 @@ ui::StatusInfo MainWindow::build_status_info() const {
     info.cpu_percent = metrics_.cpu_percent();
     info.loading = loading_for(pane);
     info.message = status_message_;
+    if (info.message.empty() && pane == Pane::Primary && !tabs_.empty() &&
+        tabs_[active_tab_].search_active && !tabs_[active_tab_].search_query.empty()) {
+        const TabState& tab = tabs_[active_tab_];
+        if (tab.search_running) {
+            info.message = core::tr(L"Searching subfolders\u2026");
+        } else if (tab.search_truncated) {
+            info.message = core::tr(L"Showing the first {} results for \"{}\"",
+                                    { std::to_wstring(info.item_count), tab.search_query });
+        } else if (info.item_count == 1) {
+            info.message =
+                core::tr(L"1 result for \"{}\"", { tab.search_query });
+        } else {
+            info.message = core::tr(L"{} results for \"{}\"",
+                                    { std::to_wstring(info.item_count), tab.search_query });
+        }
+    }
     if (info.message.empty() && !list.filter().empty()) {
         const std::size_t total = list.listing() ? list.listing()->size() : 0;
         const std::size_t shown = list.visible_count();
@@ -1061,7 +1085,11 @@ void MainWindow::update_toolbar() {
     state.loading = loading_for(pane);
     state.split = split_visible_;
     state.path = path_for(pane);
-    state.filter = std::wstring(list_for(pane).filter());
+    const bool searching =
+        pane == Pane::Primary && !tabs_.empty() && tabs_[active_tab_].search_active;
+    state.search_scope = searching;
+    state.filter = searching ? tabs_[active_tab_].search_query
+                             : std::wstring(list_for(pane).filter());
     toolbar_.SetState(std::move(state));
     if (initialized_) {
         toolbar_.RefreshLayout(renderer_);
@@ -1120,6 +1148,9 @@ void MainWindow::navigate_primary_to(std::wstring path, bool add_history) {
     if (normalized.empty()) {
         show_status_message(core::tr(L"That path is not valid."));
         return;
+    }
+    if (!tabs_.empty()) {
+        end_search(false);
     }
 
     const bool same = !current_path_.empty() && core::paths_equal(current_path_, normalized);
@@ -1415,6 +1446,38 @@ void MainWindow::on_directory_result() {
                     tab.view.loading = false;
                 }
             }
+        } else if (outcome.kind == services::DirectoryLoader::Outcome::Kind::Search) {
+            tab.search_running = false;
+            tab.search_truncated = outcome.truncated;
+            const bool no_results =
+                outcome.error.empty() && outcome.listing && outcome.listing->size() == 0;
+            const std::wstring empty_title =
+                no_results
+                    ? core::tr(L"No results for \"{}\"", { tab.search_query })
+                    : std::wstring();
+            const std::wstring empty_hint =
+                no_results ? core::tr(L"Try a different word or search another folder.")
+                           : std::wstring();
+            if (active) {
+                file_list_.SetLoading(false);
+                if (!outcome.error.empty() &&
+                    (!outcome.listing || outcome.listing->size() == 0)) {
+                    file_list_.SetError(outcome.error);
+                } else if (outcome.listing) {
+                    file_list_.SetListing(outcome.listing, false);
+                    file_list_.SetEmptyMessage(empty_title, empty_hint);
+                }
+                invalidate_status();
+            } else {
+                tab.view.loading = false;
+                tab.view.error = outcome.error;
+                tab.view.listing = outcome.listing;
+                tab.view.empty_title = empty_title;
+                tab.view.empty_hint = empty_hint;
+                tab.view.selected_names.clear();
+                tab.view.focus_name.clear();
+                tab.view.anchor_name.clear();
+            }
         } else if (outcome.listing) {
             if (active) {
                 file_list_.SetListing(outcome.listing, true);
@@ -1524,6 +1587,9 @@ void MainWindow::go_back(Pane pane) {
     if (!path) {
         return;
     }
+    if (!tabs_.empty() && tabs_[active_tab_].search_active) {
+        end_search(false);
+    }
     current_path_ = *path;
     if (!file_list_.filter().empty()) {
         file_list_.SetFilter({});
@@ -1566,6 +1632,9 @@ void MainWindow::go_forward(Pane pane) {
     if (!path) {
         return;
     }
+    if (!tabs_.empty() && tabs_[active_tab_].search_active) {
+        end_search(false);
+    }
     current_path_ = *path;
     if (!file_list_.filter().empty()) {
         file_list_.SetFilter({});
@@ -1605,6 +1674,12 @@ void MainWindow::refresh_pane(Pane pane) {
     if (pane == Pane::Secondary) {
         if (split_visible_) {
             start_load_secondary(true);
+        }
+        return;
+    }
+    if (!tabs_.empty() && tabs_[active_tab_].search_active) {
+        if (!tabs_[active_tab_].search_running) {
+            start_search(tabs_[active_tab_].search_query);
         }
         return;
     }
@@ -1733,6 +1808,13 @@ void MainWindow::activate_tab(std::size_t index, bool save_current) {
     close_quick_look();
     if (index >= tabs_.size()) {
         return;
+    }
+    if (toolbar_.IsFiltering()) {
+        toolbar_.CommitFilterEditing();
+        toolbar_.SetCaretVisible(false);
+    } else if (toolbar_.IsEditing()) {
+        toolbar_.CancelEditing();
+        toolbar_.SetCaretVisible(false);
     }
     if (save_current && index == active_tab_) {
         return;
@@ -1910,6 +1992,10 @@ void MainWindow::copy_selection(Pane pane, bool move) {
 }
 
 void MainWindow::paste_clipboard(Pane pane) {
+    if (search_active_for(pane)) {
+        show_status_message(core::tr(L"Exit search to paste items."));
+        return;
+    }
     if (pane_in_archive(pane)) {
         show_status_message(core::tr(L"Pasting into an archive isn't supported yet."));
         return;
@@ -2051,6 +2137,10 @@ void MainWindow::delete_selection(Pane pane, bool permanent) {
 }
 
 void MainWindow::begin_rename() {
+    if (search_active_for(focused_pane())) {
+        show_status_message(core::tr(L"Exit search to rename items."));
+        return;
+    }
     if (pane_in_archive(focused_pane())) {
         show_status_message(core::tr(
             L"Renaming inside an archive isn't supported. Extract the item first."));
@@ -2073,6 +2163,10 @@ void MainWindow::begin_rename() {
 }
 
 void MainWindow::create_folder(Pane pane) {
+    if (search_active_for(pane)) {
+        show_status_message(core::tr(L"Exit search to create items."));
+        return;
+    }
     if (pane_in_archive(pane)) {
         show_status_message(core::tr(L"New items can't be created inside an archive."));
         return;
@@ -2110,6 +2204,10 @@ void MainWindow::create_folder(Pane pane) {
 }
 
 void MainWindow::create_text_file(Pane pane) {
+    if (search_active_for(pane)) {
+        show_status_message(core::tr(L"Exit search to create items."));
+        return;
+    }
     if (pane_in_archive(pane)) {
         show_status_message(core::tr(L"New items can't be created inside an archive."));
         return;
@@ -2161,12 +2259,13 @@ void MainWindow::create_shortcut_for_entry(Pane pane, const core::FileEntry& ent
         return;
     }
 
-    std::wstring base = core::tr(L"{} - Shortcut", { entry.name });
+    const std::wstring name = core::file_name(entry.name);
+    std::wstring base = core::tr(L"{} - Shortcut", { name });
     std::wstring shortcut = core::join_path(folder, base + L".lnk");
     int suffix = 2;
     while (GetFileAttributesW(core::to_extended_path(shortcut).c_str()) !=
            INVALID_FILE_ATTRIBUTES) {
-        base = core::tr(L"{} - Shortcut ({})", { entry.name, std::to_wstring(suffix) });
+        base = core::tr(L"{} - Shortcut ({})", { name, std::to_wstring(suffix) });
         shortcut = core::join_path(folder, base + L".lnk");
         ++suffix;
     }
@@ -2340,7 +2439,7 @@ void MainWindow::batch_rename_entries(Pane pane,
                                       const std::vector<const core::FileEntry*>& entries,
                                       const std::wstring& base,
                                       const std::wstring& anchor_name) {
-    if (pane_in_archive(pane)) {
+    if (pane_in_archive(pane) || search_active_for(pane)) {
         return;
     }
     ui::FileListView& list = list_for(pane);
@@ -2602,6 +2701,11 @@ void MainWindow::apply_sort_change(Pane pane) {
     settings_.sort = sort_;
     save_settings();
 
+    if (pane == Pane::Primary && !tabs_.empty() && tabs_[active_tab_].search_active) {
+        start_search(tabs_[active_tab_].search_query);
+        return;
+    }
+
     if (loading_for(pane)) {
         if (pane == Pane::Secondary) {
             start_load_secondary(true);
@@ -2632,7 +2736,107 @@ void MainWindow::apply_sort_change(Pane pane) {
 }
 
 void MainWindow::apply_filter(Pane pane, std::wstring filter) {
+    if (pane == Pane::Primary && !tabs_.empty() && tabs_[active_tab_].search_active) {
+        TabState& tab = tabs_[active_tab_];
+        tab.search_query = std::move(filter);
+        if (tab.search_query.find_first_not_of(L" \t\r\n") == std::wstring::npos) {
+            end_search(true);
+            return;
+        }
+        file_list_.SetFilter({});
+        KillTimer(window_, kSearchTimerId);
+        SetTimer(window_, kSearchTimerId, kSearchDebounceMs, nullptr);
+        update_toolbar();
+        invalidate_status();
+        invalidate_all();
+        return;
+    }
     list_for(pane).SetFilter(std::move(filter));
+    update_toolbar();
+    invalidate_status();
+    invalidate_all();
+}
+
+void MainWindow::begin_search() {
+    if (tabs_.empty() || current_path_.empty()) {
+        return;
+    }
+    if (platform::locate_archive(current_path_).valid()) {
+        show_status_message(core::tr(L"Search is available in folders, not inside archives."));
+        return;
+    }
+    if (active_pane_ != Pane::Primary) {
+        set_focused_pane(Pane::Primary);
+    }
+    TabState& tab = tabs_[active_tab_];
+    if (!tab.search_active) {
+        tab.search_active = true;
+        tab.search_running = false;
+        tab.search_truncated = false;
+        tab.search_query.clear();
+        tab.search_root = current_path_;
+        file_list_.SetFilter({});
+        update_toolbar();
+    }
+    toolbar_.FocusFilter();
+    focus_ = FocusArea::Path;
+    caret_visible_ = true;
+    toolbar_.SetCaretVisible(true);
+    invalidate_all();
+}
+
+void MainWindow::end_search(bool reload) {
+    if (tabs_.empty()) {
+        return;
+    }
+    TabState& tab = tabs_[active_tab_];
+    if (!tab.search_active) {
+        return;
+    }
+    if (toolbar_.IsFiltering()) {
+        toolbar_.CommitFilterEditing();
+        toolbar_.SetCaretVisible(false);
+    }
+    tab.search_active = false;
+    tab.search_running = false;
+    tab.search_truncated = false;
+    tab.search_query.clear();
+    tab.search_root.clear();
+    KillTimer(window_, kSearchTimerId);
+    file_list_.SetFilter({});
+    file_list_.SetLoading(false);
+    update_toolbar();
+    if (reload && !current_path_.empty()) {
+        start_load(false);
+    }
+    invalidate_status();
+    invalidate_all();
+}
+
+void MainWindow::start_search(std::wstring query) {
+    if (tabs_.empty()) {
+        return;
+    }
+    TabState& tab = tabs_[active_tab_];
+    if (!tab.search_active || !tab.loader) {
+        return;
+    }
+    KillTimer(window_, kSearchTimerId);
+    tab.search_query = std::move(query);
+    if (tab.search_query.find_first_not_of(L" \t\r\n") == std::wstring::npos) {
+        end_search(true);
+        return;
+    }
+    tab.search_root = current_path_;
+    tab.search_running = true;
+    tab.search_truncated = false;
+    file_list_.SetLoading(true);
+    loading_ = true;
+    tab.loading = true;
+    tab.token =
+        tab.loader->Search(tab.search_root, tab.search_query,
+                           core::EnumerationOptions{ settings_.show_hidden, settings_.show_system },
+                           sort_);
     update_toolbar();
     invalidate_status();
     invalidate_all();
@@ -2833,6 +3037,7 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
 
     const bool single = context_entries_.size() == 1;
     const bool in_archive = platform::locate_archive(context_base_path_).valid();
+    const bool searching = search_active_for(context_pane_);
     std::vector<MenuItem> items;
     std::wstring heading;
 
@@ -2886,8 +3091,8 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                               false, false, false });
             items.push_back({ kCommandContextCopy, core::tr(L"Copy"), L"Ctrl+C", Icon::Copy, false, true,
                               false, false, false });
-            items.push_back({ kCommandContextRename, core::tr(L"Rename"), L"F2", Icon::Pencil, false, true,
-                              false, false, false });
+            items.push_back({ kCommandContextRename, core::tr(L"Rename"), L"F2", Icon::Pencil, false,
+                              !searching, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
             items.push_back({ kCommandContextDelete, core::tr(L"Delete"), L"Del", Icon::None, false, true,
                               false, false, true });
@@ -2917,7 +3122,7 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
             items.push_back({ kCommandContextCopy, core::tr(L"Copy"), L"Ctrl+C", Icon::Copy, false, true,
                               false, false, false });
             items.push_back({ kCommandContextRename, core::tr(L"Batch rename\u2026"), L"F2", Icon::Pencil,
-                              false, true, false, false, false });
+                              false, !searching, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
             items.push_back({ kCommandContextDelete, core::tr(L"Delete"), L"Del", Icon::None, false, true,
                               false, false, true });
@@ -2962,15 +3167,25 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     }
 
     const bool can_paste = IsClipboardFormatAvailable(CF_HDROP) != FALSE;
-    items.push_back({ kCommandBackgroundNewFolder, core::tr(L"New folder"), L"Ctrl+Shift+N", Icon::Folder,
-                      false, true, false, false, false });
-    items.push_back({ kCommandBackgroundNewTextFile, core::tr(L"New text file"), L"", Icon::File, false,
-                      true, false, false, false });
-    items.push_back({ kCommandBackgroundPaste, core::tr(L"Paste"), L"Ctrl+V", Icon::None, false, can_paste,
-                      false, false, false });
-    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    const bool searching = search_active_for(pane);
+    if (!searching) {
+        items.push_back({ kCommandBackgroundNewFolder, core::tr(L"New folder"), L"Ctrl+Shift+N", Icon::Folder,
+                          false, true, false, false, false });
+        items.push_back({ kCommandBackgroundNewTextFile, core::tr(L"New text file"), L"", Icon::File, false,
+                          true, false, false, false });
+        items.push_back({ kCommandBackgroundPaste, core::tr(L"Paste"), L"Ctrl+V", Icon::None, false, can_paste,
+                          false, false, false });
+        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    }
     items.push_back({ kCommandBackgroundRefresh, core::tr(L"Refresh"), L"F5", Icon::Refresh, false, true,
                       false, false, false });
+    if (pane == Pane::Primary) {
+        items.push_back(searching
+                            ? MenuItem{ kCommandBackgroundExitSearch, core::tr(L"Exit search"), L"Esc",
+                                        Icon::Search, false, true, false, false, false }
+                            : MenuItem{ kCommandBackgroundSearch, core::tr(L"Search subfolders"),
+                                        L"Ctrl+Shift+F", Icon::Search, false, true, false, false, false });
+    }
     items.push_back({ kCommandBackgroundOpenTab, core::tr(L"Open in new tab"), L"", Icon::External, false,
                       true, false, false, false });
     items.push_back({ kCommandBackgroundNewWindow, core::tr(L"Open in new window"), L"Ctrl+N",
@@ -2988,7 +3203,8 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     items.push_back({ kCommandBackgroundCopyPath, core::tr(L"Copy folder path"), L"", Icon::Copy, false,
                       true, false, false, false });
 
-    popup_.Show(renderer_, std::move(items), anchor, false, core::tr(L"FOLDER"), context_base_path_);
+    popup_.Show(renderer_, std::move(items), anchor, false,
+                core::tr(searching ? L"SEARCH RESULTS" : L"FOLDER"), context_base_path_);
     invalidate_all();
 }
 
@@ -3024,7 +3240,11 @@ void MainWindow::handle_command(int command) {
     case kCommandToggleHidden:
         settings_.show_hidden = !settings_.show_hidden;
         save_settings();
-        start_load(true);
+        if (!tabs_.empty() && tabs_[active_tab_].search_active) {
+            start_search(tabs_[active_tab_].search_query);
+        } else {
+            start_load(true);
+        }
         if (split_visible_) {
             start_load_secondary(true);
         }
@@ -3032,7 +3252,11 @@ void MainWindow::handle_command(int command) {
     case kCommandToggleSystem:
         settings_.show_system = !settings_.show_system;
         save_settings();
-        start_load(true);
+        if (!tabs_.empty() && tabs_[active_tab_].search_active) {
+            start_search(tabs_[active_tab_].search_query);
+        } else {
+            start_load(true);
+        }
         if (split_visible_) {
             start_load_secondary(true);
         }
@@ -3195,6 +3419,12 @@ void MainWindow::handle_command(int command) {
         break;
     case kCommandBackgroundRefresh:
         refresh_pane(context_pane_);
+        break;
+    case kCommandBackgroundSearch:
+        begin_search();
+        break;
+    case kCommandBackgroundExitSearch:
+        end_search(true);
         break;
     case kCommandBackgroundNewFolder:
         create_folder(context_pane_);
@@ -3588,6 +3818,43 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         }
         return;
     }
+    if (toolbar_.IsEditing() && modifiers.ctrl && !modifiers.alt) {
+        if (key == 'F') {
+            if (modifiers.shift) {
+                begin_search();
+            } else {
+                toolbar_.FocusFilter();
+                focus_ = FocusArea::Path;
+                caret_visible_ = true;
+                toolbar_.SetCaretVisible(true);
+                invalidate_all();
+            }
+            return;
+        }
+        if (key == 'T') {
+            if (modifiers.shift) {
+                reopen_closed_tab();
+            } else {
+                create_new_tab();
+            }
+            return;
+        }
+        if (!modifiers.shift && key == 'W') {
+            close_tab(active_tab_);
+            return;
+        }
+        if (key == VK_TAB) {
+            switch_tab(modifiers.shift ? -1 : 1);
+            return;
+        }
+        if (!modifiers.shift && key >= '1' && key <= '8') {
+            const std::size_t index = static_cast<std::size_t>(key - '1');
+            if (index < tabs_.size()) {
+                activate_tab(index, true);
+            }
+            return;
+        }
+    }
     if (toolbar_.IsEditing()) {
         toolbar_.OnKeyDown(key, modifiers.ctrl, modifiers.shift, modifiers.alt);
         invalidate_all();
@@ -3664,12 +3931,21 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         invalidate_all();
         return;
     }
+    if (modifiers.ctrl && modifiers.shift && key == 'F') {
+        begin_search();
+        return;
+    }
     if (modifiers.ctrl && key == 'F') {
         toolbar_.FocusFilter();
         focus_ = FocusArea::Path;
         caret_visible_ = true;
         toolbar_.SetCaretVisible(true);
         invalidate_all();
+        return;
+    }
+    if (key == VK_ESCAPE && !tabs_.empty() && tabs_[active_tab_].search_active &&
+        focused_pane() == Pane::Primary) {
+        end_search(true);
         return;
     }
     if (key == VK_ESCAPE && !list_for(focused_pane()).filter().empty()) {
@@ -4039,6 +4315,11 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
                 }
                 invalidate_all();
             }
+        } else if (wparam == kSearchTimerId) {
+            KillTimer(window_, kSearchTimerId);
+            if (!tabs_.empty() && tabs_[active_tab_].search_active) {
+                start_search(tabs_[active_tab_].search_query);
+            }
         } else if (wparam == kWatchTimerId) {
             KillTimer(window_, kWatchTimerId);
             if (initialized_ && !current_path_.empty()) {
@@ -4383,6 +4664,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         KillTimer(window_, kDropRefreshTimerId);
         KillTimer(window_, kDrivesRefreshTimerId);
         KillTimer(window_, kSpringOpenTimerId);
+        KillTimer(window_, kSearchTimerId);
         KillTimer(window_, kWatchTimerId);
         KillTimer(window_, kSecondaryWatchTimerId);
         if (watcher_) {

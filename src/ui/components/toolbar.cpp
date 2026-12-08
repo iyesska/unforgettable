@@ -221,7 +221,10 @@ void Toolbar::Paint(Renderer& renderer, const Theme& theme) {
             }
         }
         if (shown.empty()) {
-            renderer.draw_text(core::tr(L"Filter this folder"),
+            const wchar_t* placeholder = state_.search_scope
+                                             ? L"Search this folder and subfolders"
+                                             : L"Filter this folder";
+            renderer.draw_text(core::tr(placeholder),
                                D2D1::RectF(text_rect_.left, pill_rect_.top, text_rect_.right,
                                            pill_rect_.bottom),
                                kPathFontSize, kPathFontWeight, theme.text_muted);
@@ -312,7 +315,8 @@ void Toolbar::Paint(Renderer& renderer, const Theme& theme) {
     renderer.pop_clip();
 
     if (filter_display) {
-        const bool has_text = filtering_ ? !edit_buffer_.empty() : !state_.filter.empty();
+        const bool has_text = state_.search_scope ||
+                              (filtering_ ? !edit_buffer_.empty() : !state_.filter.empty());
         if (has_text) {
             const bool clear_hovered = hovered_.type == TargetType::ClearFilter;
             if (clear_hovered) {
@@ -546,13 +550,14 @@ void Toolbar::CommitFilterEditing() {
 void Toolbar::ClearFilter() {
     const bool was_filtering = filtering_;
     const bool had_filter = !state_.filter.empty();
+    const bool exit_scope = state_.search_scope;
     filtering_ = false;
     edit_buffer_.clear();
     caret_ = 0;
     anchor_ = 0;
     edit_scroll_ = 0.0f;
     state_.filter.clear();
-    if (had_filter && callbacks_.filter_changed) {
+    if ((had_filter || was_filtering || exit_scope) && callbacks_.filter_changed) {
         callbacks_.filter_changed(L"");
     }
     if (was_filtering) {
@@ -569,7 +574,7 @@ bool Toolbar::HasActiveFilter() const noexcept {
 }
 
 bool Toolbar::FilterDisplay() const noexcept {
-    return filtering_ || !state_.filter.empty();
+    return filtering_ || state_.search_scope || !state_.filter.empty();
 }
 
 void Toolbar::BeginFilter() {

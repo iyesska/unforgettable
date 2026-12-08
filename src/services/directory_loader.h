@@ -25,6 +25,7 @@ public:
         enum class Kind {
             Load,
             Sort,
+            Search,
         };
 
         Kind kind = Kind::Load;
@@ -35,6 +36,7 @@ public:
         std::uint64_t free_bytes = 0;
         std::uint64_t total_bytes = 0;
         bool has_free_space = false;
+        bool truncated = false;
     };
 
     DirectoryLoader(HWND notify_window, UINT notify_message);
@@ -45,6 +47,8 @@ public:
 
     std::uint64_t Load(std::wstring path, core::EnumerationOptions options, core::SortSpec sort);
     std::uint64_t Sort(std::shared_ptr<const core::DirectoryListing> listing, core::SortSpec sort);
+    std::uint64_t Search(std::wstring root, std::wstring query, core::EnumerationOptions options,
+                         core::SortSpec sort);
 
     /// Returns and clears the latest result. Only one outcome is retained.
     bool TryTake(Outcome& outcome);
@@ -56,10 +60,12 @@ private:
         enum class Kind {
             Load,
             Sort,
+            Search,
         };
         Kind kind = Kind::Load;
         std::uint64_t token = 0;
         std::wstring path;
+        std::wstring query;
         core::EnumerationOptions options;
         core::SortSpec sort;
         std::shared_ptr<const core::DirectoryListing> listing;

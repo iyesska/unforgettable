@@ -1,0 +1,37 @@
+#pragma once
+
+#include "core/filesystem/file_entry.h"
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace uf::core {
+
+struct SearchOptions {
+    bool include_hidden = false;
+    bool include_system = false;
+    std::size_t max_results = 2000;
+};
+
+struct SearchResult {
+    /// Matches with their path relative to the search root in `name`.
+    std::vector<FileEntry> entries;
+    std::size_t visited_directories = 0;
+    bool canceled = false;
+    bool truncated = false;
+    DWORD error_code = ERROR_SUCCESS;
+    std::wstring error_message;
+    std::uint64_t elapsed_microseconds = 0;
+};
+
+/// Recursively searches a directory tree for names or relative paths matching
+/// every whitespace-separated term in `query`. Reparse points are listed but
+/// never followed. This function performs blocking I/O and must be called on a
+/// worker thread.
+SearchResult SearchDirectoryTree(const std::wstring& root, const std::wstring& query,
+                                 const SearchOptions& options,
+                                 const std::function<bool()>& is_canceled = {});
+
+} // namespace uf::core

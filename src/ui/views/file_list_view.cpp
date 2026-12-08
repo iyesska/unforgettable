@@ -114,12 +114,18 @@ void FileListView::SetListing(std::shared_ptr<const core::DirectoryListing> list
 
 void FileListView::SetLoading(bool loading) {
     loading_ = loading;
+    if (loading) {
+        empty_title_.clear();
+        empty_hint_.clear();
+    }
 }
 
 FileListView::Snapshot FileListView::TakeSnapshot() const {
     Snapshot snapshot;
     snapshot.listing = listing_;
     snapshot.error = error_message_;
+    snapshot.empty_title = empty_title_;
+    snapshot.empty_hint = empty_hint_;
     snapshot.filter = filter_;
     snapshot.column_widths = column_widths_;
     snapshot.scroll = scroll_;
@@ -154,6 +160,8 @@ void FileListView::ApplySnapshot(Snapshot snapshot) {
     drop_entry_.reset();
     drop_background_ = false;
     error_message_ = std::move(snapshot.error);
+    empty_title_ = std::move(snapshot.empty_title);
+    empty_hint_ = std::move(snapshot.empty_hint);
     filter_ = std::move(snapshot.filter);
     column_widths_ = snapshot.column_widths;
     loading_ = snapshot.loading;
@@ -188,6 +196,8 @@ void FileListView::ApplySnapshot(Snapshot snapshot) {
 void FileListView::SetError(std::wstring message) {
     ClearRenameState();
     error_message_ = std::move(message);
+    empty_title_.clear();
+    empty_hint_.clear();
     loading_ = false;
     listing_.reset();
     selected_.clear();
@@ -198,6 +208,12 @@ void FileListView::SetError(std::wstring message) {
     scroll_ = 0.0f;
     cache_dirty_ = true;
     NotifySelectionChanged();
+}
+
+void FileListView::SetEmptyMessage(std::wstring title, std::wstring hint) {
+    empty_title_ = std::move(title);
+    empty_hint_ = std::move(hint);
+    cache_dirty_ = true;
 }
 
 void FileListView::SetFilter(std::wstring filter) {
@@ -642,6 +658,24 @@ void FileListView::PaintEmptyState(Renderer& renderer, const Theme& theme) {
                            DWRITE_TEXT_ALIGNMENT_CENTER);
         renderer.draw_text(core::tr(L"Try a different word or clear the filter."),
                            D2D1::RectF(center_x - 220.0f, center_y + 28.0f, center_x + 220.0f,
+                                       center_y + 52.0f),
+                           11.5f, DWRITE_FONT_WEIGHT_REGULAR, theme.text_muted,
+                           DWRITE_TEXT_ALIGNMENT_CENTER);
+        return;
+    }
+
+    if (!empty_title_.empty()) {
+        draw_icon(renderer, Icon::Search,
+                  D2D1::RectF(center_x - 20.0f, center_y - 54.0f, center_x + 20.0f,
+                              center_y - 14.0f),
+                  theme.text_muted, 1.25f);
+        renderer.draw_text(empty_title_,
+                           D2D1::RectF(center_x - 300.0f, center_y - 2.0f, center_x + 300.0f,
+                                       center_y + 24.0f),
+                           14.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme.text,
+                           DWRITE_TEXT_ALIGNMENT_CENTER);
+        renderer.draw_text(empty_hint_,
+                           D2D1::RectF(center_x - 260.0f, center_y + 28.0f, center_x + 260.0f,
                                        center_y + 52.0f),
                            11.5f, DWRITE_FONT_WEIGHT_REGULAR, theme.text_muted,
                            DWRITE_TEXT_ALIGNMENT_CENTER);

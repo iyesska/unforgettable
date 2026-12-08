@@ -71,6 +71,11 @@ private:
         bool has_free_space = false;
         std::wstring pending_select_name;
         std::wstring pending_rename_name;
+        std::wstring search_query;
+        std::wstring search_root;
+        bool search_active = false;
+        bool search_running = false;
+        bool search_truncated = false;
     };
 
     struct ClosedTab {
@@ -128,6 +133,9 @@ private:
     void sort_by(Pane pane, core::SortKey key);
     void apply_sort_change(Pane pane);
     void apply_filter(Pane pane, std::wstring filter);
+    void begin_search();
+    void end_search(bool reload);
+    void start_search(std::wstring query);
     void configure_list_callbacks(ui::FileListView& list, Pane pane);
     void paint_pane_header(Pane pane);
     void set_focused_pane(Pane pane);
@@ -166,6 +174,7 @@ private:
     void extract_archive_selection(Pane pane);
     void extract_current_archive(Pane pane);
     [[nodiscard]] bool pane_in_archive(Pane pane) const;
+    [[nodiscard]] bool search_active_for(Pane pane) const;
     void rename_entry(Pane pane, const core::FileEntry& entry, const std::wstring& new_name);
     void batch_rename_entries(Pane pane, const std::vector<const core::FileEntry*>& entries,
                               const std::wstring& base, const std::wstring& anchor_name);
