@@ -33,6 +33,11 @@ void append_u32(std::string& out, std::uint32_t value) {
     out.push_back(static_cast<char>((value >> 24) & 0xFF));
 }
 
+void append_u64(std::string& out, std::uint64_t value) {
+    append_u32(out, static_cast<std::uint32_t>(value & 0xFFFFFFFFULL));
+    append_u32(out, static_cast<std::uint32_t>(value >> 32));
+}
+
 std::uint16_t read_u16(const std::string& bytes, std::size_t offset) {
     return static_cast<std::uint16_t>(
         static_cast<unsigned char>(bytes[offset]) |
@@ -44,6 +49,11 @@ std::uint32_t read_u32(const std::string& bytes, std::size_t offset) {
            (static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[offset + 1])) << 8) |
            (static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[offset + 2])) << 16) |
            (static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[offset + 3])) << 24);
+}
+
+std::uint64_t read_u64(const std::string& bytes, std::size_t offset) {
+    return static_cast<std::uint64_t>(read_u32(bytes, offset)) |
+           (static_cast<std::uint64_t>(read_u32(bytes, offset + 4)) << 32);
 }
 
 std::uint32_t crc32(const std::string& data) {
@@ -126,6 +136,103 @@ std::string make_zip(const std::vector<FixtureEntry>& entries,
     return out;
 }
 
+std::string make_zip64(const std::vector<FixtureEntry>& entries,
+                       const std::string& comment = {}, bool zip64_sizes = false) {
+    struct CentralRecord {
+        std::uint32_t offset = 0;
+        std::uint32_t crc = 0;
+        std::uint32_t size = 0;
+        std::string name;
+    };
+
+    std::string out;
+    std::vector<CentralRecord> central;
+    for (const FixtureEntry& entry : entries) {
+        CentralRecord record;
+        record.offset = static_cast<std::uint32_t>(out.size());
+        record.crc = crc32(entry.data);
+        record.size = static_cast<std::uint32_t>(entry.data.size());
+        record.name = entry.name;
+
+        append_u32(out, 0x04034b50);
+        append_u16(out, 45);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u32(out, record.crc);
+        append_u32(out, record.size);
+        append_u32(out, record.size);
+        append_u16(out, static_cast<std::uint16_t>(entry.name.size()));
+        append_u16(out, 0);
+        out += entry.name;
+        out += entry.data;
+        central.push_back(std::move(record));
+    }
+
+    const std::uint32_t central_offset = static_cast<std::uint32_t>(out.size());
+    for (const CentralRecord& record : central) {
+        append_u32(out, 0x02014b50);
+        append_u16(out, 45);
+        append_u16(out, 45);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u32(out, record.crc);
+        if (zip64_sizes) {
+            append_u32(out, 0xFFFFFFFFU);
+            append_u32(out, 0xFFFFFFFFU);
+        } else {
+            append_u32(out, record.size);
+            append_u32(out, record.size);
+        }
+        append_u16(out, static_cast<std::uint16_t>(record.name.size()));
+        append_u16(out, zip64_sizes ? 28 : 12);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u32(out, 0);
+        append_u32(out, 0xFFFFFFFFU);
+        out += record.name;
+        append_u16(out, 0x0001);
+        append_u16(out, zip64_sizes ? 24 : 8);
+        if (zip64_sizes) {
+            append_u64(out, record.size);
+            append_u64(out, record.size);
+        }
+        append_u64(out, record.offset);
+    }
+
+    const std::uint32_t central_size =
+        static_cast<std::uint32_t>(out.size()) - central_offset;
+    const std::uint64_t zip64_offset = out.size();
+    append_u32(out, 0x06064b50);
+    append_u64(out, 44);
+    append_u16(out, 45);
+    append_u16(out, 45);
+    append_u32(out, 0);
+    append_u32(out, 0);
+    append_u64(out, entries.size());
+    append_u64(out, entries.size());
+    append_u64(out, central_size);
+    append_u64(out, central_offset);
+    append_u32(out, 0x07064b50);
+    append_u32(out, 0);
+    append_u64(out, zip64_offset);
+    append_u32(out, 1);
+    append_u32(out, 0x06054b50);
+    append_u16(out, 0);
+    append_u16(out, 0);
+    append_u16(out, 0xFFFF);
+    append_u16(out, 0xFFFF);
+    append_u32(out, 0xFFFFFFFFU);
+    append_u32(out, 0xFFFFFFFFU);
+    append_u16(out, static_cast<std::uint16_t>(comment.size()));
+    out += comment;
+    return out;
+}
+
 std::string read_archive(const std::wstring& path) {
     std::ifstream stream(std::filesystem::path(path), std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(stream),
@@ -154,42 +261,96 @@ ParsedZip parse_zip(const std::string& bytes) {
         return parsed;
     }
 
-    const std::uint16_t count = read_u16(bytes, eocd + 10);
-    const std::uint32_t central_size = read_u32(bytes, eocd + 12);
-    const std::uint32_t central_offset = read_u32(bytes, eocd + 16);
-    if (static_cast<std::uint64_t>(central_offset) + central_size > bytes.size()) {
+    std::uint64_t count = read_u16(bytes, eocd + 10);
+    std::uint64_t central_size = read_u32(bytes, eocd + 12);
+    std::uint64_t central_offset = read_u32(bytes, eocd + 16);
+    if (eocd >= 20 && read_u32(bytes, eocd - 20) == 0x07064b50) {
+        const std::uint64_t zip64_offset = read_u64(bytes, eocd - 12);
+        if (zip64_offset + 56 <= bytes.size() &&
+            read_u32(bytes, static_cast<std::size_t>(zip64_offset)) == 0x06064b50) {
+            count = read_u64(bytes, static_cast<std::size_t>(zip64_offset) + 32);
+            central_size = read_u64(bytes, static_cast<std::size_t>(zip64_offset) + 40);
+            central_offset = read_u64(bytes, static_cast<std::size_t>(zip64_offset) + 48);
+        }
+    }
+    if (central_offset + central_size > bytes.size()) {
         return parsed;
     }
 
-    std::size_t position = central_offset;
-    for (std::uint16_t index = 0; index < count; ++index) {
+    std::size_t position = static_cast<std::size_t>(central_offset);
+    for (std::uint64_t index = 0; index < count; ++index) {
         if (position + 46 > bytes.size() || read_u32(bytes, position) != 0x02014b50) {
             break;
         }
         const std::uint16_t name_size = read_u16(bytes, position + 28);
         const std::uint16_t extra_size = read_u16(bytes, position + 30);
         const std::uint16_t comment_size = read_u16(bytes, position + 32);
-        const std::uint32_t local_offset = read_u32(bytes, position + 42);
-        const std::uint32_t compressed_size = read_u32(bytes, position + 20);
-        if (position + 46 + name_size + extra_size + comment_size > bytes.size() ||
-            local_offset + 30 > bytes.size()) {
+        std::uint64_t local_offset = read_u32(bytes, position + 42);
+        std::uint64_t compressed_size = read_u32(bytes, position + 20);
+        const std::size_t record_size = 46U + name_size + extra_size + comment_size;
+        if (position + record_size > bytes.size()) {
+            break;
+        }
+
+        bool offset_found = local_offset != 0xFFFFFFFFU;
+        bool size_found = compressed_size != 0xFFFFFFFFU;
+        if (!offset_found || !size_found) {
+            std::size_t extra = position + 46 + name_size;
+            const std::size_t extra_end = extra + extra_size;
+            while (extra + 4 <= extra_end) {
+                const std::uint16_t identifier = read_u16(bytes, extra);
+                const std::uint16_t size = read_u16(bytes, extra + 2);
+                if (extra + 4U + size > extra_end) {
+                    break;
+                }
+                if (identifier == 0x0001) {
+                    std::size_t payload = extra + 4;
+                    const std::size_t payload_end = payload + size;
+                    if (read_u32(bytes, position + 24) == 0xFFFFFFFFU) {
+                        payload += 8;
+                    }
+                    if (read_u32(bytes, position + 20) == 0xFFFFFFFFU) {
+                        if (payload + 8 <= payload_end) {
+                            compressed_size = read_u64(bytes, payload);
+                            size_found = true;
+                        }
+                        payload += 8;
+                    }
+                    if (read_u32(bytes, position + 42) == 0xFFFFFFFFU) {
+                        if (payload + 8 <= payload_end) {
+                            local_offset = read_u64(bytes, payload);
+                            offset_found = true;
+                        }
+                    }
+                    break;
+                }
+                extra += 4U + size;
+            }
+        }
+        if (!offset_found || !size_found) {
             break;
         }
 
         const std::string name = bytes.substr(position + 46, name_size);
         parsed.names.push_back(name);
 
-        const std::uint16_t local_name_size = read_u16(bytes, local_offset + 26);
-        const std::uint16_t local_extra_size = read_u16(bytes, local_offset + 28);
-        const std::size_t data_offset =
-            static_cast<std::size_t>(local_offset) + 30 + local_name_size + local_extra_size;
-        if (data_offset + compressed_size <= bytes.size()) {
-            parsed.data.push_back(bytes.substr(data_offset, compressed_size));
-        } else {
+        if (local_offset + 30 > bytes.size()) {
             parsed.data.push_back({});
+        } else {
+            const std::uint16_t local_name_size =
+                read_u16(bytes, static_cast<std::size_t>(local_offset) + 26);
+            const std::uint16_t local_extra_size =
+                read_u16(bytes, static_cast<std::size_t>(local_offset) + 28);
+            const std::size_t data_offset = static_cast<std::size_t>(local_offset) + 30 +
+                                            local_name_size + local_extra_size;
+            if (data_offset + compressed_size <= bytes.size()) {
+                parsed.data.push_back(bytes.substr(data_offset, compressed_size));
+            } else {
+                parsed.data.push_back({});
+            }
         }
 
-        position += 46 + name_size + extra_size + comment_size;
+        position += record_size;
     }
     return parsed;
 }
@@ -316,4 +477,66 @@ UF_TEST(zip_rewrite_leaves_no_temporary_file) {
     UF_REQUIRE(uf::platform::remove_zip_entries(temp.child(L"archive.zip"), { L"a.txt" }) ==
                S_OK);
     UF_CHECK(directory_entries(temp.path()) == 1);
+}
+
+UF_TEST(zip_rewrite_removes_entry_from_zip64_archive) {
+    TempDirectory temp;
+    const std::string original =
+        make_zip64({ { "a.txt", "alpha" }, { "keep.txt", "keep" }, { "sub/b.txt", "beta" } },
+                   "zip64 comment");
+    UF_REQUIRE(temp.write_file(L"archive.zip", original));
+
+    UF_REQUIRE(uf::platform::remove_zip_entries(temp.child(L"archive.zip"), { L"a.txt" }) ==
+               S_OK);
+
+    const std::string rewritten = read_archive(temp.child(L"archive.zip"));
+    const ParsedZip parsed = parse_zip(rewritten);
+    expect_names(parsed, { "keep.txt", "sub/b.txt" });
+    UF_REQUIRE(parsed.data.size() == 2);
+    UF_CHECK(parsed.data[0] == "keep");
+    UF_CHECK(parsed.data[1] == "beta");
+    UF_CHECK(rewritten.substr(rewritten.size() - 13) == "zip64 comment");
+}
+
+UF_TEST(zip_rewrite_handles_zip64_sizes) {
+    TempDirectory temp;
+    const std::string original =
+        make_zip64({ { "a.txt", "alpha" }, { "keep.txt", "keep" } }, {}, true);
+    UF_REQUIRE(temp.write_file(L"archive.zip", original));
+
+    UF_REQUIRE(uf::platform::remove_zip_entries(temp.child(L"archive.zip"), { L"a.txt" }) ==
+               S_OK);
+
+    const ParsedZip parsed = parse_zip(read_archive(temp.child(L"archive.zip")));
+    expect_names(parsed, { "keep.txt" });
+    UF_REQUIRE(parsed.data.size() == 1);
+    UF_CHECK(parsed.data[0] == "keep");
+}
+
+UF_TEST(zip_rewrite_writes_zip64_for_large_entry_count) {
+    TempDirectory temp;
+    std::vector<FixtureEntry> entries;
+    entries.reserve(65537);
+    for (int index = 0; index < 65537; ++index) {
+        entries.push_back({ "entry-" + std::to_string(index) + ".txt", {} });
+    }
+    const std::string original = make_zip64(entries);
+    UF_REQUIRE(temp.write_file(L"archive.zip", original));
+
+    UF_REQUIRE(uf::platform::remove_zip_entries(temp.child(L"archive.zip"),
+                                                { L"entry-0.txt" }) == S_OK);
+
+    const std::string rewritten = read_archive(temp.child(L"archive.zip"));
+    const std::size_t eocd_position = rewritten.size() - 22;
+    UF_CHECK(read_u32(rewritten, eocd_position - 20) == 0x07064b50);
+    UF_CHECK(read_u16(rewritten, eocd_position + 10) == 0xFFFFU);
+    const std::uint64_t zip64_offset = read_u64(rewritten, eocd_position - 12);
+    UF_REQUIRE(zip64_offset + 56 <= rewritten.size());
+    UF_CHECK(read_u32(rewritten, static_cast<std::size_t>(zip64_offset)) == 0x06064b50);
+    UF_CHECK(read_u64(rewritten, static_cast<std::size_t>(zip64_offset) + 32) == 65536);
+
+    const ParsedZip parsed = parse_zip(rewritten);
+    UF_REQUIRE(parsed.names.size() == 65536);
+    UF_CHECK(parsed.names.front() == "entry-1.txt");
+    UF_CHECK(parsed.names.back() == "entry-65536.txt");
 }
