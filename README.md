@@ -201,7 +201,7 @@ or directly:
 .\build\release\bin\unforgettable-tests.exe
 ```
 
-The suite currently has **80 cases** and passes. UI behavior - window chrome, themes, menus, path editing, keyboard navigation, inline rename, batch rename, rename undo and redo, new folder, copy/cut/paste, Recycle Bin, permanent deletion, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, Quick Look previews, tab creation, switching, session restoration and closing, split view, and opening and closing multiple windows - was verified manually on a disposable folder. There is no automated UI test harness yet.
+The suite currently has **80 cases** and passes. GitHub Actions builds and runs it on x64 Debug, x64 Release and a native Windows 11 ARM64 runner, and produces the x64 installer, x64 portable archive and ARM64 portable archive as artifacts. UI behavior - window chrome, themes, menus, path editing, keyboard navigation, inline rename, batch rename, rename undo and redo, new folder, copy/cut/paste, Recycle Bin, permanent deletion, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, Quick Look previews, tab creation, switching, session restoration and closing, split view, multiple windows, and installer installation and uninstallation - was verified manually on a disposable folder. There is no automated UI test harness yet.
 
 ## Scope and limitations
 
@@ -214,7 +214,7 @@ Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of e
 - No custom handling for network shares, cloud placeholders or removable-media events; drives come from Windows, and enumeration reports real errors when a location is unavailable.
 - English-only interface. Windows error codes are mapped to English text rather than the system language.
 - Windows open as independent processes with tabs. Settings are per user and shared between windows; secondary windows never replace the primary session or write the settings file. The app never requests elevation.
-- x64 is built and tested. ARM64 is kept in scope but has not been validated.
+- x64 Debug and Release and ARM64 Release are built and tested on GitHub Actions, including the unit suite on a native Windows 11 ARM64 runner.
 - A very long path is passed to Win32 with the `\\?\` prefix internally; behavior still depends on what the filesystem and Windows components accept.
 
 ## License

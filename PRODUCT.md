@@ -12,7 +12,7 @@ C++23, Win32, Direct2D, DirectWrite, Windows Imaging Component, CMake, Ninja. A 
 
 ## Users
 
-Windows 10 and Windows 11 users who work with files every day and want a faster, quieter, more legible alternative to File Explorer. They value keyboard control, low resource use and a visually calm workspace. The first release targets x64; ARM64 is kept in scope.
+Windows 10 and Windows 11 users who work with files every day and want a faster, quieter, more legible alternative to File Explorer. They value keyboard control, low resource use and a visually calm workspace. The first release targets x64 and ARM64 Windows.
 
 ## Product Purpose
 
