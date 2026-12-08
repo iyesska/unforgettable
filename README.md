@@ -19,6 +19,7 @@ The interface ships in English and Spanish, follows the Windows display language
 ## What works
 
 - **Details view** with Name, Type, Size and Date modified. Sorting by any column, ascending or descending, with an optional "folders before files" rule.
+- **Lazy list thumbnails** for images, videos, PDFs, ebooks, camera raw files and common design formats. The shell renders them on a background thread as rows become visible; the UI thread only uploads finished pixels, and the cache keeps scrolling and revisiting folders fast. Folders and unsupported types keep their icons.
 - **Real, asynchronous filesystem access.** Directory enumeration and sorting run on a worker thread; the UI thread never touches the disk. Large folders stay responsive (5,000 entries load in about 2 ms of core work).
 - **Navigation** with a real history: back, forward, up, breadcrumb segments, and an editable path field that accepts environment variables (`%TEMP%`), quotes, forward slashes and extended-length paths.
 - **Tabs** for keeping several folders open in one window. Each tab owns its history, listing, selection and scroll position, so switching away and back restores exactly where you were. Tabs persist across restarts. Create a tab with `+`, `Ctrl`+`T` or a double-click on empty tab-strip space; close it with the tab button, a middle-click or `Ctrl`+`W`. `Ctrl`+`Shift`+`T` reopens the most recently closed tab.
@@ -145,9 +146,9 @@ Pass `-Sign -CertificateThumbprint <SHA1>` (or set `UNFORGETTABLE_CERT_THUMBPRIN
 | Layer | Responsibility |
 | --- | --- |
 | `src/core` | Path normalization and breadcrumbs, directory enumeration, immutable listings and sort indices, navigation history, settings, value formatting. No UI dependencies. |
-| `src/services` | `DirectoryLoader`: one background worker per tab, coalesced navigation requests, generation tokens and cancellation, asynchronous sorting. |
+| `src/services` | `DirectoryLoader`: one background worker per tab, coalesced navigation requests, generation tokens and cancellation, asynchronous sorting. `ThumbnailLoader`: queued shell thumbnails on one STA thread. `PreviewLoader`: Quick Look decoding. |
 | `src/platform/windows` | Drives, known folders, shell actions, ZIP namespace enumeration and extraction, file clipboard, OLE drag and drop, `IFileOperation` file management, task dialogs, system theme, process metrics, and localized Win32/HRESULT error mapping. |
-| `src/ui` | Direct2D/DirectWrite renderer, theme tokens, icons, custom title bar, tab strip, toolbar, sidebar, status bar, popup menus and the virtualized details view. |
+| `src/ui` | Direct2D/DirectWrite renderer, theme tokens, icons, list thumbnail cache, custom title bar, tab strip, toolbar, sidebar, status bar, popup menus and the virtualized details view. |
 | `src/app` | Window creation, message loop, layout, commands and resource wiring. |
 
 Design decisions worth knowing:
@@ -190,7 +191,7 @@ These are measurements, not budgets. Enumeration and sorting stay off the UI thr
 
 ## Testing
 
-The native test executable covers path normalization, listing construction and sorting, directory enumeration, formatting, file-name validation, drop destination rules, settings round-trips, navigation history, preview classification, ZIP path detection and localization lookup. Run it with:
+The native test executable covers path normalization, listing construction and sorting, directory enumeration, formatting, file-name validation, drop destination rules, settings round-trips, navigation history, preview classification, thumbnail classification, ZIP path detection and localization lookup. Run it with:
 
 ```powershell
 ctest --preset release
@@ -202,7 +203,7 @@ or directly:
 .\build\release\bin\unforgettable-tests.exe
 ```
 
-The suite currently has **89 cases** and passes. GitHub Actions builds and runs it on x64 Debug, x64 Release and a native Windows 11 ARM64 runner, and produces the x64 installer, x64 portable archive and ARM64 portable archive as artifacts. UI behavior - window chrome, themes, menus, path editing, keyboard navigation, inline rename, batch rename, rename undo and redo, new folder, copy/cut/paste, Recycle Bin, permanent deletion, ZIP browsing and both extraction modes, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, Quick Look previews, tab creation, switching, session restoration and closing, split view, multiple windows, OneDrive browsing, the Spanish interface, and installer installation and uninstallation - was verified manually on a disposable folder. There is no automated UI test harness yet.
+The suite currently has **91 cases** and passes. GitHub Actions builds and runs it on x64 Debug, x64 Release and a native Windows 11 ARM64 runner, and produces the x64 installer, x64 portable archive and ARM64 portable archive as artifacts. UI behavior - window chrome, themes, menus, path editing, keyboard navigation, inline rename, batch rename, rename undo and redo, new folder, copy/cut/paste, Recycle Bin, permanent deletion, ZIP browsing and both extraction modes, drag and drop in both directions with Explorer, per-folder column widths, favorites, marquee selection, Quick Look previews, list thumbnails, tab creation, switching, session restoration and closing, split view, multiple windows, OneDrive browsing, the Spanish interface, and installer installation and uninstallation - was verified manually on a disposable folder. There is no automated UI test harness yet.
 
 ## Scope and limitations
 
@@ -211,7 +212,7 @@ Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of e
 - Drag and drop moves or copies files but does not reorder rows, spring-open folders while hovering, or create shortcuts.
 - Tabs do not reorder by dragging and do not expose a tab context menu.
 - Copy, move and delete are delegated to the Windows shell engine, so conflict, elevation and long-operation prompts are the native Windows ones. In-app undo and redo cover renames only; deleted items are restored from the Recycle Bin.
-- No search or indexing. Quick Look previews text and images, but the list uses shell icons rather than thumbnail tiles.
+- No search or indexing. The list shows lazy thumbnails for images, videos, PDFs, ebooks, camera raw files and common design formats, with shell icons for everything else.
 - ZIP archives are browsable, previewable and extractable, but read-only: creating, editing, renaming or deleting entries, dragging files into or out of an archive, and browsing a ZIP inside another ZIP are later phases. Opening an archived file hands it to its default app.
 - Network shares and cloud placeholders go through the same Windows filesystem APIs as local folders: mapped drives appear in the sidebar, UNC paths work in the path bar, and opening a placeholder hydrates it through its provider. Credential and provider prompts are the Windows ones. Arrival and removal of removable media is not watched.
 - English and Spanish are included; other Windows display languages fall back to English. Windows error codes are mapped to stable in-app text rather than `FormatMessage` output.
