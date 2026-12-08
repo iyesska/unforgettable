@@ -403,19 +403,42 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
                 }
             }
 
-            const D2D1_RECT_F icon_rect =
-                D2D1::RectF(columns_[0].rect.left + 3.0f, top + (kRowHeight - 16.0f) * 0.5f,
-                            columns_[0].rect.left + 19.0f, top + (kRowHeight + 16.0f) * 0.5f);
-            ID2D1Bitmap* shell_icon = shell_icons_.Get(renderer, entry.icon_index);
-            if (shell_icon != nullptr) {
-                target->DrawBitmap(shell_icon, icon_rect, 1.0f,
-                                   D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            const float slot_left = columns_[0].rect.left + 3.0f;
+            const D2D1_RECT_F slot_rect =
+                D2D1::RectF(slot_left, top + (kRowHeight - 24.0f) * 0.5f, slot_left + 24.0f,
+                            top + (kRowHeight + 24.0f) * 0.5f);
+            const bool thumbnail_candidate =
+                !entry.is_directory && core::is_thumbnail_candidate(entry.name);
+            ID2D1Bitmap* thumbnail;
+            if (thumbnail_candidate) {
+                const std::wstring full_path = core::join_path(listing_->path, entry.name);
+                thumbnail = thumbnails_.Get(renderer, full_path);
+                if (thumbnail == nullptr && thumbnail_request_ &&
+                    thumbnails_.ShouldRequest(renderer, full_path)) {
+                    thumbnail_request_(full_path);
+                }
             } else {
-                draw_icon(renderer, entry.is_directory ? Icon::Folder : Icon::File, icon_rect,
-                          entry.is_directory ? theme.accent : theme.text_secondary, 1.2f);
+                thumbnail = nullptr;
             }
 
-            const float text_left = columns_[0].rect.left + 27.0f;
+            if (thumbnail != nullptr) {
+                target->DrawBitmap(thumbnail, slot_rect, 1.0f,
+                                   D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            } else {
+                const D2D1_RECT_F icon_rect =
+                    D2D1::RectF(slot_left + 4.0f, top + (kRowHeight - 16.0f) * 0.5f,
+                                slot_left + 20.0f, top + (kRowHeight + 16.0f) * 0.5f);
+                ID2D1Bitmap* shell_icon = shell_icons_.Get(renderer, entry.icon_index);
+                if (shell_icon != nullptr) {
+                    target->DrawBitmap(shell_icon, icon_rect, 1.0f,
+                                       D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                } else {
+                    draw_icon(renderer, entry.is_directory ? Icon::Folder : Icon::File, icon_rect,
+                              entry.is_directory ? theme.accent : theme.text_secondary, 1.2f);
+                }
+            }
+
+            const float text_left = columns_[0].rect.left + 33.0f;
             const float name_right = columns_[0].rect.right - 6.0f;
             const bool renaming = renaming_entry_ && *renaming_entry_ == entry_index;
             if (!renaming) {
@@ -1602,6 +1625,14 @@ void FileListView::SetDropDestination(const std::wstring& destination) {
 
     drop_entry_ = entry;
     drop_background_ = background;
+}
+
+void FileListView::SetThumbnail(const core::ThumbnailImage& image) {
+    thumbnails_.Insert(image);
+}
+
+void FileListView::SetThumbnailRequest(std::function<void(std::wstring)> request) {
+    thumbnail_request_ = std::move(request);
 }
 
 std::shared_ptr<const core::DirectoryListing> FileListView::listing_shared() const noexcept {

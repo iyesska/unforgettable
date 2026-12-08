@@ -27,6 +27,8 @@ add_library(unforgettable_core STATIC
     src/core/filesystem/drop_rules.h
     src/core/filesystem/file_entry.cpp
     src/core/filesystem/file_entry.h
+    src/core/filesystem/thumbnail.cpp
+    src/core/filesystem/thumbnail.h
     src/core/filesystem/file_name.cpp
     src/core/filesystem/file_name.h
     src/core/filesystem/filter.cpp
@@ -75,6 +77,8 @@ add_library(unforgettable_core STATIC
     src/services/directory_watcher.h
     src/services/preview_loader.cpp
     src/services/preview_loader.h
+    src/services/thumbnail_loader.cpp
+    src/services/thumbnail_loader.h
 )
 
 target_include_directories(unforgettable_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -128,6 +132,8 @@ add_executable(unforgettable WIN32
     src/ui/rendering/icons.h
     src/ui/rendering/shell_icons.cpp
     src/ui/rendering/shell_icons.h
+    src/ui/rendering/thumbnail_cache.cpp
+    src/ui/rendering/thumbnail_cache.h
 
     src/ui/theme/theme.cpp
     src/ui/theme/theme.h
@@ -193,6 +199,7 @@ if(UNFORGETTABLE_BUILD_TESTS)
         tests/unit/preview_tests.cpp
         tests/unit/archive_tests.cpp
         tests/unit/localization_tests.cpp
+        tests/unit/thumbnail_tests.cpp
     )
     target_link_libraries(unforgettable_tests PRIVATE unforgettable_core)
     target_compile_definitions(unforgettable_tests PRIVATE UNICODE _UNICODE NOMINMAX)

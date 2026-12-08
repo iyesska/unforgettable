@@ -3,6 +3,7 @@
 #include "core/filesystem/directory_listing.h"
 #include "ui/rendering/renderer.h"
 #include "ui/rendering/shell_icons.h"
+#include "ui/rendering/thumbnail_cache.h"
 #include "ui/theme/theme.h"
 #include "ui/ui_geometry.h"
 
@@ -70,6 +71,9 @@ public:
     void SetLoading(bool loading);
     void SetError(std::wstring message);
     void SetDropDestination(const std::wstring& destination);
+    void SetThumbnail(const core::ThumbnailImage& image);
+    /// Called once per visible candidate whose thumbnail has not been tried yet.
+    void SetThumbnailRequest(std::function<void(std::wstring)> request);
     void Layout(D2D1_RECT_F bounds);
     void Paint(Renderer& renderer, const Theme& theme);
 
@@ -168,6 +172,8 @@ private:
     std::optional<std::uint32_t> focus_entry_;
     std::optional<std::uint32_t> anchor_entry_;
     ShellIconCache shell_icons_;
+    ThumbnailCache thumbnails_;
+    std::function<void(std::wstring)> thumbnail_request_;
     mutable std::vector<const core::FileEntry*> selected_cache_;
     mutable bool cache_dirty_ = true;
 

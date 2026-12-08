@@ -9,6 +9,7 @@
 #include "services/directory_loader.h"
 #include "services/directory_watcher.h"
 #include "services/preview_loader.h"
+#include "services/thumbnail_loader.h"
 #include "ui/components/popup_menu.h"
 #include "ui/components/quick_look.h"
 #include "ui/components/sidebar.h"
@@ -80,6 +81,7 @@ private:
     static constexpr UINT kDirectoryChangedMessage = WM_APP + 2;
     static constexpr UINT kSecondaryDirectoryChangedMessage = WM_APP + 3;
     static constexpr UINT kPreviewReadyMessage = WM_APP + 4;
+    static constexpr UINT kThumbnailMessage = WM_APP + 5;
 
     LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
@@ -238,6 +240,7 @@ private:
     std::wstring current_path_;
     std::unique_ptr<services::DirectoryWatcher> watcher_;
     std::unique_ptr<services::PreviewLoader> preview_loader_;
+    std::unique_ptr<services::ThumbnailLoader> thumbnail_loader_;
     std::uint64_t preview_generation_ = 0;
 
     bool split_visible_ = false;

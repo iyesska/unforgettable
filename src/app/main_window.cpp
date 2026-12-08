@@ -188,6 +188,12 @@ bool is_zip_file(const std::wstring& name) {
 MainWindow::MainWindow() = default;
 
 MainWindow::~MainWindow() {
+    if (thumbnail_loader_) {
+        thumbnail_loader_->Stop();
+    }
+    if (preview_loader_) {
+        preview_loader_->Stop();
+    }
     if (window_ != nullptr && IsWindow(window_) != FALSE) {
         DestroyWindow(window_);
     }
@@ -343,6 +349,7 @@ bool MainWindow::initialize(std::wstring& error) {
     secondary_watcher_ =
         std::make_unique<services::DirectoryWatcher>(window_, kSecondaryDirectoryChangedMessage);
     preview_loader_ = std::make_unique<services::PreviewLoader>(window_, kPreviewReadyMessage);
+    thumbnail_loader_ = std::make_unique<services::ThumbnailLoader>(window_, kThumbnailMessage);
     active_tab_ = 0;
     const std::size_t restored_active =
         std::min(static_cast<std::size_t>(std::max(0, settings_.active_tab)),
@@ -434,6 +441,11 @@ void MainWindow::configure_list_callbacks(ui::FileListView& list, Pane pane) {
         [this, pane](const ui::FileListView::ColumnWidths& widths) {
             remember_folder_view(path_for(pane), widths);
         };
+    list.SetThumbnailRequest([this](std::wstring path) {
+        if (thumbnail_loader_ && !platform::locate_archive(path).valid()) {
+            thumbnail_loader_->Request(std::move(path));
+        }
+    });
     list.SetCallbacks(std::move(list_callbacks));
 }
 
@@ -1144,6 +1156,9 @@ void MainWindow::start_load(bool keep_listing) {
     if (loader == nullptr || tabs_.empty()) {
         return;
     }
+    if (thumbnail_loader_) {
+        thumbnail_loader_->CancelPending();
+    }
     TabState& tab = tabs_[active_tab_];
     tab.path = current_path_;
     if (watcher_) {
@@ -1174,6 +1189,9 @@ void MainWindow::start_load(bool keep_listing) {
 void MainWindow::start_load_secondary(bool keep_listing) {
     if (!secondary_loader_ || secondary_path_.empty()) {
         return;
+    }
+    if (thumbnail_loader_) {
+        thumbnail_loader_->CancelPending();
     }
     if (secondary_watcher_) {
         secondary_watcher_->Watch(platform::locate_archive(secondary_path_).valid()
@@ -3985,6 +4003,23 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         on_directory_result();
         on_secondary_result();
         return 0;
+
+    case kThumbnailMessage: {
+        if (!initialized_ || !thumbnail_loader_) {
+            return 0;
+        }
+        core::ThumbnailImage image;
+        bool changed = false;
+        while (thumbnail_loader_->TryTake(image)) {
+            file_list_.SetThumbnail(image);
+            secondary_list_.SetThumbnail(image);
+            changed = true;
+        }
+        if (changed) {
+            invalidate_all();
+        }
+        return 0;
+    }
 
     case kPreviewReadyMessage: {
         if (!initialized_ || !preview_loader_ || !quick_look_.visible()) {
