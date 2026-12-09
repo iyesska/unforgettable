@@ -61,6 +61,11 @@ constexpr int kCommandThemeDark = 1003;
 constexpr int kCommandToggleHidden = 1010;
 constexpr int kCommandToggleSystem = 1011;
 constexpr int kCommandToggleFoldersFirst = 1012;
+constexpr int kCommandSortName = 1013;
+constexpr int kCommandSortType = 1014;
+constexpr int kCommandSortSize = 1015;
+constexpr int kCommandSortDate = 1016;
+constexpr int kCommandSortDirection = 1017;
 constexpr int kCommandOpenSettingsFolder = 1020;
 constexpr int kCommandOpenReleases = 1021;
 constexpr int kCommandLanguageSystem = 1030;
@@ -4070,6 +4075,16 @@ void MainWindow::show_settings_menu() {
                       Icon::None, settings_.show_system, true, false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     items.push_back({ 0, core::tr(L"SORTING"), L"", Icon::None, false, true, false, true, false });
+    items.push_back({ kCommandSortName, core::tr(L"Sort by name"), L"", Icon::None,
+                      sort_.key == core::SortKey::Name, true, false, false, false });
+    items.push_back({ kCommandSortType, core::tr(L"Sort by type"), L"", Icon::None,
+                      sort_.key == core::SortKey::Type, true, false, false, false });
+    items.push_back({ kCommandSortSize, core::tr(L"Sort by size"), L"", Icon::None,
+                      sort_.key == core::SortKey::Size, true, false, false, false });
+    items.push_back({ kCommandSortDate, core::tr(L"Sort by date modified"), L"", Icon::None,
+                      sort_.key == core::SortKey::DateModified, true, false, false, false });
+    items.push_back({ kCommandSortDirection, core::tr(L"Descending order"), L"", Icon::None,
+                      !sort_.ascending, true, false, false, false });
     items.push_back({ kCommandToggleFoldersFirst, core::tr(L"Folders before files"), L"",
                       Icon::None, sort_.folders_first, true, false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
@@ -4534,6 +4549,26 @@ void MainWindow::handle_command(int command) {
         if (split_visible_) {
             start_load_secondary(true);
         }
+        break;
+    case kCommandSortName:
+    case kCommandSortType:
+    case kCommandSortSize:
+    case kCommandSortDate: {
+        const core::SortKey key =
+            command == kCommandSortName   ? core::SortKey::Name
+            : command == kCommandSortType ? core::SortKey::Type
+            : command == kCommandSortSize ? core::SortKey::Size
+                                          : core::SortKey::DateModified;
+        if (sort_.key != key) {
+            sort_.key = key;
+            sort_.ascending = true;
+            apply_sort_change(focused_pane());
+        }
+        break;
+    }
+    case kCommandSortDirection:
+        sort_.ascending = !sort_.ascending;
+        apply_sort_change(focused_pane());
         break;
     case kCommandToggleFoldersFirst:
         sort_.folders_first = !sort_.folders_first;

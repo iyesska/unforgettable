@@ -82,7 +82,7 @@ The interface ships in English and Spanish, follows the Windows display language
 | `Ctrl`+`Shift`+`S` | Show or hide protected system items |
 | `Alt`+`Enter` | Windows Properties for the selected item |
 
-Double-click opens an item. Column headers sort; clicking the active column reverses the order. A right-click on empty list space opens folder actions. Middle-click a tab to close it, or a folder to open it in a new tab. Drag a column divider to resize the column, double-click one to fit the column to its rows, and drag the split divider to resize the panes.
+Double-click opens an item. Column headers sort; clicking the active column reverses the order. The appearance menu offers the same sort keys, the sort direction and the folders-first rule for keyboard and screen-reader use. A right-click on empty list space opens folder actions. Middle-click a tab to close it, or a folder to open it in a new tab. Drag a column divider to resize the column, double-click one to fit the column to its rows, and drag the split divider to resize the panes.
 
 Drag files with the left mouse button. The default effect is a move inside one volume and a copy across volumes; `Ctrl` forces a copy and `Shift` forces a move. Dropping a folder into itself or a descendant is rejected.
 
