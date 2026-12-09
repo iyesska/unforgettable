@@ -2405,7 +2405,8 @@ void MainWindow::refresh() {
 }
 
 void MainWindow::refresh_pane(Pane pane) {
-    close_quick_look();
+    // Keep an open Quick Look while a watcher refresh rebuilds the listing. If
+    // the previewed item disappeared, the restored selection clears it.
     if (pane == Pane::Secondary) {
         if (split_visible_) {
             start_load_secondary(true);
