@@ -429,7 +429,8 @@ HRESULT ensure_directory(const std::wstring& path) {
 
 HRESULT write_zip_entry(const ZipReader& reader, const ZipReaderEntry& entry,
                         const std::wstring& path, std::wstring& error) {
-    if (entry.size > kMaxNestedExtractBytes) {
+    const bool stored = entry.method == 0 && (entry.flags & 0x0001U) == 0;
+    if (!stored && entry.size > kMaxNestedExtractBytes) {
         error = core::tr(L"This file is too large to extract from the archive.");
         return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
     }
@@ -439,14 +440,6 @@ HRESULT write_zip_entry(const ZipReader& reader, const ZipReaderEntry& entry,
         return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
     }
 
-    std::vector<std::uint8_t> bytes;
-    std::wstring read_error;
-    if (!reader.read_entry(entry, bytes, static_cast<std::size_t>(kMaxNestedExtractBytes),
-                           read_error)) {
-        error = std::move(read_error);
-        return HRESULT_FROM_WIN32(ERROR_READ_FAULT);
-    }
-
     HANDLE file = CreateFileW(extended.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
@@ -454,17 +447,41 @@ HRESULT write_zip_entry(const ZipReader& reader, const ZipReaderEntry& entry,
     }
 
     HRESULT result = S_OK;
-    std::size_t written = 0;
-    while (written < bytes.size()) {
-        const DWORD chunk = static_cast<DWORD>(
-            std::min<std::size_t>(bytes.size() - written, 1024U * 1024U));
-        DWORD count = 0;
-        if (WriteFile(file, bytes.data() + written, chunk, &count, nullptr) == FALSE ||
-            count == 0) {
-            result = HRESULT_FROM_WIN32(GetLastError());
-            break;
+    const auto write_bytes = [&](const std::uint8_t* data, std::size_t size) {
+        std::size_t written = 0;
+        while (written < size) {
+            const DWORD chunk = static_cast<DWORD>(
+                std::min<std::size_t>(size - written, 1024U * 1024U));
+            DWORD count = 0;
+            if (WriteFile(file, data + written, chunk, &count, nullptr) == FALSE ||
+                count == 0) {
+                return false;
+            }
+            written += count;
         }
-        written += count;
+        return true;
+    };
+
+    if (stored) {
+        std::wstring copy_error;
+        if (!reader.stream_stored_entry(entry, write_bytes, copy_error)) {
+            error = std::move(copy_error);
+            result = HRESULT_FROM_WIN32(ERROR_READ_FAULT);
+        }
+    } else {
+        std::vector<std::uint8_t> bytes;
+        std::wstring read_error;
+        if (!reader.read_entry(entry, bytes, static_cast<std::size_t>(kMaxNestedExtractBytes),
+                               read_error)) {
+            error = std::move(read_error);
+            result = HRESULT_FROM_WIN32(ERROR_READ_FAULT);
+        } else if (!bytes.empty() && !write_bytes(bytes.data(), bytes.size())) {
+            const DWORD write_error = GetLastError();
+            error = format_win32_error(write_error == ERROR_SUCCESS ? ERROR_WRITE_FAULT
+                                                                    : write_error);
+            result = HRESULT_FROM_WIN32(write_error == ERROR_SUCCESS ? ERROR_WRITE_FAULT
+                                                                     : write_error);
+        }
     }
     if (SUCCEEDED(result) && entry.modified_ticks != 0) {
         ULARGE_INTEGER ticks{};
@@ -475,7 +492,9 @@ HRESULT write_zip_entry(const ZipReader& reader, const ZipReaderEntry& entry,
     CloseHandle(file);
     if (FAILED(result)) {
         DeleteFileW(extended.c_str());
-        error = format_hresult(result);
+        if (error.empty()) {
+            error = format_hresult(result);
+        }
     }
     return result;
 }

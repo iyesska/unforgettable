@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -53,6 +54,14 @@ public:
 
     bool read_path(std::wstring_view name, std::vector<std::uint8_t>& bytes,
                    std::size_t max_bytes, std::wstring& error) const;
+
+    /// Streams an uncompressed (stored) entry to `sink` in bounded chunks,
+    /// without loading the whole entry into memory. Fails when the entry is
+    /// compressed, encrypted or damaged. `sink` returns false to abort.
+    bool stream_stored_entry(
+        const ZipReaderEntry& entry,
+        const std::function<bool(const std::uint8_t*, std::size_t)>& sink,
+        std::wstring& error) const;
 
     ZipReader(std::shared_ptr<Source> source, std::vector<ZipReaderEntry> entries);
 

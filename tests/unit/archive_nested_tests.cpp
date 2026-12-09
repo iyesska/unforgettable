@@ -286,6 +286,21 @@ UF_TEST(archive_extracts_a_subfolder_contents) {
              INVALID_FILE_ATTRIBUTES);
 }
 
+UF_TEST(archive_extracts_an_empty_stored_entry) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.write_file(L"seed.zip", make_zip({ { "empty.bin", "" } })));
+    TempDirectory output;
+    const std::wstring destination = output.child(L"out");
+    UF_REQUIRE(output.make_directory(L"out"));
+
+    std::wstring error;
+    UF_REQUIRE(extract_nested_archive_items({ temp.child(L"seed.zip") + L"\\empty.bin" },
+                                            destination, error) == S_OK);
+    UF_CHECK(GetFileAttributesW((destination + L"\\empty.bin").c_str()) !=
+             INVALID_FILE_ATTRIBUTES);
+    UF_CHECK(read_file(destination + L"\\empty.bin").empty());
+}
+
 UF_TEST(archive_extract_rejects_existing_items) {
     NestedArchive fixture;
     TempDirectory output;
