@@ -2635,11 +2635,61 @@ void MainWindow::extract_current_archive(Pane pane) {
     if (!location.valid()) {
         return;
     }
-    extract_archive_to_new_folder(location.archive, pane);
+    if (location.internal.empty()) {
+        extract_archive_to_new_folder(location.archive, pane);
+        return;
+    }
+
+    std::wstring base = location.internal;
+    const std::size_t separator = base.find_last_of(L"\\/");
+    if (separator != std::wstring::npos) {
+        base = base.substr(separator + 1);
+    }
+    if (base.size() > 4 &&
+        CompareStringOrdinal(base.c_str() + base.size() - 4, 4, L".zip", 4, TRUE) ==
+            CSTR_EQUAL) {
+        base.resize(base.size() - 4);
+    }
+    if (base.empty()) {
+        base = core::tr(L"Archive");
+    }
+    const std::wstring parent = core::parent_path(location.archive);
+    if (parent.empty()) {
+        return;
+    }
+
+    std::wstring destination_name = base;
+    std::wstring destination = core::join_path(parent, destination_name);
+    int suffix = 2;
+    while (GetFileAttributesW(core::to_extended_path(destination).c_str()) !=
+           INVALID_FILE_ATTRIBUTES) {
+        destination_name = base + L" (" + std::to_wstring(suffix) + L")";
+        destination = core::join_path(parent, destination_name);
+        ++suffix;
+    }
+
+    if (CreateDirectoryW(core::to_extended_path(destination).c_str(), nullptr) == FALSE) {
+        platform::show_operation_error(window_, core::tr(L"The archive could not be extracted."),
+                                       platform::format_win32_error(GetLastError()));
+        return;
+    }
+
+    const UINT_PTR operation_id = next_operation_id_++;
+    std::wstring error;
+    if (!platform::extract_archive(window_, path_for(pane), destination, operation_id, error)) {
+        RemoveDirectoryW(core::to_extended_path(destination).c_str());
+        platform::show_operation_error(window_, core::tr(L"The archive could not be extracted."),
+                                       error);
+        return;
+    }
+
+    active_operations_[operation_id] = core::tr(L"Extracted {}.", { base });
+    show_status_message(core::tr(L"Extracting {}…", { base }));
 }
 
-void MainWindow::extract_archive_to_chosen_folder(const std::wstring& archive, Pane pane) {
-    if (archive.empty()) {
+void MainWindow::extract_archive_to_chosen_folder(const std::wstring& archive,
+                                                  const std::wstring& source, Pane pane) {
+    if (archive.empty() || source.empty()) {
         return;
     }
     std::wstring destination;
@@ -2650,13 +2700,16 @@ void MainWindow::extract_archive_to_chosen_folder(const std::wstring& archive, P
 
     const UINT_PTR operation_id = next_operation_id_++;
     std::wstring error;
-    if (!platform::extract_archive(window_, archive, destination, operation_id, error)) {
+    if (!platform::extract_archive(window_, source, destination, operation_id, error)) {
         platform::show_operation_error(window_, core::tr(L"The archive could not be extracted."),
                                        error);
         return;
     }
 
-    const std::wstring name = core::file_name(archive);
+    std::wstring name = core::file_name(source);
+    if (name.empty()) {
+        name = core::file_name(archive);
+    }
     active_operations_[operation_id] = core::tr(L"Extracted {}.", { name });
     show_status_message(core::tr(L"Extracting {}…", { name }));
     refresh_pane(pane);
@@ -3850,8 +3903,9 @@ void MainWindow::handle_command(int command) {
         break;
     case kCommandContextExtractTo:
         if (context_entries_.size() == 1) {
-            extract_archive_to_chosen_folder(
-                entry_full_path(context_base_path_, *context_entries_.front()), context_pane_);
+            const std::wstring selected =
+                entry_full_path(context_base_path_, *context_entries_.front());
+            extract_archive_to_chosen_folder(selected, selected, context_pane_);
         }
         break;
     case kCommandContextExtractItems:
@@ -3970,7 +4024,8 @@ void MainWindow::handle_command(int command) {
         if (const platform::ArchiveLocation location =
                 platform::locate_archive(path_for(context_pane_));
             location.valid()) {
-            extract_archive_to_chosen_folder(location.archive, context_pane_);
+            extract_archive_to_chosen_folder(location.archive, path_for(context_pane_),
+                                             context_pane_);
         }
         break;
     case kCommandBackgroundOpenTab:

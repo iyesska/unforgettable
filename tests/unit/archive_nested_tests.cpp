@@ -272,6 +272,20 @@ UF_TEST(archive_extracts_nested_archive_contents) {
     UF_CHECK(read_file(destination + L"\\deep\\leaf.txt") == "leaf");
 }
 
+UF_TEST(archive_extracts_a_subfolder_contents) {
+    NestedArchive fixture;
+    TempDirectory output;
+    const std::wstring destination = output.child(L"out");
+    UF_REQUIRE(output.make_directory(L"out"));
+
+    std::wstring error;
+    UF_REQUIRE(extract_nested_archive(fixture.outer + L"\\inner.zip\\deep", destination,
+                                      error) == S_OK);
+    UF_CHECK(read_file(destination + L"\\leaf.txt") == "leaf");
+    UF_CHECK(GetFileAttributesW((destination + L"\\deep").c_str()) ==
+             INVALID_FILE_ATTRIBUTES);
+}
+
 UF_TEST(archive_extract_rejects_existing_items) {
     NestedArchive fixture;
     TempDirectory output;

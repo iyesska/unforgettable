@@ -173,7 +173,8 @@ private:
     void create_shortcut_for_entry(Pane pane, const core::FileEntry& entry);
     void extract_zip_entry(Pane pane, const core::FileEntry& entry);
     void extract_archive_to_new_folder(const std::wstring& archive, Pane pane);
-    void extract_archive_to_chosen_folder(const std::wstring& archive, Pane pane);
+    void extract_archive_to_chosen_folder(const std::wstring& archive,
+                                          const std::wstring& source, Pane pane);
     void extract_archive_selection(Pane pane);
     void extract_archive_selection_to_chosen_folder(Pane pane);
     void extract_current_archive(Pane pane);
