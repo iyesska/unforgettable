@@ -533,6 +533,56 @@ int main(int argc, char** argv) {
         check(contains_name(rows, L"beta.txt"), "beta.txt is exposed as a row");
         check(contains_name(rows, L"Folder"), "Folder is exposed as a row");
 
+        // Quick Look decodes a real text preview on its worker thread and
+        // publishes both the summary and the decoded text to UI Automation.
+        if (native_window != nullptr) {
+            const HWND app_window = reinterpret_cast<HWND>(native_window);
+            ComPtr<IUIAutomationElement> alpha;
+            for (const ComPtr<IUIAutomationElement>& row : rows) {
+                if (same_text(read_string(row.Get(), UIA_NamePropertyId), L"alpha.txt")) {
+                    alpha = row;
+                    break;
+                }
+            }
+            check(select(alpha.Get()), "alpha.txt accepts a selection for Quick Look");
+            PostMessageW(app_window, WM_KEYDOWN, VK_SPACE, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_SPACE, 0);
+            const bool preview_opened = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> preview =
+                        find_by_id(automation.Get(), current.Get(), L"quicklook");
+                    return preview != nullptr &&
+                           same_text(read_string(preview.Get(), UIA_NamePropertyId),
+                                     L"alpha.txt") &&
+                           !read_string(preview.Get(), UIA_HelpTextPropertyId).empty() &&
+                           find_by_id(automation.Get(), preview.Get(), L"quicklook.text") !=
+                               nullptr;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] Quick Look exposes the file summary and its text\n",
+                        preview_opened ? "PASS" : "FAIL");
+            check(preview_opened,
+                  "Quick Look publishes the subtitle and the decoded text preview");
+            PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+            const bool preview_closed = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    return current != nullptr &&
+                           find_by_id(automation.Get(), current.Get(), L"quicklook") == nullptr;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] Escape closes Quick Look\n",
+                        preview_closed ? "PASS" : "FAIL");
+            check(preview_closed, "the preview overlay leaves the tree after Escape");
+        }
+
         {
             std::ofstream watched(std::filesystem::path(folder) / L"gamma.txt",
                                   std::ios::binary);

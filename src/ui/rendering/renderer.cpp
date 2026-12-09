@@ -419,6 +419,25 @@ float Renderer::measure_text(std::wstring_view text, float size, DWRITE_FONT_WEI
     return metrics.widthIncludingTrailingWhitespace;
 }
 
+float Renderer::measure_wrapped_text_height(std::wstring_view text, float max_width,
+                                            float size, DWRITE_FONT_WEIGHT weight) const {
+    if (text.empty() || max_width <= 0.0f) {
+        return 0.0f;
+    }
+    ComPtr<IDWriteTextLayout> layout = create_layout(text, size, weight);
+    if (!layout) {
+        return 0.0f;
+    }
+    layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+    layout->SetMaxWidth(std::max(1.0f, max_width));
+    layout->SetMaxHeight(1.0e7f);
+    DWRITE_TEXT_METRICS metrics{};
+    if (FAILED(layout->GetMetrics(&metrics))) {
+        return 0.0f;
+    }
+    return metrics.height;
+}
+
 ComPtr<IDWriteTextLayout> Renderer::create_layout(std::wstring_view text, float size,
                                                   DWRITE_FONT_WEIGHT weight) const {
     ComPtr<IDWriteTextLayout> layout;

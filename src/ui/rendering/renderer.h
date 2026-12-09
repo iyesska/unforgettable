@@ -72,6 +72,10 @@ public:
 
     [[nodiscard]] float measure_text(std::wstring_view text, float size,
                                      DWRITE_FONT_WEIGHT weight) const;
+    /// Height of wrapped text at the given width, used by scrolling previews.
+    [[nodiscard]] float measure_wrapped_text_height(std::wstring_view text, float max_width,
+                                                    float size,
+                                                    DWRITE_FONT_WEIGHT weight) const;
     [[nodiscard]] Microsoft::WRL::ComPtr<IDWriteTextLayout>
     create_layout(std::wstring_view text, float size, DWRITE_FONT_WEIGHT weight) const;
 

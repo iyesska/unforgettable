@@ -47,6 +47,8 @@ void QuickLook::ShowEntry(const core::FileEntry& entry, std::wstring full_path) 
     detail_.clear();
     text_.clear();
     kind_ = services::PreviewKind::None;
+    text_scroll_ = 0.0f;
+    max_text_scroll_ = 0.0f;
     image_width_ = 0;
     image_height_ = 0;
     width_ = 0;
@@ -70,6 +72,8 @@ void QuickLook::ShowSelection(std::size_t count, std::uint64_t bytes) {
     detail_.clear();
     text_.clear();
     kind_ = services::PreviewKind::None;
+    text_scroll_ = 0.0f;
+    max_text_scroll_ = 0.0f;
     image_width_ = 0;
     image_height_ = 0;
     width_ = 0;
@@ -89,6 +93,8 @@ void QuickLook::SetPreview(services::PreviewResult result) {
     kind_ = result.kind;
     detail_ = result.detail;
     text_ = std::move(result.text);
+    text_scroll_ = 0.0f;
+    max_text_scroll_ = 0.0f;
     image_width_ = result.image_width;
     image_height_ = result.image_height;
     width_ = result.width;
@@ -116,6 +122,8 @@ void QuickLook::Hide() {
     pixels_.clear();
     bitmap_.Reset();
     bitmap_failed_ = false;
+    text_scroll_ = 0.0f;
+    max_text_scroll_ = 0.0f;
     kind_ = services::PreviewKind::None;
 }
 
@@ -129,6 +137,10 @@ const std::wstring& QuickLook::path() const noexcept {
 
 const std::wstring& QuickLook::title() const noexcept {
     return title_;
+}
+
+const std::wstring& QuickLook::subtitle() const noexcept {
+    return subtitle_;
 }
 
 const std::wstring& QuickLook::detail() const noexcept {
@@ -301,11 +313,36 @@ void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
         const D2D1_RECT_F inset =
             D2D1::RectF(card.left + 18.0f, card.top + 16.0f, card.right - 18.0f,
                         card.bottom - 14.0f);
+        const float view_height = rect_height(inset);
+        const float content_height = renderer.measure_wrapped_text_height(
+            text_, rect_width(inset), 11.5f, DWRITE_FONT_WEIGHT_NORMAL);
+        max_text_scroll_ = std::max(0.0f, content_height - view_height);
+        text_scroll_ = std::clamp(text_scroll_, 0.0f, max_text_scroll_);
+
         renderer.push_clip(inset);
-        renderer.draw_text(text_, inset, 11.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text,
-                           DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
-                           true);
+        const float draw_height = std::max(content_height, view_height);
+        renderer.draw_text(
+            text_,
+            D2D1::RectF(inset.left, inset.top - text_scroll_, inset.right,
+                        inset.top - text_scroll_ + draw_height),
+            11.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text, DWRITE_TEXT_ALIGNMENT_LEADING,
+            DWRITE_PARAGRAPH_ALIGNMENT_NEAR, true);
         renderer.pop_clip();
+        if (max_text_scroll_ > 0.0f && content_height > 0.0f) {
+            const float track_top = card.top + 16.0f;
+            const float thumb_height =
+                std::max(28.0f, view_height * view_height / content_height);
+            const float thumb_top =
+                track_top + (view_height - thumb_height) * (text_scroll_ / max_text_scroll_);
+            if (ID2D1SolidColorBrush* thumb = renderer.brush(theme.text_muted)) {
+                target->FillRoundedRectangle(
+                    D2D1::RoundedRect(
+                        D2D1::RectF(card.right - 13.0f, thumb_top, card.right - 9.0f,
+                                    thumb_top + thumb_height),
+                        2.0f, 2.0f),
+                    thumb);
+            }
+        }
         return;
     }
 
@@ -432,6 +469,34 @@ bool QuickLook::OnMouseDown(float x, float y) {
     if (contains(close_rect_, x, y) || !contains(panel_, x, y)) {
         Hide();
     }
+    return true;
+}
+
+bool QuickLook::OnMouseWheel(float x, float y, float delta) {
+    if (!visible_ || !contains(body_, x, y)) {
+        return false;
+    }
+    return ScrollText(-delta / 120.0f);
+}
+
+bool QuickLook::CanScrollText() const noexcept {
+    return visible_ && kind_ == services::PreviewKind::Text && !text_.empty() &&
+           max_text_scroll_ > 0.0f;
+}
+
+bool QuickLook::ScrollText(float notches) {
+    if (!CanScrollText()) {
+        return false;
+    }
+    constexpr float kWheelLine = 18.0f;
+    constexpr float kWheelLines = 3.0f;
+    const float next =
+        std::clamp(text_scroll_ + notches * kWheelLine * kWheelLines, 0.0f,
+                   max_text_scroll_);
+    if (next == text_scroll_) {
+        return false;
+    }
+    text_scroll_ = next;
     return true;
 }
 

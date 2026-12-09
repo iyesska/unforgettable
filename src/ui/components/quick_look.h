@@ -26,6 +26,7 @@ public:
     [[nodiscard]] bool visible() const noexcept;
     [[nodiscard]] const std::wstring& path() const noexcept;
     [[nodiscard]] const std::wstring& title() const noexcept;
+    [[nodiscard]] const std::wstring& subtitle() const noexcept;
     [[nodiscard]] const std::wstring& detail() const noexcept;
     [[nodiscard]] const std::wstring& text() const noexcept;
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
@@ -36,6 +37,11 @@ public:
 
     bool OnMouseMove(float x, float y);
     bool OnMouseDown(float x, float y);
+    /// Scrolls a long text preview. Returns true when the offset changed.
+    bool OnMouseWheel(float x, float y, float delta);
+    [[nodiscard]] bool CanScrollText() const noexcept;
+    /// Moves a long text preview by wheel notches; negative scrolls up.
+    bool ScrollText(float notches);
 
 private:
     [[nodiscard]] ID2D1Bitmap* EnsureBitmap(Renderer& renderer);
@@ -55,6 +61,8 @@ private:
     std::wstring detail_;
     std::wstring text_;
     std::uint64_t summary_bytes_ = 0;
+    float text_scroll_ = 0.0f;
+    float max_text_scroll_ = 0.0f;
 
     services::PreviewKind kind_ = services::PreviewKind::None;
     std::uint32_t image_width_ = 0;

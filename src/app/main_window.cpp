@@ -1006,7 +1006,13 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         AccessibilityNode preview =
             accessibility_item(L"quicklook", quick_look_.title(), UIA_PaneControlTypeId,
                                accessibility_bounds(quick_look_.bounds()));
-        preview.help = quick_look_.detail();
+        preview.help = quick_look_.subtitle();
+        if (!quick_look_.detail().empty()) {
+            if (!preview.help.empty()) {
+                preview.help += L"\n";
+            }
+            preview.help += quick_look_.detail();
+        }
         preview.focusable = true;
         preview.focused = false;
         if (!quick_look_.text().empty()) {
@@ -5588,6 +5594,9 @@ void MainWindow::handle_right_click(float x, float y) {
 
 void MainWindow::handle_mouse_wheel(float x, float y, float delta) {
     if (quick_look_.visible()) {
+        if (quick_look_.OnMouseWheel(x, y, delta)) {
+            invalidate_all();
+        }
         return;
     }
     if (ui::contains(tab_strip_.bounds(), x, y) && tab_strip_.OnMouseWheel(delta)) {
@@ -5698,6 +5707,17 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         }
         if (key == VK_APPS || (key == VK_F10 && modifiers.shift)) {
             close_quick_look();
+            return;
+        }
+        if (!modifiers.ctrl && !modifiers.alt && quick_look_.CanScrollText() &&
+            (key == VK_PRIOR || key == VK_NEXT || key == VK_HOME || key == VK_END)) {
+            const float notches = key == VK_PRIOR   ? -8.0f
+                                  : key == VK_NEXT  ? 8.0f
+                                  : key == VK_HOME  ? -1.0e6f
+                                                    : 1.0e6f;
+            if (quick_look_.ScrollText(notches)) {
+                invalidate_all();
+            }
             return;
         }
     } else if (key == VK_SPACE && !modifiers.ctrl && !modifiers.alt &&
