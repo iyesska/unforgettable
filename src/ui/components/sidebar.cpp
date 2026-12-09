@@ -77,13 +77,21 @@ void Sidebar::FocusItem(std::size_t item_index) {
 }
 
 void Sidebar::FocusFirst() {
-    FocusItem(0);
+    if (items_.empty()) {
+        return;
+    }
+    focus_index_ = 0;
+    scroll_ = 0.0f;
+    RebuildLayout();
 }
 
 void Sidebar::FocusLast() {
-    if (!items_.empty()) {
-        FocusItem(items_.size() - 1);
+    if (items_.empty()) {
+        return;
     }
+    focus_index_ = static_cast<int>(items_.size()) - 1;
+    scroll_ = std::max(0.0f, content_height_ - rect_height(bounds_));
+    RebuildLayout();
 }
 
 bool Sidebar::MoveFocus(int direction) {
