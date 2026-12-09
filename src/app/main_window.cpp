@@ -122,9 +122,14 @@ constexpr int kCommandBackgroundTerminal = 2117;
 constexpr int kCommandHiddenCrumbBase = 2500;
 constexpr int kCommandEditAddress = 2600;
 
-constexpr int kCommandSidebarOpenTab = 2201;
-constexpr int kCommandSidebarFavorite = 2202;
-constexpr int kCommandSidebarUnfavorite = 2203;
+constexpr int kCommandSidebarOpen = 2201;
+constexpr int kCommandSidebarOpenTab = 2202;
+constexpr int kCommandSidebarNewWindow = 2203;
+constexpr int kCommandSidebarFavorite = 2204;
+constexpr int kCommandSidebarUnfavorite = 2205;
+constexpr int kCommandSidebarReveal = 2206;
+constexpr int kCommandSidebarCopyPath = 2207;
+constexpr int kCommandSidebarProperties = 2208;
 
 constexpr int kCommandTabClose = 2301;
 constexpr int kCommandTabCloseOthers = 2302;
@@ -4285,13 +4290,25 @@ void MainWindow::show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F ancho
 
     sidebar_context_path_ = path;
     std::vector<MenuItem> items;
+    items.push_back({ kCommandSidebarOpen, core::tr(L"Open"), L"", Icon::Folder, false, true,
+                      false, false, false });
     items.push_back({ kCommandSidebarOpenTab, core::tr(L"Open in new tab"), L"", Icon::External,
                       false, true, false, false, false });
+    items.push_back({ kCommandSidebarNewWindow, core::tr(L"Open in new window"), L"",
+                      Icon::External, false, true, false, false, false });
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     const bool favorite = is_favorite(path);
     items.push_back({ favorite ? kCommandSidebarUnfavorite : kCommandSidebarFavorite,
                       favorite ? core::tr(L"Remove from favorites")
                                : core::tr(L"Add to favorites"),
                       L"", Icon::Star, false, true, false, false, false });
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ kCommandSidebarReveal, core::tr(L"Show in Explorer"), L"",
+                      Icon::External, false, true, false, false, false });
+    items.push_back({ kCommandSidebarCopyPath, core::tr(L"Copy path"), L"", Icon::Copy, false,
+                      true, false, false, false });
+    items.push_back({ kCommandSidebarProperties, core::tr(L"Properties"), L"Alt+Enter",
+                      Icon::Info, false, true, false, false, false });
     show_popup(std::move(items), anchor, false, tab_title(path), L"");
     invalidate_all();
 }
@@ -5047,14 +5064,37 @@ void MainWindow::handle_command(int command) {
     case kCommandBackgroundUnfavorite:
         remove_favorite(context_base_path_);
         break;
+    case kCommandSidebarOpen:
+        navigate_to(sidebar_context_path_, true);
+        break;
     case kCommandSidebarOpenTab:
         open_in_new_tab(sidebar_context_path_);
+        break;
+    case kCommandSidebarNewWindow:
+        open_new_window(sidebar_context_path_);
         break;
     case kCommandSidebarFavorite:
         add_favorite(sidebar_context_path_);
         break;
     case kCommandSidebarUnfavorite:
         remove_favorite(sidebar_context_path_);
+        break;
+    case kCommandSidebarReveal:
+        if (!sidebar_context_path_.empty() &&
+            !platform::reveal_in_explorer(sidebar_context_path_)) {
+            show_status_message(core::tr(L"Explorer could not open this folder."));
+        }
+        break;
+    case kCommandSidebarCopyPath:
+        if (platform::set_clipboard_text(window_, sidebar_context_path_)) {
+            show_status_message(core::tr(L"Folder path copied."));
+        }
+        break;
+    case kCommandSidebarProperties:
+        if (!sidebar_context_path_.empty() &&
+            !platform::show_properties(window_, sidebar_context_path_)) {
+            show_status_message(core::tr(L"Properties could not be opened."));
+        }
         break;
     case kCommandTabClose:
         close_tab(tab_menu_index_);

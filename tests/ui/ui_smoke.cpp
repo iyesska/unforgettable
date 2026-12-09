@@ -743,18 +743,34 @@ int main(int argc, char** argv) {
         if (sidebar_focused_ready) {
             PostMessageW(app_window, WM_KEYDOWN, VK_APPS, 0);
             PostMessageW(app_window, WM_KEYUP, VK_APPS, 0);
+            ComPtr<IUIAutomationElement> sidebar_menu;
             const bool sidebar_menu_opened = wait_for_app(
                 [&] {
                     ComPtr<IUIAutomationElement> current =
                         find_window(automation.Get(), process.id());
-                    return current != nullptr &&
-                           find_by_id(automation.Get(), current.Get(), L"menu") != nullptr;
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    sidebar_menu = find_by_id(automation.Get(), current.Get(), L"menu");
+                    return sidebar_menu != nullptr;
                 },
                 kActionTimeoutMs, process);
             std::printf("[ %s ] the Menu key opens the sidebar place menu\n",
                         sidebar_menu_opened ? "PASS" : "FAIL");
             check(sidebar_menu_opened, "the Menu key opens a menu for the focused place");
             if (sidebar_menu_opened) {
+                const std::vector<ComPtr<IUIAutomationElement>> place_items =
+                    children(automation.Get(), sidebar_menu.Get());
+                bool place_actions = place_items.size() >= 7;
+                for (const ComPtr<IUIAutomationElement>& item : place_items) {
+                    place_actions = place_actions && item != nullptr &&
+                                    read_bool(item.Get(), UIA_IsEnabledPropertyId) &&
+                                    !read_string(item.Get(), UIA_NamePropertyId).empty();
+                }
+                std::printf("[ %s ] the place menu offers folder actions\n",
+                            place_actions ? "PASS" : "FAIL");
+                check(place_actions,
+                      "a sidebar place exposes its full set of folder actions");
                 PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
                 PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
                 const bool sidebar_menu_closed = wait_for_app(
