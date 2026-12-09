@@ -1,0 +1,577 @@
+// End-to-end smoke test for the window-hosted UI Automation provider.
+//
+// The test launches the real application on a disposable folder, finds the
+// window through the UI Automation client API, checks the exposed tree, selects
+// a file, opens a folder, goes back, opens and uses the settings menu, and
+// closes the window through its exposed close button. It needs an interactive
+// desktop; it is intentionally not part of the core unit suite.
+
+#include <windows.h>
+
+#include <objbase.h>
+#include <oleauto.h>
+#include <uiautomationclient.h>
+#include <wrl/client.h>
+
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+using Microsoft::WRL::ComPtr;
+
+namespace {
+
+constexpr DWORD kStartTimeoutMs = 30000;
+constexpr DWORD kActionTimeoutMs = 15000;
+
+int failures = 0;
+
+void check(bool condition, const char* description) {
+    if (condition) {
+        return;
+    }
+    ++failures;
+    std::printf("  FAIL  %s\n", description);
+}
+
+std::wstring read_string(IUIAutomationElement* element, PROPERTYID property) {
+    VARIANT value;
+    VariantInit(&value);
+    if (element == nullptr || FAILED(element->GetCurrentPropertyValue(property, &value))) {
+        return {};
+    }
+    std::wstring text;
+    if (value.vt == VT_BSTR && value.bstrVal != nullptr) {
+        text = value.bstrVal;
+    }
+    VariantClear(&value);
+    return text;
+}
+
+RECT read_rect(IUIAutomationElement* element) {
+    RECT rect{};
+    VARIANT value;
+    VariantInit(&value);
+    if (element == nullptr || FAILED(element->GetCurrentPropertyValue(
+                                  UIA_BoundingRectanglePropertyId, &value))) {
+        return rect;
+    }
+    if ((value.vt & VT_ARRAY) != 0 && value.parray != nullptr &&
+        value.parray->cDims == 1 && value.parray->rgsabound[0].cElements == 4) {
+        double* data = nullptr;
+        if (SUCCEEDED(SafeArrayAccessData(value.parray, reinterpret_cast<void**>(&data)))) {
+            rect.left = static_cast<LONG>(data[0]);
+            rect.top = static_cast<LONG>(data[1]);
+            rect.right = static_cast<LONG>(data[0] + data[2]);
+            rect.bottom = static_cast<LONG>(data[1] + data[3]);
+            SafeArrayUnaccessData(value.parray);
+        }
+    }
+    VariantClear(&value);
+    return rect;
+}
+
+bool read_bool(IUIAutomationElement* element, PROPERTYID property) {
+    VARIANT value;
+    VariantInit(&value);
+    if (element == nullptr || FAILED(element->GetCurrentPropertyValue(property, &value))) {
+        return false;
+    }
+    const bool result = value.vt == VT_BOOL && value.boolVal != VARIANT_FALSE;
+    VariantClear(&value);
+    return result;
+}
+
+int read_int(IUIAutomationElement* element, PROPERTYID property) {
+    VARIANT value;
+    VariantInit(&value);
+    if (element == nullptr || FAILED(element->GetCurrentPropertyValue(property, &value))) {
+        return 0;
+    }
+    const int result = value.vt == VT_I4 ? value.lVal : 0;
+    VariantClear(&value);
+    return result;
+}
+
+bool same_text(std::wstring_view first, std::wstring_view second) {
+    if (first.empty() || second.empty()) {
+        return first.empty() && second.empty();
+    }
+    return CompareStringOrdinal(first.data(), static_cast<int>(first.size()), second.data(),
+                                static_cast<int>(second.size()), TRUE) == CSTR_EQUAL;
+}
+
+template <typename Predicate>
+bool wait_for(Predicate predicate, DWORD timeout_ms) {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(timeout_ms);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (predicate()) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return predicate();
+}
+
+class Process {
+public:
+    ~Process() {
+        if (process_ != nullptr) {
+            WaitForSingleObject(process_, 0);
+            if (WaitForSingleObject(process_, 0) == WAIT_TIMEOUT) {
+                TerminateProcess(process_, 1);
+            }
+            CloseHandle(process_);
+        }
+        if (thread_ != nullptr) {
+            CloseHandle(thread_);
+        }
+    }
+
+    bool launch(const std::wstring& executable, const std::wstring& arguments) {
+        std::wstring command = L"\"" + executable + L"\" " + arguments;
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION information{};
+        if (CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+                           CREATE_UNICODE_ENVIRONMENT, nullptr, nullptr, &startup,
+                           &information) == FALSE) {
+            std::printf("  CreateProcess failed: %lu\n", GetLastError());
+            return false;
+        }
+        process_ = information.hProcess;
+        thread_ = information.hThread;
+        id_ = information.dwProcessId;
+        return true;
+    }
+
+    [[nodiscard]] DWORD id() const noexcept {
+        return id_;
+    }
+
+    [[nodiscard]] bool exited() {
+        return process_ != nullptr && WaitForSingleObject(process_, 0) == WAIT_OBJECT_0;
+    }
+
+    [[nodiscard]] bool wait_for_exit(DWORD timeout_ms) {
+        return process_ != nullptr && WaitForSingleObject(process_, timeout_ms) == WAIT_OBJECT_0;
+    }
+
+    [[nodiscard]] DWORD exit_code() const {
+        DWORD code = 1;
+        return process_ != nullptr && GetExitCodeProcess(process_, &code) != FALSE ? code : 1;
+    }
+
+private:
+    HANDLE process_ = nullptr;
+    HANDLE thread_ = nullptr;
+    DWORD id_ = 0;
+};
+
+ComPtr<IUIAutomationElement> find_by_id(IUIAutomation* automation, IUIAutomationElement* root,
+                                        const wchar_t* id, TreeScope scope = TreeScope_Descendants) {
+    VARIANT value;
+    VariantInit(&value);
+    value.vt = VT_BSTR;
+    value.bstrVal = SysAllocString(id);
+    if (value.bstrVal == nullptr) {
+        return nullptr;
+    }
+    ComPtr<IUIAutomationCondition> condition;
+    const HRESULT created =
+        automation->CreatePropertyCondition(UIA_AutomationIdPropertyId, value, &condition);
+    VariantClear(&value);
+    if (FAILED(created)) {
+        return nullptr;
+    }
+    ComPtr<IUIAutomationElement> element;
+    if (FAILED(root->FindFirst(scope, condition.Get(), &element))) {
+        return nullptr;
+    }
+    return element;
+}
+
+ComPtr<IUIAutomationElement> find_by_control_type(IUIAutomation* automation,
+                                                  IUIAutomationElement* root,
+                                                  CONTROLTYPEID type, TreeScope scope) {
+    VARIANT value;
+    VariantInit(&value);
+    value.vt = VT_I4;
+    value.lVal = static_cast<LONG>(type);
+    ComPtr<IUIAutomationCondition> condition;
+    const HRESULT created =
+        automation->CreatePropertyCondition(UIA_ControlTypePropertyId, value, &condition);
+    if (FAILED(created)) {
+        return nullptr;
+    }
+    ComPtr<IUIAutomationElement> element;
+    if (FAILED(root->FindFirst(scope, condition.Get(), &element))) {
+        return nullptr;
+    }
+    return element;
+}
+
+std::vector<ComPtr<IUIAutomationElement>> children(IUIAutomation* automation,
+                                                   IUIAutomationElement* root) {
+    std::vector<ComPtr<IUIAutomationElement>> result;
+    ComPtr<IUIAutomationCondition> condition;
+    if (FAILED(automation->CreateTrueCondition(&condition))) {
+        return result;
+    }
+    ComPtr<IUIAutomationElementArray> array;
+    if (FAILED(root->FindAll(TreeScope_Children, condition.Get(), &array)) || array == nullptr) {
+        return result;
+    }
+    int length = 0;
+    if (FAILED(array->get_Length(&length))) {
+        return result;
+    }
+    result.reserve(static_cast<std::size_t>(length));
+    for (int index = 0; index < length; ++index) {
+        ComPtr<IUIAutomationElement> element;
+        if (SUCCEEDED(array->GetElement(index, &element)) && element != nullptr) {
+            result.push_back(std::move(element));
+        }
+    }
+    return result;
+}
+
+bool contains_name(const std::vector<ComPtr<IUIAutomationElement>>& elements,
+                   std::wstring_view name) {
+    for (const ComPtr<IUIAutomationElement>& element : elements) {
+        if (same_text(read_string(element.Get(), UIA_NamePropertyId), name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool invoke(IUIAutomationElement* element) {
+    ComPtr<IUnknown> unknown;
+    ComPtr<IUIAutomationInvokePattern> pattern;
+    if (element == nullptr || FAILED(element->GetCurrentPattern(UIA_InvokePatternId, &unknown)) ||
+        unknown == nullptr || FAILED(unknown.As(&pattern)) || pattern == nullptr) {
+        return false;
+    }
+    return SUCCEEDED(pattern->Invoke());
+}
+
+bool select(IUIAutomationElement* element) {
+    ComPtr<IUnknown> unknown;
+    ComPtr<IUIAutomationSelectionItemPattern> pattern;
+    if (element == nullptr ||
+        FAILED(element->GetCurrentPattern(UIA_SelectionItemPatternId, &unknown)) ||
+        unknown == nullptr || FAILED(unknown.As(&pattern)) || pattern == nullptr) {
+        return false;
+    }
+    return SUCCEEDED(pattern->Select());
+}
+
+bool selected(IUIAutomationElement* element) {
+    return read_bool(element, UIA_SelectionItemIsSelectedPropertyId);
+}
+
+bool interactive_desktop() {
+    USEROBJECTFLAGS flags{};
+    DWORD needed = 0;
+    if (GetUserObjectInformationW(GetProcessWindowStation(), UOI_FLAGS, &flags, sizeof(flags),
+                                  &needed) == FALSE) {
+        return false;
+    }
+    return (flags.dwFlags & WSF_VISIBLE) != 0;
+}
+
+std::wstring temp_folder_path() {
+    std::error_code code;
+    const std::filesystem::path base = std::filesystem::temp_directory_path(code);
+    if (code) {
+        return {};
+    }
+    return (base / (L"unforgettable-ui-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                    std::to_wstring(GetTickCount64())))
+        .wstring();
+}
+
+bool create_fixture(const std::wstring& folder, std::wstring& error) {
+    std::error_code code;
+    std::filesystem::create_directories(folder, code);
+    if (code) {
+        error = L"could not create the fixture folder";
+        return false;
+    }
+    const std::filesystem::path root(folder);
+    std::filesystem::create_directories(root / L"Folder", code);
+    if (code) {
+        error = L"could not create the fixture subfolder";
+        return false;
+    }
+    {
+        std::ofstream file(root / L"alpha.txt", std::ios::binary);
+        file << "alpha\n";
+    }
+    {
+        std::ofstream file(root / L"beta.txt", std::ios::binary);
+        file << "beta\n";
+    }
+    {
+        std::ofstream file(root / L"Folder" / L"inside.txt", std::ios::binary);
+        file << "inside\n";
+    }
+    return true;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    SetConsoleOutputCP(CP_UTF8);
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    std::printf("Unforgettable UI automation smoke test\n\n");
+
+    const std::wstring executable =
+        argc > 1 ? std::filesystem::path(argv[1]).wstring() : std::wstring();
+    if (executable.empty() || GetFileAttributesW(executable.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        std::printf("The Unforgettable executable was not found.\n");
+        return 1;
+    }
+
+    // UI Automation needs a visible window station. Continuous integration
+    // agents often run in a non-interactive session, so skip instead of failing.
+    if (!interactive_desktop()) {
+        std::printf("No interactive desktop is available; skipping the UI smoke test.\n");
+        return 0;
+    }
+
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(com) && com != RPC_E_CHANGED_MODE) {
+        std::printf("COM could not be initialized: 0x%08lX\n", static_cast<unsigned long>(com));
+        return 1;
+    }
+    const bool uninitialize = SUCCEEDED(com);
+
+    const std::wstring folder = temp_folder_path();
+    std::wstring fixture_error;
+    if (folder.empty() || !create_fixture(folder, fixture_error)) {
+        std::printf("Fixture setup failed: %ls\n", fixture_error.c_str());
+        if (uninitialize) {
+            CoUninitialize();
+        }
+        return 1;
+    }
+
+    ComPtr<IUIAutomation> automation;
+    if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&automation))) ||
+        automation == nullptr) {
+        std::printf("The UI Automation client could not be created.\n");
+        std::filesystem::remove_all(folder);
+        if (uninitialize) {
+            CoUninitialize();
+        }
+        return 1;
+    }
+
+    Process process;
+    if (!process.launch(executable, L"--child \"" + folder + L"\"")) {
+        std::filesystem::remove_all(folder);
+        if (uninitialize) {
+            CoUninitialize();
+        }
+        return 1;
+    }
+
+    ComPtr<IUIAutomationElement> window;
+    const bool appeared = wait_for(
+        [&] {
+            if (process.exited()) {
+                return true;
+            }
+            ComPtr<IUIAutomationElement> root;
+            if (FAILED(automation->GetRootElement(&root)) || root == nullptr) {
+                return false;
+            }
+            VARIANT value;
+            VariantInit(&value);
+            value.vt = VT_I4;
+            value.lVal = static_cast<LONG>(process.id());
+            ComPtr<IUIAutomationCondition> condition;
+            if (FAILED(automation->CreatePropertyCondition(UIA_ProcessIdPropertyId, value,
+                                                           &condition))) {
+                return false;
+            }
+            return SUCCEEDED(root->FindFirst(TreeScope_Children, condition.Get(), &window)) &&
+                   window != nullptr;
+        },
+        kStartTimeoutMs);
+    std::printf("[ %s ] window appears\n", appeared && window != nullptr ? "PASS" : "FAIL");
+    check(appeared && window != nullptr, "the application window is visible to UI Automation");
+    if (window == nullptr) {
+        (void)process.wait_for_exit(1000);
+        std::filesystem::remove_all(folder);
+        if (uninitialize) {
+            CoUninitialize();
+        }
+        return 1;
+    }
+
+    const std::wstring title = read_string(window.Get(), UIA_NamePropertyId);
+    std::printf("  title: %ls\n", title.c_str());
+    check(title.find(L"Unforgettable") != std::wstring::npos, "the window title is exposed");
+    const RECT window_rect = read_rect(window.Get());
+    check(window_rect.right > window_rect.left && window_rect.bottom > window_rect.top,
+          "the window has real screen bounds");
+
+    ComPtr<IUIAutomationElement> list = find_by_id(automation.Get(), window.Get(),
+                                                   L"pane.primary.list");
+    std::printf("[ %s ] file list is exposed\n", list != nullptr ? "PASS" : "FAIL");
+    check(list != nullptr, "the primary file list is in the tree");
+    if (list != nullptr) {
+        check(same_text(read_string(list.Get(), UIA_NamePropertyId), folder),
+              "the file list is showing the requested folder");
+        const RECT list_rect = read_rect(list.Get());
+        check(list_rect.right > list_rect.left && list_rect.bottom > list_rect.top,
+              "the file list has real screen bounds");
+
+        std::vector<ComPtr<IUIAutomationElement>> rows = children(automation.Get(), list.Get());
+        std::printf("[ %s ] rows are exposed\n", rows.size() >= 3 ? "PASS" : "FAIL");
+        check(contains_name(rows, L"alpha.txt"), "alpha.txt is exposed as a row");
+        check(contains_name(rows, L"beta.txt"), "beta.txt is exposed as a row");
+        check(contains_name(rows, L"Folder"), "Folder is exposed as a row");
+
+        ComPtr<IUIAutomationElement> beta;
+        for (const ComPtr<IUIAutomationElement>& row : rows) {
+            if (same_text(read_string(row.Get(), UIA_NamePropertyId), L"beta.txt")) {
+                beta = row;
+                break;
+            }
+        }
+        check(select(beta.Get()), "beta.txt accepts a selection request");
+        const bool beta_selected = wait_for([&] { return selected(beta.Get()); }, kActionTimeoutMs);
+        std::printf("[ %s ] selection through UI Automation\n", beta_selected ? "PASS" : "FAIL");
+        check(beta_selected, "beta.txt reports itself as selected");
+
+        ComPtr<IUnknown> selection_unknown;
+        ComPtr<IUIAutomationSelectionPattern> selection_pattern;
+        if (SUCCEEDED(list->GetCurrentPattern(UIA_SelectionPatternId, &selection_unknown)) &&
+            SUCCEEDED(selection_unknown.As(&selection_pattern))) {
+            ComPtr<IUIAutomationElementArray> selection;
+            int selected_count = -1;
+            if (SUCCEEDED(selection_pattern->GetCurrentSelection(&selection)) &&
+                selection != nullptr) {
+                selection->get_Length(&selected_count);
+            }
+            std::printf("[ %s ] selection provider answers\n",
+                        selected_count == 1 ? "PASS" : "FAIL");
+            check(selected_count == 1, "the list reports the selected file");
+        } else {
+            check(false, "the list exposes the selection pattern");
+        }
+    }
+
+    ComPtr<IUIAutomationElement> folder_row;
+    if (list != nullptr) {
+        for (const ComPtr<IUIAutomationElement>& row :
+             children(automation.Get(), list.Get())) {
+            if (same_text(read_string(row.Get(), UIA_NamePropertyId), L"Folder")) {
+                folder_row = row;
+                break;
+            }
+        }
+    }
+    check(invoke(folder_row.Get()), "the Folder row accepts an invoke request");
+    const bool opened = wait_for(
+        [&] {
+            ComPtr<IUIAutomationElement> current =
+                find_by_id(automation.Get(), window.Get(), L"pane.primary.list");
+            if (current == nullptr) {
+                return false;
+            }
+            return same_text(read_string(current.Get(), UIA_NamePropertyId),
+                             folder + L"\\Folder");
+        },
+        kActionTimeoutMs);
+    std::printf("[ %s ] activating a folder navigates\n", opened ? "PASS" : "FAIL");
+    check(opened, "invoking Folder changes the file list to the subfolder");
+
+    ComPtr<IUIAutomationElement> back =
+        find_by_id(automation.Get(), window.Get(), L"toolbar.back");
+    check(invoke(back.Get()), "the back button accepts an invoke request");
+    const bool returned = wait_for(
+        [&] {
+            ComPtr<IUIAutomationElement> current =
+                find_by_id(automation.Get(), window.Get(), L"pane.primary.list");
+            return current != nullptr &&
+                   same_text(read_string(current.Get(), UIA_NamePropertyId), folder);
+        },
+        kActionTimeoutMs);
+    std::printf("[ %s ] the back button returns to the folder\n", returned ? "PASS" : "FAIL");
+    check(returned, "invoking back restores the previous folder");
+
+    ComPtr<IUIAutomationElement> settings =
+        find_by_id(automation.Get(), window.Get(), L"toolbar.settings");
+    check(invoke(settings.Get()), "the settings button accepts an invoke request");
+    ComPtr<IUIAutomationElement> menu;
+    const bool menu_opened = wait_for(
+        [&] {
+            menu = find_by_id(automation.Get(), window.Get(), L"menu", TreeScope_Descendants);
+            return menu != nullptr;
+        },
+        kActionTimeoutMs);
+    std::printf("[ %s ] the settings menu is exposed\n", menu_opened ? "PASS" : "FAIL");
+    check(menu_opened, "invoking settings opens an exposed menu");
+    if (menu != nullptr) {
+        const std::vector<ComPtr<IUIAutomationElement>> menu_children =
+            children(automation.Get(), menu.Get());
+        int menu_items = 0;
+        for (const ComPtr<IUIAutomationElement>& child : menu_children) {
+            if (read_int(child.Get(), UIA_ControlTypePropertyId) == UIA_MenuItemControlTypeId) {
+                ++menu_items;
+            }
+        }
+        std::printf("  menu items: %d\n", menu_items);
+        check(menu_items >= 3, "the menu exposes its items");
+        bool invoked = false;
+        for (const ComPtr<IUIAutomationElement>& child : menu_children) {
+            if (read_int(child.Get(), UIA_ControlTypePropertyId) == UIA_MenuItemControlTypeId) {
+                invoked = invoke(child.Get());
+                break;
+            }
+        }
+        check(invoked, "a menu item accepts an invoke request");
+        const bool menu_closed = wait_for(
+            [&] {
+                return find_by_id(automation.Get(), window.Get(), L"menu",
+                                  TreeScope_Descendants) == nullptr;
+            },
+            kActionTimeoutMs);
+        std::printf("[ %s ] invoking a menu item closes the menu\n",
+                    menu_closed ? "PASS" : "FAIL");
+        check(menu_closed, "the menu disappears after an item runs");
+    }
+
+    ComPtr<IUIAutomationElement> close =
+        find_by_id(automation.Get(), window.Get(), L"title.close");
+    const bool close_invoked = invoke(close.Get());
+    const bool exited = close_invoked && process.wait_for_exit(kActionTimeoutMs);
+    std::printf("[ %s ] the close button ends the process\n", exited ? "PASS" : "FAIL");
+    check(close_invoked, "the close button accepts an invoke request");
+    check(exited, "the application exits after the close button runs");
+    if (exited) {
+        std::printf("  exit code: %lu\n", process.exit_code());
+        check(process.exit_code() == 0, "the application exits cleanly");
+    }
+
+    std::error_code cleanup;
+    std::filesystem::remove_all(folder, cleanup);
+
+    std::printf("\n%s\n", failures == 0 ? "UI smoke test passed." : "UI smoke test failed.");
+    if (uninitialize) {
+        CoUninitialize();
+    }
+    return failures == 0 ? 0 : 1;
+}

@@ -647,6 +647,9 @@ void MainWindow::initialize_accessibility() {
                 accessibility_action(id, action, value);
                 return;
             }
+            if (window_ == nullptr) {
+                return;
+            }
             auto request = std::make_unique<AccessibilityActionRequest>();
             request->id = id;
             request->action = action;
@@ -984,6 +987,12 @@ void MainWindow::notify_accessibility_structure(std::wstring_view id) {
 void MainWindow::notify_accessibility_name(std::wstring_view id) {
     if (accessibility_ != nullptr) {
         accessibility_->NotifyNameChanged(id);
+    }
+}
+
+void MainWindow::invalidate_accessibility() {
+    if (accessibility_ != nullptr) {
+        accessibility_->Invalidate();
     }
 }
 
@@ -1545,9 +1554,6 @@ void MainWindow::layout() {
     if (window_ == nullptr) {
         return;
     }
-    if (accessibility_ != nullptr) {
-        accessibility_->Invalidate();
-    }
     const float width = renderer_.width();
     const float height = renderer_.height();
     if (width <= 1.0f || height <= 1.0f) {
@@ -1604,6 +1610,7 @@ void MainWindow::layout() {
     if (popup_.visible()) {
         popup_.Hide();
     }
+    notify_accessibility_structure(L"root");
 }
 
 void MainWindow::paint_pane_header(Pane pane) {
@@ -1661,7 +1668,6 @@ void MainWindow::paint_pane_header(Pane pane) {
 
 void MainWindow::paint() {
     if (accessibility_ != nullptr) {
-        accessibility_->Invalidate();
         if (popup_.visible() != accessibility_menu_open_) {
             accessibility_menu_open_ = popup_.visible();
             accessibility_->NotifyStructureChanged(L"root");
@@ -4853,6 +4859,8 @@ void MainWindow::handle_mouse_move(float x, float y) {
     changed = tab_strip_.OnMouseMove(x, y) || changed;
     changed = toolbar_.OnMouseMove(x, y) || changed;
     changed = sidebar_.OnMouseMove(x, y) || changed;
+    const float primary_scroll = file_list_.scroll_offset();
+    const float secondary_scroll = secondary_list_.scroll_offset();
     changed = file_list_.OnMouseMove(x, y) || changed;
 
     if (split_visible_) {
@@ -4871,6 +4879,10 @@ void MainWindow::handle_mouse_move(float x, float y) {
         }
     }
 
+    if (file_list_.scroll_offset() != primary_scroll ||
+        secondary_list_.scroll_offset() != secondary_scroll) {
+        invalidate_accessibility();
+    }
     if (changed) {
         invalidate_all();
     }
@@ -5038,20 +5050,24 @@ void MainWindow::handle_mouse_wheel(float x, float y, float delta) {
         return;
     }
     if (ui::contains(tab_strip_.bounds(), x, y) && tab_strip_.OnMouseWheel(delta)) {
+        invalidate_accessibility();
         invalidate_all();
         return;
     }
     if (ui::contains(sidebar_.bounds(), x, y) && sidebar_.OnMouseWheel(delta)) {
+        invalidate_accessibility();
         invalidate_all();
         return;
     }
     if (split_visible_ && ui::contains(secondary_list_.bounds(), x, y)) {
         if (secondary_list_.OnMouseWheel(x, y, delta, current_modifiers())) {
+            invalidate_accessibility();
             invalidate_all();
         }
         return;
     }
     if (file_list_.OnMouseWheel(x, y, delta, current_modifiers())) {
+        invalidate_accessibility();
         invalidate_all();
     }
 }
@@ -5454,6 +5470,10 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         }
         return 0;
     }
+
+    case WM_MOVE:
+        invalidate_accessibility();
+        return 0;
 
     case WM_SIZE:
         if (wparam != SIZE_MINIMIZED) {

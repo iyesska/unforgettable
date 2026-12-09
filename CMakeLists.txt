@@ -233,4 +233,27 @@ if(UNFORGETTABLE_BUILD_TESTS)
 
     add_test(NAME core COMMAND unforgettable_tests)
     set_tests_properties(core PROPERTIES TIMEOUT 120)
+
+    add_executable(unforgettable_ui_tests
+        tests/ui/ui_smoke.cpp
+    )
+    target_link_libraries(unforgettable_ui_tests PRIVATE
+        ole32
+        oleaut32
+        uiautomationcore
+        user32
+    )
+    target_compile_definitions(unforgettable_ui_tests PRIVATE UNICODE _UNICODE NOMINMAX)
+    target_compile_options(unforgettable_ui_tests PRIVATE
+        /W4
+        /permissive-
+        /utf-8
+        /Zc:__cplusplus
+        /EHsc
+    )
+    set_target_properties(unforgettable_ui_tests PROPERTIES
+        OUTPUT_NAME "unforgettable-ui-tests")
+
+    add_test(NAME ui COMMAND unforgettable_ui_tests $<TARGET_FILE:unforgettable>)
+    set_tests_properties(ui PROPERTIES TIMEOUT 240)
 endif()

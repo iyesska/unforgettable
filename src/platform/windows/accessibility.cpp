@@ -11,23 +11,13 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <utility>
 
 using Microsoft::WRL::ComPtr;
 
 namespace uf::platform {
 namespace {
-
-constexpr int kRuntimeIdApp = 0x554E464F; // "UNFO"
-
-std::uint32_t stable_hash(std::wstring_view text) {
-    std::uint32_t hash = 2166136261U;
-    for (const wchar_t character : text) {
-        hash ^= static_cast<std::uint32_t>(character);
-        hash *= 16777619U;
-    }
-    return hash;
-}
 
 bool contains(const RECT& rect, double x, double y) {
     return x >= static_cast<double>(rect.left) && x < static_cast<double>(rect.right) &&
@@ -56,6 +46,8 @@ void set_string(VARIANT& value, std::wstring_view text) {
     value.vt = VT_BSTR;
     value.bstrVal = SysAllocStringLen(text.data(), static_cast<UINT>(text.size()));
 }
+
+using Tree = std::shared_ptr<const AccessibilityNode>;
 
 struct Host;
 
@@ -131,9 +123,15 @@ public:
     HRESULT STDMETHODCALLTYPE get_IsReadOnly(BOOL* value) override;
 
 private:
-    const AccessibilityNode* resolve(std::vector<std::size_t>& path) const;
+    struct Resolved {
+        Tree tree;
+        std::vector<std::size_t> path;
+        const AccessibilityNode* node = nullptr;
+    };
+
+    Resolved resolve() const;
     HRESULT run(AccessibilityAction action, std::wstring value = {}) const;
-    ComPtr<Element> child_at(std::vector<std::size_t> path) const;
+    ComPtr<Element> child_at(const Tree& tree, std::vector<std::size_t> path) const;
     ComPtr<Element> sibling(int direction) const;
     bool is_root() const noexcept {
         return path_.empty();
@@ -146,29 +144,73 @@ private:
 };
 
 struct Host {
-    HWND window = nullptr;
+    std::atomic<HWND> window{ nullptr };
+    DWORD ui_thread_id = 0;
     std::function<AccessibilityNode()> build;
     std::function<void(const std::wstring&, AccessibilityAction, const std::wstring&)> action;
-    AccessibilityNode cached;
-    bool cache_valid = false;
-    Element* root = nullptr;
+    std::atomic<Element*> root{ nullptr };
 
-    const AccessibilityNode& root_node() {
-        if (!cache_valid) {
-            cached = build ? build() : AccessibilityNode{};
-            if (cached.id.empty()) {
-                cached.id = L"root";
-                cached.control_type = UIA_WindowControlTypeId;
-            }
-            cache_valid = true;
+    std::shared_ptr<const AccessibilityNode> snapshot() const {
+        std::lock_guard<std::mutex> lock(mutex);
+        return tree;
+    }
+
+    std::function<AccessibilityNode()> take_build() const {
+        std::lock_guard<std::mutex> lock(mutex);
+        return build;
+    }
+
+    std::function<void(const std::wstring&, AccessibilityAction, const std::wstring&)>
+    take_action() const {
+        std::lock_guard<std::mutex> lock(mutex);
+        return action;
+    }
+
+    void clear_callbacks() {
+        std::lock_guard<std::mutex> lock(mutex);
+        build = nullptr;
+        action = nullptr;
+        window = nullptr;
+        root.store(nullptr);
+    }
+
+    /// Rebuilds the immutable snapshot. Only call this on the UI thread: the tree
+    /// is built from live window state that UI Automation threads must never read.
+    void rebuild() {
+        const std::function<AccessibilityNode()> builder = take_build();
+        if (!builder) {
+            return;
         }
-        return cached;
+        auto next = std::make_shared<AccessibilityNode>(builder());
+        if (next->id.empty()) {
+            next->id = L"root";
+            next->control_type = UIA_WindowControlTypeId;
+        }
+        std::lock_guard<std::mutex> lock(mutex);
+        tree = std::move(next);
     }
 
+    /// Rebuilds the snapshot when called from the UI thread. Reads from UI
+    /// Automation threads only ever see the immutable tree published here.
     void invalidate() {
-        cache_valid = false;
+        if (GetCurrentThreadId() != ui_thread_id) {
+            return;
+        }
+        rebuild();
     }
+
+    mutable std::mutex mutex;
+    Tree tree;
 };
+
+std::uint32_t stable_hash(std::wstring_view text) {
+    std::uint32_t hash = 2166136261U;
+    for (const wchar_t character : text) {
+        hash ^= static_cast<std::uint32_t>(character);
+        hash *= 16777619U;
+    }
+    return hash;
+}
 
 const AccessibilityNode* descend(const AccessibilityNode& root,
                                  const std::vector<std::size_t>& path) {
@@ -210,14 +252,17 @@ ComPtr<Element> make_element(const std::shared_ptr<Host>& host, std::vector<std:
 }
 
 ComPtr<Element> element_for_id(const std::shared_ptr<Host>& host, std::wstring_view id) {
-    const AccessibilityNode& root = host->root_node();
-    if (id.empty() || id == root.id) {
+    const Tree tree = host->snapshot();
+    if (tree == nullptr) {
+        return nullptr;
+    }
+    if (id.empty() || id == tree->id) {
         std::vector<std::size_t> path;
-        return make_element(host, std::move(path), root.id);
+        return make_element(host, std::move(path), tree->id);
     }
     std::vector<std::size_t> search_path;
     std::vector<std::size_t> found_path;
-    const AccessibilityNode* found = find_node(root, id, search_path, &found_path);
+    const AccessibilityNode* found = find_node(*tree, id, search_path, &found_path);
     if (found == nullptr) {
         return nullptr;
     }
@@ -277,41 +322,50 @@ bool pattern_is_available(const AccessibilityNode& node, PATTERNID pattern) {
 
 } // namespace
 
-const AccessibilityNode* Element::resolve(std::vector<std::size_t>& path) const {
-    const AccessibilityNode& root = host_->root_node();
-    if (path_.empty() && id_ == root.id) {
-        path.clear();
-        return &root;
+Element::Resolved Element::resolve() const {
+    Resolved resolved;
+    resolved.tree = host_->snapshot();
+    if (resolved.tree == nullptr) {
+        return resolved;
     }
-    const AccessibilityNode* node = descend(root, path_);
+    if (path_.empty() && id_ == resolved.tree->id) {
+        resolved.node = resolved.tree.get();
+        return resolved;
+    }
+    const AccessibilityNode* node = descend(*resolved.tree, path_);
     if (node != nullptr && node->id == id_) {
-        path = path_;
-        return node;
+        resolved.path = path_;
+        resolved.node = node;
+        return resolved;
     }
     std::vector<std::size_t> search_path;
     std::vector<std::size_t> found_path;
-    const AccessibilityNode* found = find_node(root, id_, search_path, &found_path);
+    const AccessibilityNode* found =
+        find_node(*resolved.tree, id_, search_path, &found_path);
     if (found == nullptr) {
-        return nullptr;
+        return resolved;
     }
-    path = std::move(found_path);
-    return found;
+    resolved.path = std::move(found_path);
+    resolved.node = found;
+    return resolved;
 }
 
 HRESULT Element::run(AccessibilityAction action, std::wstring value) const {
-    std::vector<std::size_t> path;
-    if (resolve(path) == nullptr) {
+    if (resolve().node == nullptr) {
         return UIA_E_ELEMENTNOTAVAILABLE;
     }
-    if (host_->action) {
-        host_->action(id_, action, std::move(value));
+    const auto callback = host_->take_action();
+    if (callback) {
+        callback(id_, action, std::move(value));
     }
     return S_OK;
 }
 
-ComPtr<Element> Element::child_at(std::vector<std::size_t> path) const {
-    const AccessibilityNode& root = host_->root_node();
-    const AccessibilityNode* node = descend(root, path);
+ComPtr<Element> Element::child_at(const Tree& tree, std::vector<std::size_t> path) const {
+    if (tree == nullptr) {
+        return nullptr;
+    }
+    const AccessibilityNode* node = descend(*tree, path);
     if (node == nullptr) {
         return nullptr;
     }
@@ -322,8 +376,12 @@ ComPtr<Element> Element::sibling(int direction) const {
     if (path_.empty()) {
         return nullptr;
     }
+    const Tree tree = host_->snapshot();
+    if (tree == nullptr) {
+        return nullptr;
+    }
     std::vector<std::size_t> parent_path(path_.begin(), path_.end() - 1);
-    const AccessibilityNode* parent = descend(host_->root_node(), parent_path);
+    const AccessibilityNode* parent = descend(*tree, parent_path);
     if (parent == nullptr) {
         return nullptr;
     }
@@ -339,7 +397,7 @@ ComPtr<Element> Element::sibling(int direction) const {
         }
         parent_path.push_back(index + 1);
     }
-    return child_at(std::move(parent_path));
+    return child_at(tree, std::move(parent_path));
 }
 
 HRESULT Element::QueryInterface(REFIID iid, void** object) {
@@ -381,10 +439,11 @@ HRESULT Element::get_HostRawElementProvider(IRawElementProviderSimple** provider
         return E_INVALIDARG;
     }
     *provider = nullptr;
-    if (!is_root() || host_->window == nullptr) {
+    const HWND window = host_->window.load();
+    if (!is_root() || window == nullptr) {
         return S_OK;
     }
-    return UiaHostProviderFromHwnd(host_->window, provider);
+    return UiaHostProviderFromHwnd(window, provider);
 }
 
 HRESULT Element::GetPatternProvider(PATTERNID pattern, IUnknown** provider) {
@@ -392,9 +451,8 @@ HRESULT Element::GetPatternProvider(PATTERNID pattern, IUnknown** provider) {
         return E_INVALIDARG;
     }
     *provider = nullptr;
-    std::vector<std::size_t> path;
-    const AccessibilityNode* node = resolve(path);
-    if (node == nullptr || !pattern_is_available(*node, pattern)) {
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr || !pattern_is_available(*resolved.node, pattern)) {
         return S_OK;
     }
     switch (pattern) {
@@ -422,8 +480,8 @@ HRESULT Element::GetPropertyValue(PROPERTYID property, VARIANT* value) {
         return E_INVALIDARG;
     }
     VariantInit(value);
-    std::vector<std::size_t> path;
-    const AccessibilityNode* node = resolve(path);
+    const Resolved resolved = resolve();
+    const AccessibilityNode* node = resolved.node;
     if (node == nullptr) {
         return S_OK;
     }
@@ -445,7 +503,6 @@ HRESULT Element::GetPropertyValue(PROPERTYID property, VARIANT* value) {
         set_string(*value, L"");
         break;
     case UIA_BoundingRectanglePropertyId: {
-        VariantInit(value);
         value->vt = VT_R8 | VT_ARRAY;
         SAFEARRAY* array = SafeArrayCreateVector(VT_R8, 0, 4);
         if (array != nullptr) {
@@ -478,7 +535,8 @@ HRESULT Element::GetPropertyValue(PROPERTYID property, VARIANT* value) {
         set_bool(*value, true);
         break;
     case UIA_IsOffscreenPropertyId:
-        set_bool(*value, node->offscreen || !intersects(node->bounds, host_->root_node().bounds));
+        set_bool(*value, node->offscreen ||
+                             !intersects(node->bounds, resolved.tree->bounds));
         break;
     case UIA_IsPasswordPropertyId:
         set_bool(*value, false);
@@ -538,26 +596,27 @@ HRESULT Element::Navigate(NavigateDirection direction,
         return E_INVALIDARG;
     }
     *provider = nullptr;
-    std::vector<std::size_t> path;
-    const AccessibilityNode* node = resolve(path);
-    if (node == nullptr) {
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
         return UIA_E_ELEMENTNOTAVAILABLE;
     }
+    const AccessibilityNode* node = resolved.node;
 
     ComPtr<Element> target;
     switch (direction) {
     case NavigateDirection_Parent:
-        if (path_.empty()) {
+        if (resolved.path.empty()) {
             return S_OK;
         }
-        target = child_at(std::vector<std::size_t>(path_.begin(), path_.end() - 1));
+        target = child_at(resolved.tree, std::vector<std::size_t>(
+                                              resolved.path.begin(), resolved.path.end() - 1));
         break;
     case NavigateDirection_FirstChild:
         if (node->children.empty()) {
             return S_OK;
         }
-        target = child_at([&] {
-            std::vector<std::size_t> child_path = path;
+        target = child_at(resolved.tree, [&] {
+            std::vector<std::size_t> child_path = resolved.path;
             child_path.push_back(0);
             return child_path;
         }());
@@ -566,8 +625,8 @@ HRESULT Element::Navigate(NavigateDirection direction,
         if (node->children.empty()) {
             return S_OK;
         }
-        target = child_at([&] {
-            std::vector<std::size_t> child_path = path;
+        target = child_at(resolved.tree, [&] {
+            std::vector<std::size_t> child_path = resolved.path;
             child_path.push_back(node->children.size() - 1);
             return child_path;
         }());
@@ -608,15 +667,16 @@ HRESULT Element::get_BoundingRectangle(UiaRect* rectangle) {
     if (rectangle == nullptr) {
         return E_INVALIDARG;
     }
-    std::vector<std::size_t> path;
-    const AccessibilityNode* node = resolve(path);
-    if (node == nullptr) {
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
         return UIA_E_ELEMENTNOTAVAILABLE;
     }
-    rectangle->left = static_cast<double>(node->bounds.left);
-    rectangle->top = static_cast<double>(node->bounds.top);
-    rectangle->width = static_cast<double>(node->bounds.right - node->bounds.left);
-    rectangle->height = static_cast<double>(node->bounds.bottom - node->bounds.top);
+    rectangle->left = static_cast<double>(resolved.node->bounds.left);
+    rectangle->top = static_cast<double>(resolved.node->bounds.top);
+    rectangle->width =
+        static_cast<double>(resolved.node->bounds.right - resolved.node->bounds.left);
+    rectangle->height =
+        static_cast<double>(resolved.node->bounds.bottom - resolved.node->bounds.top);
     return S_OK;
 }
 
@@ -637,10 +697,11 @@ HRESULT Element::get_FragmentRoot(IRawElementProviderFragmentRoot** root) {
         return E_INVALIDARG;
     }
     *root = nullptr;
-    if (host_->root == nullptr) {
+    Element* provider = host_->root.load();
+    if (provider == nullptr) {
         return S_FALSE;
     }
-    *root = static_cast<IRawElementProviderFragmentRoot*>(host_->root);
+    *root = static_cast<IRawElementProviderFragmentRoot*>(provider);
     (*root)->AddRef();
     return S_OK;
 }
@@ -651,15 +712,18 @@ HRESULT Element::ElementProviderFromPoint(double x, double y,
         return E_INVALIDARG;
     }
     *provider = nullptr;
+    const Tree tree = host_->snapshot();
+    if (tree == nullptr) {
+        return S_OK;
+    }
     std::vector<std::size_t> path;
     std::vector<std::size_t> best;
     int depth = -1;
-    const AccessibilityNode& root = host_->root_node();
-    find_at_point(root, x, y, path, best, depth);
+    find_at_point(*tree, x, y, path, best, depth);
     if (depth < 0) {
         return S_OK;
     }
-    const AccessibilityNode* node = descend(root, best);
+    const AccessibilityNode* node = descend(*tree, best);
     if (node == nullptr) {
         return S_OK;
     }
@@ -672,19 +736,21 @@ HRESULT Element::GetFocus(IRawElementProviderFragment** provider) {
         return E_INVALIDARG;
     }
     *provider = nullptr;
-    std::vector<std::size_t> path;
-    std::vector<std::size_t> found_path;
-    const AccessibilityNode& root = host_->root_node();
-    const AccessibilityNode* node = find_focused(root, path, found_path);
-    if (node == nullptr) {
-        if (is_root()) {
-            *provider = static_cast<IRawElementProviderFragment*>(this);
-            AddRef();
+    const Tree tree = host_->snapshot();
+    if (tree != nullptr) {
+        std::vector<std::size_t> path;
+        std::vector<std::size_t> found_path;
+        const AccessibilityNode* node = find_focused(*tree, path, found_path);
+        if (node != nullptr) {
+            ComPtr<Element> target = make_element(host_, found_path, node->id);
+            return target.CopyTo(provider);
         }
-        return S_OK;
     }
-    ComPtr<Element> target = make_element(host_, found_path, node->id);
-    return target.CopyTo(provider);
+    if (is_root()) {
+        *provider = static_cast<IRawElementProviderFragment*>(this);
+        AddRef();
+    }
+    return S_OK;
 }
 
 HRESULT Element::Invoke() {
@@ -696,20 +762,20 @@ HRESULT Element::GetSelection(SAFEARRAY** selection) {
         return E_INVALIDARG;
     }
     *selection = nullptr;
-    std::vector<std::size_t> path;
-    const AccessibilityNode* node = resolve(path);
-    if (node == nullptr) {
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
         return UIA_E_ELEMENTNOTAVAILABLE;
     }
 
     std::vector<ComPtr<Element>> selected;
-    for (std::size_t index = 0; index < node->children.size(); ++index) {
-        if (!node->children[index].selected) {
+    for (std::size_t index = 0; index < resolved.node->children.size(); ++index) {
+        if (!resolved.node->children[index].selected) {
             continue;
         }
-        std::vector<std::size_t> child_path = path;
+        std::vector<std::size_t> child_path = resolved.path;
         child_path.push_back(index);
-        selected.push_back(make_element(host_, std::move(child_path), node->children[index].id));
+        selected.push_back(
+            make_element(host_, std::move(child_path), resolved.node->children[index].id));
     }
 
     SAFEARRAY* array = SafeArrayCreateVector(VT_UNKNOWN, 0, static_cast<ULONG>(selected.size()));
@@ -727,9 +793,8 @@ HRESULT Element::get_CanSelectMultiple(BOOL* value) {
     if (value == nullptr) {
         return E_INVALIDARG;
     }
-    std::vector<std::size_t> path;
-    const AccessibilityNode* node = resolve(path);
-    *value = node != nullptr && node->multi_select ? TRUE : FALSE;
+    const Resolved resolved = resolve();
+    *value = resolved.node != nullptr && resolved.node->multi_select ? TRUE : FALSE;
     return S_OK;
 }
 
@@ -737,9 +802,8 @@ HRESULT Element::get_IsSelectionRequired(BOOL* value) {
     if (value == nullptr) {
         return E_INVALIDARG;
     }
-    std::vector<std::size_t> path;
-    const AccessibilityNode* node = resolve(path);
-    *value = node != nullptr && node->selection_required ? TRUE : FALSE;
+    const Resolved resolved = resolve();
+    *value = resolved.node != nullptr && resolved.node->selection_required ? TRUE : FALSE;
     return S_OK;
 }
 
@@ -759,9 +823,8 @@ HRESULT Element::get_IsSelected(BOOL* value) {
     if (value == nullptr) {
         return E_INVALIDARG;
     }
-    std::vector<std::size_t> path;
-    const AccessibilityNode* node = resolve(path);
-    *value = node != nullptr && node->selected ? TRUE : FALSE;
+    const Resolved resolved = resolve();
+    *value = resolved.node != nullptr && resolved.node->selected ? TRUE : FALSE;
     return S_OK;
 }
 
@@ -773,8 +836,12 @@ HRESULT Element::get_SelectionContainer(IRawElementProviderSimple** container) {
     if (path_.empty()) {
         return S_OK;
     }
+    const Tree tree = host_->snapshot();
+    if (tree == nullptr) {
+        return S_OK;
+    }
     ComPtr<Element> parent =
-        child_at(std::vector<std::size_t>(path_.begin(), path_.end() - 1));
+        child_at(tree, std::vector<std::size_t>(path_.begin(), path_.end() - 1));
     return parent.CopyTo(container);
 }
 
@@ -790,10 +857,9 @@ HRESULT Element::get_Value(BSTR* value) {
         return E_INVALIDARG;
     }
     *value = nullptr;
-    std::vector<std::size_t> path;
-    const AccessibilityNode* node = resolve(path);
-    if (node != nullptr) {
-        *value = SysAllocString(node->value.c_str());
+    const Resolved resolved = resolve();
+    if (resolved.node != nullptr) {
+        *value = SysAllocString(resolved.node->value.c_str());
     }
     return S_OK;
 }
@@ -802,9 +868,8 @@ HRESULT Element::get_IsReadOnly(BOOL* value) {
     if (value == nullptr) {
         return E_INVALIDARG;
     }
-    std::vector<std::size_t> path;
-    const AccessibilityNode* node = resolve(path);
-    *value = node != nullptr && !node->editable ? TRUE : FALSE;
+    const Resolved resolved = resolve();
+    *value = resolved.node != nullptr && !resolved.node->editable ? TRUE : FALSE;
     return S_OK;
 }
 
@@ -813,16 +878,14 @@ namespace {
 class Provider final : public AccessibilityProvider {
 public:
     explicit Provider(std::shared_ptr<Host> host) : host_(std::move(host)) {
+        host_->rebuild();
         ComPtr<Element> root = make_element(host_, {}, L"root");
-        host_->root = root.Get();
+        host_->root.store(root.Get());
         root_ = std::move(root);
     }
 
     ~Provider() override {
-        host_->root = nullptr;
-        host_->build = nullptr;
-        host_->action = nullptr;
-        host_->window = nullptr;
+        host_->clear_callbacks();
     }
 
     [[nodiscard]] IRawElementProviderSimple* Root() override {
@@ -850,23 +913,32 @@ public:
         if (UiaClientsAreListening() == FALSE) {
             return;
         }
-        const AccessibilityNode& root = host_->root_node();
+        const Tree tree = host_->snapshot();
+        if (tree == nullptr) {
+            return;
+        }
         std::vector<std::size_t> search_path;
         std::vector<std::size_t> found_path;
-        const AccessibilityNode* node = find_node(root, node_id, search_path, &found_path);
+        const AccessibilityNode* node = find_node(*tree, node_id, search_path, &found_path);
         if (node == nullptr) {
             return;
+        }
+
+        // Raising an event can reenter the provider, so copy every id while the
+        // snapshot that describes this selection is still held here.
+        std::vector<std::wstring> selected_ids;
+        for (const AccessibilityNode& child : node->children) {
+            if (child.selected) {
+                selected_ids.push_back(child.id);
+            }
         }
 
         ComPtr<Element> container = element_for_id(host_, node_id);
         if (container != nullptr) {
             UiaRaiseAutomationEvent(container.Get(), UIA_Selection_InvalidatedEventId);
         }
-        for (std::size_t index = 0; index < node->children.size(); ++index) {
-            if (!node->children[index].selected) {
-                continue;
-            }
-            ComPtr<Element> item = element_for_id(host_, node->children[index].id);
+        for (const std::wstring& id : selected_ids) {
+            ComPtr<Element> item = element_for_id(host_, id);
             if (item != nullptr) {
                 UiaRaiseAutomationEvent(item.Get(), UIA_SelectionItem_ElementSelectedEventId);
             }
@@ -912,7 +984,8 @@ std::shared_ptr<AccessibilityProvider> CreateAccessibilityProvider(
     HWND window, std::function<AccessibilityNode()> build_tree,
     std::function<void(const std::wstring&, AccessibilityAction, const std::wstring&)> action) {
     auto host = std::make_shared<Host>();
-    host->window = window;
+    host->window.store(window);
+    host->ui_thread_id = GetCurrentThreadId();
     host->build = std::move(build_tree);
     host->action = std::move(action);
     return std::make_shared<Provider>(std::move(host));

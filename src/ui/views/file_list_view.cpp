@@ -1596,6 +1596,10 @@ std::optional<std::size_t> FileListView::focused_row() const {
     return row;
 }
 
+float FileListView::scroll_offset() const noexcept {
+    return scroll_;
+}
+
 bool FileListView::select_row(std::size_t row, bool add, bool remove) {
     if (!listing_ || row >= visible_entries_.size() || IsRenaming()) {
         return false;

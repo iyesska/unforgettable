@@ -49,8 +49,11 @@ enum class AccessibilityAction {
     SetValue,
 };
 
-/// Owns the UI Automation root provider for one window. The tree is rebuilt on
-/// demand from `build_tree`; call Invalidate whenever the interface changes.
+/// Owns the UI Automation root provider for one window. The tree is built on
+/// the window's UI thread and published as an immutable snapshot, so UI
+/// Automation client threads can query it without touching live UI state.
+/// Call Invalidate and the Notify methods from the UI thread whenever the
+/// interface changes.
 class AccessibilityProvider {
 public:
     virtual ~AccessibilityProvider() = default;

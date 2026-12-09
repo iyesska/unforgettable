@@ -123,6 +123,7 @@ public:
     [[nodiscard]] bool row_selected(std::size_t row) const;
     [[nodiscard]] bool row_focused(std::size_t row) const;
     [[nodiscard]] std::optional<std::size_t> focused_row() const;
+    [[nodiscard]] float scroll_offset() const noexcept;
     bool select_row(std::size_t row, bool add, bool remove);
     void activate_row(std::size_t row);
 
