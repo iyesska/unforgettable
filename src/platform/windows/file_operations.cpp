@@ -564,32 +564,46 @@ FileStamp file_stamp(const std::wstring& path) {
 }
 
 /// Watches the temporary copy while the user edits it and writes each stable
-/// change back into the archive. The loop ends when the temporary file is
-/// removed; the process itself owns the thread.
+/// change back into the archive. The loop ends when the temporary file stays
+/// removed; the process itself owns the thread. Editors that save by replacing
+/// the file are tolerated, and transient write failures are retried.
 void watch_archive_edit(const ArchiveEditRequest& request, const std::wstring& file,
                         const std::wstring& directory, FileStamp baseline) {
+    int missing_polls = 0;
     for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(600));
         const FileStamp current = file_stamp(file);
         if (!current.valid) {
-            break;
+            // An atomic save can briefly remove the file; only stop once it has
+            // been gone long enough that the user must have deleted it.
+            if (++missing_polls >= 50) {
+                break;
+            }
+            continue;
         }
+        missing_polls = 0;
         if (current.size == baseline.size && current.write_ticks == baseline.write_ticks) {
             continue;
         }
 
         std::this_thread::sleep_for(std::chrono::milliseconds(600));
         const FileStamp stable = file_stamp(file);
-        if (!stable.valid) {
-            break;
-        }
-        if (stable.size != current.size || stable.write_ticks != current.write_ticks) {
+        if (!stable.valid || stable.size != current.size ||
+            stable.write_ticks != current.write_ticks) {
             continue;
         }
 
+        HRESULT saved = E_FAIL;
         std::wstring save_error;
-        const HRESULT saved =
-            archive_update_item_content(request.virtual_path, file, save_error);
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            if (attempt > 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            }
+            saved = archive_update_item_content(request.virtual_path, file, save_error);
+            if (SUCCEEDED(saved)) {
+                break;
+            }
+        }
         PostMessageW(request.owner, kArchiveEditSavedMessage,
                      static_cast<WPARAM>(request.edit_id), static_cast<LPARAM>(saved));
         baseline = stable;
