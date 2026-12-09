@@ -35,6 +35,7 @@ struct AppSettings {
     bool search_contents = false;
     bool show_type_column = true;
     bool show_date_column = true;
+    bool show_size_column = true;
     SortSpec sort{};
     std::wstring last_path;
     std::vector<std::wstring> open_tabs;

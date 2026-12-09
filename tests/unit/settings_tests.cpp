@@ -18,6 +18,7 @@ UF_TEST(settings_roundtrip) {
     original.search_contents = true;
     original.show_type_column = false;
     original.show_date_column = true;
+    original.show_size_column = false;
     original.sort.key = SortKey::Size;
     original.sort.ascending = false;
     original.sort.folders_first = false;
@@ -38,6 +39,7 @@ UF_TEST(settings_roundtrip) {
     UF_CHECK(loaded.search_contents);
     UF_CHECK(!loaded.show_type_column);
     UF_CHECK(loaded.show_date_column);
+    UF_CHECK(!loaded.show_size_column);
     UF_CHECK(loaded.sort.key == SortKey::Size);
     UF_CHECK(!loaded.sort.ascending);
     UF_CHECK(!loaded.sort.folders_first);
@@ -96,6 +98,7 @@ UF_TEST(settings_missing_file_returns_defaults) {
     UF_CHECK(!settings.show_hidden);
     UF_CHECK(settings.show_type_column);
     UF_CHECK(settings.show_date_column);
+    UF_CHECK(settings.show_size_column);
     UF_CHECK(settings.sort.key == SortKey::Name);
     UF_CHECK(settings.sort.ascending);
     UF_CHECK(settings.sort.folders_first);

@@ -176,6 +176,7 @@ AppSettings load_settings(const std::wstring& path) {
     settings.search_contents = read_bool(path, L"search_contents", false);
     settings.show_type_column = read_bool(path, L"show_type_column", true);
     settings.show_date_column = read_bool(path, L"show_date_column", true);
+    settings.show_size_column = read_bool(path, L"show_size_column", true);
     settings.sort.ascending = read_bool(path, L"sort_ascending", true);
     settings.sort.folders_first = read_bool(path, L"folders_first", true);
 
@@ -249,6 +250,7 @@ bool save_settings(const std::wstring& path, const AppSettings& settings) {
     write_value(path, L"search_contents", settings.search_contents ? L"1" : L"0");
     write_value(path, L"show_type_column", settings.show_type_column ? L"1" : L"0");
     write_value(path, L"show_date_column", settings.show_date_column ? L"1" : L"0");
+    write_value(path, L"show_size_column", settings.show_size_column ? L"1" : L"0");
     write_value(path, L"sort_key", std::wstring(sort_key_id(settings.sort.key)));
     write_value(path, L"sort_ascending", settings.sort.ascending ? L"1" : L"0");
     write_value(path, L"folders_first", settings.sort.folders_first ? L"1" : L"0");

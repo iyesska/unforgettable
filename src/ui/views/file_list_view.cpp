@@ -271,12 +271,14 @@ void FileListView::ResetColumnWidths() {
     RebuildColumns();
 }
 
-void FileListView::SetColumnVisibility(bool show_type, bool show_date) {
-    if (show_type_column_ == show_type && show_date_column_ == show_date) {
+void FileListView::SetColumnVisibility(bool show_type, bool show_date, bool show_size) {
+    if (show_type_column_ == show_type && show_date_column_ == show_date &&
+        show_size_column_ == show_size) {
         return;
     }
     show_type_column_ = show_type;
     show_date_column_ = show_date;
+    show_size_column_ = show_size;
     RebuildColumns();
 }
 
@@ -342,11 +344,14 @@ void FileListView::RebuildColumns() {
 
     const bool show_type = show_type_column_ && available >= 760.0f;
     const bool show_date = show_date_column_ && available >= 540.0f;
+    const bool show_size = show_size_column_;
 
     float type_width =
         show_type ? (column_widths_[1] > 0.0f ? column_widths_[1] : 140.0f) : 0.0f;
     float size_width =
-        column_widths_[2] > 0.0f ? column_widths_[2] : (available >= 420.0f ? 86.0f : 64.0f);
+        show_size ? (column_widths_[2] > 0.0f ? column_widths_[2]
+                                              : (available >= 420.0f ? 86.0f : 64.0f))
+                  : 0.0f;
     float date_width =
         show_date ? (column_widths_[3] > 0.0f ? column_widths_[3] : 168.0f) : 0.0f;
     float name_width = column_widths_[0] > 0.0f
@@ -362,6 +367,8 @@ void FileListView::RebuildColumns() {
             date_width += extra;
         } else if (show_type) {
             type_width += extra;
+        } else if (show_size) {
+            size_width += extra;
         } else {
             name_width += extra;
         }
@@ -383,7 +390,7 @@ void FileListView::RebuildColumns() {
             type_width -= shrink;
             excess -= shrink;
         }
-        if (excess > 0.0f) {
+        if (excess > 0.0f && show_size) {
             size_width = std::max(minimum_column_width(2), size_width - excess);
         }
     }
@@ -398,7 +405,7 @@ void FileListView::RebuildColumns() {
     x += type_width;
 
     columns_[2].rect = D2D1::RectF(x, bounds_.top, x + size_width, bounds_.top + kListHeaderHeight);
-    columns_[2].visible = true;
+    columns_[2].visible = show_size;
     x += size_width;
 
     columns_[3].rect = D2D1::RectF(x, bounds_.top, x + date_width, bounds_.top + kListHeaderHeight);
@@ -537,14 +544,17 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
                     selected ? theme.selection_text_secondary : theme.text_muted);
             }
 
-            const std::wstring size_text =
-                entry.is_directory ? std::wstring() : core::format_file_size(entry.size);
-            renderer.draw_text(size_text,
-                               D2D1::RectF(columns_[2].rect.left, top, columns_[2].rect.right - 12.0f,
-                                           top + kRowHeight),
-                               11.5f, DWRITE_FONT_WEIGHT_REGULAR,
-                               selected ? theme.selection_text_secondary : theme.text_muted,
-                               DWRITE_TEXT_ALIGNMENT_TRAILING);
+            if (columns_[2].visible) {
+                const std::wstring size_text =
+                    entry.is_directory ? std::wstring() : core::format_file_size(entry.size);
+                renderer.draw_text(
+                    size_text,
+                    D2D1::RectF(columns_[2].rect.left, top, columns_[2].rect.right - 12.0f,
+                                top + kRowHeight),
+                    11.5f, DWRITE_FONT_WEIGHT_REGULAR,
+                    selected ? theme.selection_text_secondary : theme.text_muted,
+                    DWRITE_TEXT_ALIGNMENT_TRAILING);
+            }
 
             if (columns_[3].visible) {
                 renderer.draw_text(core::format_filetime(entry.last_write_ticks),

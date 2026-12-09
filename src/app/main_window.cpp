@@ -128,6 +128,7 @@ constexpr int kCommandHistoryBase = 2800;
 constexpr int kCommandToggleTypeColumn = 2700;
 constexpr int kCommandToggleDateColumn = 2701;
 constexpr int kCommandResetColumnWidths = 2702;
+constexpr int kCommandToggleSizeColumn = 2703;
 
 constexpr int kCommandSidebarOpen = 2201;
 constexpr int kCommandSidebarOpenTab = 2202;
@@ -535,9 +536,11 @@ void MainWindow::initialize_callbacks() {
 
     configure_list_callbacks(file_list_, Pane::Primary);
     configure_list_callbacks(secondary_list_, Pane::Secondary);
-    file_list_.SetColumnVisibility(settings_.show_type_column, settings_.show_date_column);
+    file_list_.SetColumnVisibility(settings_.show_type_column, settings_.show_date_column,
+                                   settings_.show_size_column);
     secondary_list_.SetColumnVisibility(settings_.show_type_column,
-                                        settings_.show_date_column);
+                                        settings_.show_date_column,
+                                        settings_.show_size_column);
 
     ui::PopupMenu::Callbacks popup_callbacks;
     popup_callbacks.command = [this](int command) { handle_command(command); };
@@ -4339,6 +4342,8 @@ void MainWindow::show_settings_menu() {
                       Icon::None, settings_.show_type_column, true, false, false, false });
     items.push_back({ kCommandToggleDateColumn, core::tr(L"Show date column"), L"",
                       Icon::None, settings_.show_date_column, true, false, false, false });
+    items.push_back({ kCommandToggleSizeColumn, core::tr(L"Show size column"), L"",
+                      Icon::None, settings_.show_size_column, true, false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     items.push_back({ 0, core::tr(L"SORTING"), L"", Icon::None, false, true, false, true, false });
     items.push_back({ kCommandSortName, core::tr(L"Sort by name"), L"", Icon::None,
@@ -4838,6 +4843,8 @@ void MainWindow::show_header_menu(Pane pane, D2D1_POINT_2F anchor) {
                       Icon::None, settings_.show_type_column, true, false, false, false });
     items.push_back({ kCommandToggleDateColumn, core::tr(L"Show date column"), L"",
                       Icon::None, settings_.show_date_column, true, false, false, false });
+    items.push_back({ kCommandToggleSizeColumn, core::tr(L"Show size column"), L"",
+                      Icon::None, settings_.show_size_column, true, false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     items.push_back({ kCommandResetColumnWidths, core::tr(L"Reset column widths"), L"",
                       Icon::None, false, true, false, false, false });
@@ -5056,15 +5063,19 @@ void MainWindow::handle_command(int command) {
         }
         break;
     case kCommandToggleTypeColumn:
-    case kCommandToggleDateColumn: {
-        bool& flag = command == kCommandToggleTypeColumn ? settings_.show_type_column
-                                                         : settings_.show_date_column;
+    case kCommandToggleDateColumn:
+    case kCommandToggleSizeColumn: {
+        bool& flag = command == kCommandToggleTypeColumn
+                         ? settings_.show_type_column
+                         : (command == kCommandToggleDateColumn ? settings_.show_date_column
+                                                                : settings_.show_size_column);
         flag = !flag;
         save_settings();
-        file_list_.SetColumnVisibility(settings_.show_type_column,
-                                       settings_.show_date_column);
+        file_list_.SetColumnVisibility(settings_.show_type_column, settings_.show_date_column,
+                                       settings_.show_size_column);
         secondary_list_.SetColumnVisibility(settings_.show_type_column,
-                                            settings_.show_date_column);
+                                            settings_.show_date_column,
+                                            settings_.show_size_column);
         notify_accessibility_structure(L"root");
         invalidate_all();
         break;

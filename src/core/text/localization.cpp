@@ -153,6 +153,7 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     { L"FORWARD HISTORY", L"HISTORIAL DE AVANCE" },
     { L"Show type column", L"Mostrar columna de tipo" },
     { L"Show date column", L"Mostrar columna de fecha" },
+    { L"Show size column", L"Mostrar columna de tama\u00F1o" },
     { L"Reset column widths", L"Restablecer anchos de columna" },
     { L"Open settings folder", L"Abrir carpeta de ajustes" },
     { L"Open releases page", L"Abrir la p\u00E1gina de versiones" },

@@ -1292,6 +1292,7 @@ int main(int argc, char** argv) {
                                    L"Ordenar por fecha de modificaci\u00F3n") &&
                         header_has(L"Show type column", L"Mostrar columna de tipo") &&
                         header_has(L"Show date column", L"Mostrar columna de fecha") &&
+                        header_has(L"Show size column", L"Mostrar columna de tama\u00F1o") &&
                         header_has(L"Reset column widths",
                                    L"Restablecer anchos de columna");
                     std::printf("[ %s ] the header menu offers sort and column actions\n",

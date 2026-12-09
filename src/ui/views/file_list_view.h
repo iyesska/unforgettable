@@ -72,7 +72,7 @@ public:
     void SetColumnWidths(ColumnWidths widths);
     void ResetColumnWidths();
     /// Applies the user's column preferences on top of the responsive widths.
-    void SetColumnVisibility(bool show_type, bool show_date);
+    void SetColumnVisibility(bool show_type, bool show_date, bool show_size);
     /// Rebuilds the localized header labels after a language change.
     void RefreshColumnHeaders();
     [[nodiscard]] std::size_t column_count() const noexcept;
@@ -240,6 +240,7 @@ private:
     ColumnWidths resize_origin_widths_{};
     bool show_type_column_ = true;
     bool show_date_column_ = true;
+    bool show_size_column_ = true;
     float resize_origin_x_ = 0.0f;
     int resizing_column_ = -1;
     int hovered_divider_ = -1;
