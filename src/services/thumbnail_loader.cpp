@@ -152,6 +152,26 @@ core::ThumbnailImage build_thumbnail(const std::wstring& path, std::uint32_t siz
         for (std::size_t index = 3; index < pixels.size(); index += 4) {
             pixels[index] = 255;
         }
+    } else {
+        // While a thumbnail is queued, the shell returns a thin white spinner
+        // on a transparent background. Files Windows cannot render keep that
+        // spinner forever: it is invisible on a light theme and meaningless on
+        // a dark one. Reject it so the row draws its real file icon instead.
+        const std::size_t pixel_count = pixels.size() / 4;
+        std::size_t visible = 0;
+        std::size_t near_white = 0;
+        for (std::size_t index = 0; index < pixels.size(); index += 4) {
+            if (pixels[index + 3] < 16) {
+                continue;
+            }
+            ++visible;
+            if (pixels[index] >= 225 && pixels[index + 1] >= 225 && pixels[index + 2] >= 225) {
+                ++near_white;
+            }
+        }
+        if (visible * 2 < pixel_count && near_white * 10 >= visible * 9) {
+            return {};
+        }
     }
 
     image.width = width;
