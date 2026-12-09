@@ -13,6 +13,7 @@
 #include <uiautomationclient.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cwchar>
@@ -1685,6 +1686,105 @@ int main(int argc, char** argv) {
             std::printf("[ %s ] F6 returns focus to the primary pane\n",
                         primary_back_ready ? "PASS" : "FAIL");
             check(primary_back_ready, "the primary pane receives focus again");
+
+            // The window has one shared sort order, so sorting from one pane
+            // must reorder both and keep the header checkmarks meaningful.
+            const auto list_names = [&](IUIAutomationElement* list_element) {
+                std::vector<std::wstring> names;
+                for (const ComPtr<IUIAutomationElement>& row :
+                     children(automation.Get(), list_element)) {
+                    names.push_back(read_string(row.Get(), UIA_NamePropertyId));
+                }
+                return names;
+            };
+            std::vector<std::wstring> name_order;
+            const bool rows_ready = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> secondary =
+                        find_by_id(automation.Get(), current.Get(), L"pane.secondary.list");
+                    if (secondary == nullptr) {
+                        return false;
+                    }
+                    name_order = list_names(secondary.Get());
+                    return name_order.size() >= 3;
+                },
+                kActionTimeoutMs, process);
+            check(rows_ready, "both split panes list the same folder rows");
+
+            ComPtr<IUIAutomationElement> size_header =
+                find_by_id(automation.Get(), window.Get(), L"pane.primary.column.2");
+            check(size_header != nullptr && invoke(size_header.Get()),
+                  "the Size header accepts a sort request in split view");
+            const bool shared_sort = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> primary =
+                        find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                    ComPtr<IUIAutomationElement> secondary =
+                        find_by_id(automation.Get(), current.Get(), L"pane.secondary.list");
+                    if (primary == nullptr || secondary == nullptr ||
+                        name_order.size() < 3) {
+                        return false;
+                    }
+                    const std::vector<std::wstring> primary_names =
+                        list_names(primary.Get());
+                    const std::vector<std::wstring> secondary_names =
+                        list_names(secondary.Get());
+                    return primary_names == secondary_names &&
+                           secondary_names != name_order;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] sorting one pane reorders both panes\n",
+                        shared_sort ? "PASS" : "FAIL");
+            check(shared_sort, "the shared sort applies to both split panes");
+
+            ComPtr<IUIAutomationElement> name_header =
+                find_by_id(automation.Get(), window.Get(), L"pane.primary.column.0");
+            if (shared_sort && name_header != nullptr) {
+                invoke(name_header.Get());
+                const bool order_restored = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> primary =
+                            find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                        ComPtr<IUIAutomationElement> secondary =
+                            find_by_id(automation.Get(), current.Get(),
+                                       L"pane.secondary.list");
+                        if (primary == nullptr || secondary == nullptr) {
+                            return false;
+                        }
+                        const std::vector<std::wstring> primary_names =
+                            list_names(primary.Get());
+                        const std::vector<std::wstring> secondary_names =
+                            list_names(secondary.Get());
+                        if (primary_names != secondary_names) {
+                            return false;
+                        }
+                        const auto alpha =
+                            std::find(secondary_names.begin(), secondary_names.end(),
+                                      L"alpha.txt");
+                        const auto beta =
+                            std::find(secondary_names.begin(), secondary_names.end(),
+                                      L"beta.txt");
+                        return alpha != secondary_names.end() &&
+                               beta != secondary_names.end() && alpha < beta;
+                    },
+                    kActionTimeoutMs, process);
+                check(order_restored, "the name order is restored for later steps");
+            }
 
             split_button = find_by_id(automation.Get(), window.Get(), L"toolbar.split");
             check(invoke(split_button.Get()),

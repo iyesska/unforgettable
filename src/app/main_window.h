@@ -138,6 +138,9 @@ private:
     void refresh_pane(Pane pane);
     void sort_by(Pane pane, core::SortKey key);
     void apply_sort_change(Pane pane);
+    /// Applies the shared sort to both panes so the header checkmarks and the
+    /// visible row order never disagree in split view.
+    void apply_sort_to_all();
     void apply_filter(Pane pane, std::wstring filter);
     void begin_search();
     void end_search(bool reload);

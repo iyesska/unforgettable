@@ -4161,7 +4161,14 @@ void MainWindow::sort_by(Pane pane, core::SortKey key) {
     const bool same_key = listing != nullptr && listing->sort.key == key;
     sort_.key = key;
     sort_.ascending = same_key ? !listing->sort.ascending : true;
-    apply_sort_change(pane);
+    apply_sort_to_all();
+}
+
+void MainWindow::apply_sort_to_all() {
+    apply_sort_change(Pane::Primary);
+    if (split_visible_) {
+        apply_sort_change(Pane::Secondary);
+    }
 }
 
 void MainWindow::apply_sort_change(Pane pane) {
@@ -5058,20 +5065,17 @@ void MainWindow::handle_command(int command) {
         if (sort_.key != key) {
             sort_.key = key;
             sort_.ascending = true;
-            apply_sort_change(focused_pane());
+            apply_sort_to_all();
         }
         break;
     }
     case kCommandSortDirection:
         sort_.ascending = !sort_.ascending;
-        apply_sort_change(focused_pane());
+        apply_sort_to_all();
         break;
     case kCommandToggleFoldersFirst:
         sort_.folders_first = !sort_.folders_first;
-        apply_sort_change(Pane::Primary);
-        if (split_visible_) {
-            apply_sort_change(Pane::Secondary);
-        }
+        apply_sort_to_all();
         break;
     case kCommandToggleTypeColumn:
     case kCommandToggleDateColumn:
