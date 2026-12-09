@@ -1653,6 +1653,18 @@ std::size_t FileListView::selected_count() const noexcept {
     return selected_.size();
 }
 
+std::vector<std::size_t> FileListView::selected_rows() const {
+    std::vector<std::size_t> rows;
+    rows.reserve(selected_.size());
+    for (std::uint32_t index : selected_) {
+        const std::size_t row = RowFromEntry(index);
+        if (row != kNoRow) {
+            rows.push_back(row);
+        }
+    }
+    return rows;
+}
+
 std::uint64_t FileListView::selected_bytes() const {
     if (!listing_) {
         return 0;

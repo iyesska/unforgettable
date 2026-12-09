@@ -549,15 +549,23 @@ void MainWindow::on_selection_changed(Pane pane) {
     if (accessibility_ != nullptr) {
         const std::wstring list_id =
             pane == Pane::Primary ? L"pane.primary.list" : L"pane.secondary.list";
-        accessibility_->NotifySelectionChanged(list_id);
-        if (focus_ == FocusArea::List && active_pane_ == pane) {
-            const std::optional<std::size_t> row = list_for(pane).focused_row();
-            const core::FileEntry* entry = row ? list_for(pane).row_entry(*row) : nullptr;
-            if (entry != nullptr) {
-                accessibility_->NotifyFocusChanged(
-                    accessibility_entry_id(pane, *row, entry->name));
+        ui::FileListView& list = list_for(pane);
+        std::vector<std::wstring> selected_ids;
+        for (const std::size_t row : list.selected_rows()) {
+            if (const core::FileEntry* entry = list.row_entry(row)) {
+                selected_ids.push_back(accessibility_entry_id(pane, row, entry->name));
             }
         }
+        std::optional<std::wstring> focused_id;
+        if (focus_ == FocusArea::List && active_pane_ == pane) {
+            if (const std::optional<std::size_t> row = list.focused_row()) {
+                if (const core::FileEntry* entry = list.row_entry(*row)) {
+                    focused_id = accessibility_entry_id(pane, *row, entry->name);
+                }
+            }
+        }
+        accessibility_->NotifySelectionChanged(list_id, std::move(selected_ids),
+                                               std::move(focused_id));
     }
     invalidate_all();
 }

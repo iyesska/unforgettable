@@ -524,6 +524,21 @@ int main(int argc, char** argv) {
         } else {
             check(false, "the list exposes the selection pattern");
         }
+
+        ComPtr<IUIAutomationElement> folder_item;
+        for (const ComPtr<IUIAutomationElement>& row : rows) {
+            if (same_text(read_string(row.Get(), UIA_NamePropertyId), L"Folder")) {
+                folder_item = row;
+                break;
+            }
+        }
+        check(select(folder_item.Get()), "Folder accepts a selection request");
+        const bool selection_moved = wait_for_app(
+            [&] { return selected(folder_item.Get()) && !selected(beta.Get()); },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] selecting another row replaces the selection\n",
+                    selection_moved ? "PASS" : "FAIL");
+        check(selection_moved, "the previous row stops reporting itself as selected");
     }
 
     ComPtr<IUIAutomationElement> folder_row;

@@ -12,7 +12,11 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 
@@ -143,6 +147,18 @@ private:
     std::wstring id_;
 };
 
+/// Records the nearest selectable ancestor for every selectable node, so a
+/// dynamic selection can answer IsSelected and GetSelection without a rebuild.
+void index_selection_members(const AccessibilityNode& node,
+                             std::unordered_map<std::wstring, std::wstring>& parents) {
+    for (const AccessibilityNode& child : node.children) {
+        if (child.selectable) {
+            parents.emplace(child.id, node.id);
+        }
+        index_selection_members(child, parents);
+    }
+}
+
 struct Host {
     std::atomic<HWND> window{ nullptr };
     DWORD ui_thread_id = 0;
@@ -186,8 +202,11 @@ struct Host {
             next->id = L"root";
             next->control_type = UIA_WindowControlTypeId;
         }
+        std::unordered_map<std::wstring, std::wstring> parents;
+        index_selection_members(*next, parents);
         std::lock_guard<std::mutex> lock(mutex);
         tree = std::move(next);
+        selection_parents = std::move(parents);
     }
 
     /// Rebuilds the snapshot when called from the UI thread. Reads from UI
@@ -199,8 +218,70 @@ struct Host {
         rebuild();
     }
 
+    /// Replaces the selection of one container without rebuilding the tree.
+    /// Selected rows keep being described by the existing immutable snapshot.
+    void set_selection(const std::wstring& container, std::vector<std::wstring> ids) {
+        std::unordered_set<std::wstring> selected;
+        selected.reserve(ids.size());
+        for (std::wstring& id : ids) {
+            selected.insert(std::move(id));
+        }
+        auto next =
+            std::make_shared<const std::unordered_set<std::wstring>>(std::move(selected));
+        std::lock_guard<std::mutex> lock(mutex);
+        selections[container] = std::move(next);
+    }
+
+    std::shared_ptr<const std::unordered_set<std::wstring>> selection_for(
+        const std::wstring& container) const {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto found = selections.find(container);
+        return found != selections.end() ? found->second : nullptr;
+    }
+
+    bool is_selected(const std::wstring& id, bool fallback) const {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto member = selection_parents.find(id);
+        if (member == selection_parents.end()) {
+            return fallback;
+        }
+        const auto container = selections.find(member->second);
+        if (container == selections.end()) {
+            return fallback;
+        }
+        return container->second->contains(id);
+    }
+
+    void set_focused(std::wstring id) {
+        std::lock_guard<std::mutex> lock(mutex);
+        focused_id = std::move(id);
+        has_focus_override = true;
+    }
+
+    bool focus_override(std::wstring& id) const {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!has_focus_override) {
+            return false;
+        }
+        id = focused_id;
+        return true;
+    }
+
+    bool is_focused(const std::wstring& id, bool fallback) const {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!has_focus_override) {
+            return fallback;
+        }
+        return focused_id == id;
+    }
+
     mutable std::mutex mutex;
     Tree tree;
+    std::unordered_map<std::wstring, std::wstring> selection_parents;
+    std::unordered_map<std::wstring, std::shared_ptr<const std::unordered_set<std::wstring>>>
+        selections;
+    std::wstring focused_id;
+    bool has_focus_override = false;
 };
 
 std::uint32_t stable_hash(std::wstring_view text) {
@@ -526,7 +607,7 @@ HRESULT Element::GetPropertyValue(PROPERTYID property, VARIANT* value) {
         set_bool(*value, node->focusable);
         break;
     case UIA_HasKeyboardFocusPropertyId:
-        set_bool(*value, node->focused);
+        set_bool(*value, host_->is_focused(node->id, node->focused));
         break;
     case UIA_IsControlElementPropertyId:
         set_bool(*value, true);
@@ -582,7 +663,7 @@ HRESULT Element::GetPropertyValue(PROPERTYID property, VARIANT* value) {
         set_bool(*value, node->selection_required);
         break;
     case UIA_SelectionItemIsSelectedPropertyId:
-        set_bool(*value, node->selected);
+        set_bool(*value, host_->is_selected(node->id, node->selected));
         break;
     default:
         break;
@@ -736,6 +817,16 @@ HRESULT Element::GetFocus(IRawElementProviderFragment** provider) {
         return E_INVALIDARG;
     }
     *provider = nullptr;
+    std::wstring focused;
+    if (host_->focus_override(focused)) {
+        if (focused.empty()) {
+            return S_OK;
+        }
+        ComPtr<Element> target = element_for_id(host_, focused);
+        if (target != nullptr) {
+            return target.CopyTo(provider);
+        }
+    }
     const Tree tree = host_->snapshot();
     if (tree != nullptr) {
         std::vector<std::size_t> path;
@@ -768,14 +859,17 @@ HRESULT Element::GetSelection(SAFEARRAY** selection) {
     }
 
     std::vector<ComPtr<Element>> selected;
+    const auto live_selection = host_->selection_for(id_);
     for (std::size_t index = 0; index < resolved.node->children.size(); ++index) {
-        if (!resolved.node->children[index].selected) {
+        const AccessibilityNode& child = resolved.node->children[index];
+        const bool is_selected =
+            live_selection != nullptr ? live_selection->contains(child.id) : child.selected;
+        if (!is_selected) {
             continue;
         }
         std::vector<std::size_t> child_path = resolved.path;
         child_path.push_back(index);
-        selected.push_back(
-            make_element(host_, std::move(child_path), resolved.node->children[index].id));
+        selected.push_back(make_element(host_, std::move(child_path), child.id));
     }
 
     SAFEARRAY* array = SafeArrayCreateVector(VT_UNKNOWN, 0, static_cast<ULONG>(selected.size()));
@@ -824,7 +918,9 @@ HRESULT Element::get_IsSelected(BOOL* value) {
         return E_INVALIDARG;
     }
     const Resolved resolved = resolve();
-    *value = resolved.node != nullptr && resolved.node->selected ? TRUE : FALSE;
+    *value = resolved.node != nullptr && host_->is_selected(id_, resolved.node->selected)
+                 ? TRUE
+                 : FALSE;
     return S_OK;
 }
 
@@ -945,8 +1041,36 @@ public:
         }
     }
 
+    void NotifySelectionChanged(std::wstring_view node_id,
+                                std::vector<std::wstring> selected_ids,
+                                std::optional<std::wstring> focused_id) override {
+        host_->set_selection(std::wstring(node_id), selected_ids);
+        if (focused_id) {
+            host_->set_focused(*focused_id);
+        }
+        if (UiaClientsAreListening() == FALSE) {
+            return;
+        }
+        ComPtr<Element> container = element_for_id(host_, node_id);
+        if (container != nullptr) {
+            UiaRaiseAutomationEvent(container.Get(), UIA_Selection_InvalidatedEventId);
+        }
+        for (const std::wstring& id : selected_ids) {
+            ComPtr<Element> item = element_for_id(host_, id);
+            if (item != nullptr) {
+                UiaRaiseAutomationEvent(item.Get(), UIA_SelectionItem_ElementSelectedEventId);
+            }
+        }
+        if (focused_id) {
+            ComPtr<Element> item = element_for_id(host_, *focused_id);
+            if (item != nullptr) {
+                UiaRaiseAutomationEvent(item.Get(), UIA_AutomationFocusChangedEventId);
+            }
+        }
+    }
+
     void NotifyFocusChanged(std::wstring_view node_id) override {
-        host_->invalidate();
+        host_->set_focused(std::wstring(node_id));
         if (UiaClientsAreListening() == FALSE) {
             return;
         }

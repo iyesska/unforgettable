@@ -108,6 +108,7 @@ public:
 
     void ClearSelection();
     [[nodiscard]] std::size_t selected_count() const noexcept;
+    [[nodiscard]] std::vector<std::size_t> selected_rows() const;
     [[nodiscard]] std::uint64_t selected_bytes() const;
     [[nodiscard]] std::vector<const core::FileEntry*> selected_entries() const;
     [[nodiscard]] const core::DirectoryListing* listing() const noexcept;

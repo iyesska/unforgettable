@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -63,6 +64,11 @@ public:
 
     virtual void NotifyStructureChanged(std::wstring_view node_id) = 0;
     virtual void NotifySelectionChanged(std::wstring_view node_id) = 0;
+    /// Updates a selection container without rebuilding the whole tree. Use it
+    /// for long lists, where rebuilding on every keystroke would copy every row.
+    virtual void NotifySelectionChanged(std::wstring_view node_id,
+                                        std::vector<std::wstring> selected_ids,
+                                        std::optional<std::wstring> focused_id) = 0;
     virtual void NotifyFocusChanged(std::wstring_view node_id) = 0;
     virtual void NotifyNameChanged(std::wstring_view node_id) = 0;
 };
