@@ -107,6 +107,9 @@ public:
         std::wstring name;
         std::wstring path;
         D2D1_RECT_F rect{};
+        /// True for the row highlighted by the keyboard, which is the one
+        /// Enter opens and Tab completes.
+        bool selected = false;
     };
 
     [[nodiscard]] std::vector<AccessibilitySuggestion> accessibility_suggestions() const;

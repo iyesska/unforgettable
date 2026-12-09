@@ -960,6 +960,7 @@ std::vector<Toolbar::AccessibilitySuggestion> Toolbar::accessibility_suggestions
         if (index < suggestion_rects_.size()) {
             entry.rect = suggestion_rects_[index];
         }
+        entry.selected = suggestion_selected_ == static_cast<int>(index);
         result.push_back(std::move(entry));
     }
     return result;

@@ -1166,6 +1166,35 @@ int main(int argc, char** argv) {
                         suggested ? "PASS" : "FAIL");
             check(suggested, "the address editor publishes path suggestions");
             if (suggested) {
+                ComPtr<IUIAutomationElement> suggestion_list =
+                    find_by_id(automation.Get(), window.Get(), L"toolbar.suggestions");
+                check(suggestion_list != nullptr,
+                      "path suggestions are grouped in an accessible list");
+                check(suggestion_list != nullptr &&
+                          read_int(suggestion_list.Get(), UIA_ControlTypePropertyId) ==
+                              UIA_ListControlTypeId,
+                      "the suggestion group is exposed as a list");
+                check(read_bool(suggestion.Get(),
+                                UIA_IsSelectionItemPatternAvailablePropertyId),
+                      "a path suggestion publishes its selection state");
+
+                PostMessageW(app_window, WM_KEYDOWN, VK_DOWN, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_DOWN, 0);
+                const bool keyboard_selected = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_by_id(automation.Get(), window.Get(),
+                                       L"toolbar.suggestion.0");
+                        return current != nullptr &&
+                               read_bool(current.Get(),
+                                         UIA_SelectionItemIsSelectedPropertyId);
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] Down highlights the first path suggestion\n",
+                            keyboard_selected ? "PASS" : "FAIL");
+                check(keyboard_selected,
+                      "keyboard navigation updates the accessible suggestion selection");
+
                 check(invoke(suggestion.Get()),
                       "a path suggestion accepts an invoke request");
                 const bool suggestion_opened = wait_for_app(
@@ -1184,6 +1213,8 @@ int main(int argc, char** argv) {
                 const bool cleared = wait_for_app(
                     [&] {
                         return find_by_id(automation.Get(), window.Get(),
+                                          L"toolbar.suggestions") == nullptr &&
+                               find_by_id(automation.Get(), window.Get(),
                                           L"toolbar.suggestion.0") == nullptr;
                     },
                     kActionTimeoutMs, process);
@@ -1191,6 +1222,13 @@ int main(int argc, char** argv) {
             } else {
                 PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
                 PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                const bool dismissed = wait_for_app(
+                    [&] {
+                        return find_by_id(automation.Get(), window.Get(),
+                                          L"toolbar.suggestions") == nullptr;
+                    },
+                    kActionTimeoutMs, process);
+                check(dismissed, "Escape removes closed suggestions from the tree");
             }
         }
     }

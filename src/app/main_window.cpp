@@ -892,7 +892,8 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
             accessibility_item(L"toolbar.path", core::tr(L"Address"), UIA_EditControlTypeId,
                                accessibility_bounds(toolbar_.path_rect()));
         path.value = toolbar_.path_text();
-        path.help = core::tr(L"Address");
+        path.help = core::tr(
+            L"Type a folder path. Matching subfolders appear below; press Down to choose one.");
         path.editable = true;
         path.focusable = true;
         path.focused = window_focused && focus_ == FocusArea::Path && toolbar_.IsEditing();
@@ -900,15 +901,29 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
 
         const std::vector<ui::Toolbar::AccessibilitySuggestion> suggestions =
             toolbar_.accessibility_suggestions();
-        for (std::size_t index = 0; index < suggestions.size(); ++index) {
-            AccessibilityNode suggestion = accessibility_item(
-                L"toolbar.suggestion." + std::to_wstring(index), suggestions[index].name,
-                UIA_ListItemControlTypeId, accessibility_bounds(suggestions[index].rect));
-            suggestion.value = suggestions[index].path;
-            suggestion.help = suggestions[index].path;
-            suggestion.invokable = true;
-            suggestion.focusable = false;
-            toolbar.children.push_back(std::move(suggestion));
+        if (!suggestions.empty()) {
+            AccessibilityNode list;
+            list.id = L"toolbar.suggestions";
+            list.name = core::tr(L"Path suggestions");
+            list.control_type = UIA_ListControlTypeId;
+            list.bounds = accessibility_bounds(toolbar_.suggestions_rect());
+            list.focusable = false;
+            list.selection_required = false;
+            for (std::size_t index = 0; index < suggestions.size(); ++index) {
+                AccessibilityNode suggestion = accessibility_item(
+                    L"toolbar.suggestion." + std::to_wstring(index), suggestions[index].name,
+                    UIA_ListItemControlTypeId, accessibility_bounds(suggestions[index].rect));
+                suggestion.value = suggestions[index].path;
+                suggestion.help = suggestions[index].path;
+                suggestion.invokable = true;
+                suggestion.selectable = true;
+                suggestion.selected = suggestions[index].selected;
+                suggestion.focusable = false;
+                suggestion.position_in_set = static_cast<int>(index) + 1;
+                suggestion.size_of_set = static_cast<int>(suggestions.size());
+                list.children.push_back(std::move(suggestion));
+            }
+            toolbar.children.push_back(std::move(list));
         }
 
         if (!toolbar_.overflow_crumbs().empty()) {
@@ -1211,6 +1226,22 @@ void MainWindow::notify_accessibility_live_region(std::wstring_view id) {
     if (accessibility_ != nullptr) {
         accessibility_->NotifyLiveRegionChanged(id);
     }
+}
+
+void MainWindow::notify_suggestion_selection() {
+    if (accessibility_ == nullptr) {
+        return;
+    }
+    std::vector<std::wstring> selected_ids;
+    const std::vector<ui::Toolbar::AccessibilitySuggestion> suggestions =
+        toolbar_.accessibility_suggestions();
+    for (std::size_t index = 0; index < suggestions.size(); ++index) {
+        if (suggestions[index].selected) {
+            selected_ids.push_back(L"toolbar.suggestion." + std::to_wstring(index));
+        }
+    }
+    accessibility_->NotifySelectionChanged(L"toolbar.suggestions",
+                                           std::move(selected_ids), std::nullopt);
 }
 
 void MainWindow::invalidate_accessibility() {
@@ -5869,8 +5900,12 @@ void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
 
     if (toolbar_.IsEditing() &&
         !ui::contains(toolbar_.editor_rect(), D2D1::Point2F(x, y))) {
+        const bool had_suggestions = toolbar_.showing_path_suggestions();
         toolbar_.DismissActiveEditing();
         toolbar_.SetCaretVisible(false);
+        if (had_suggestions) {
+            notify_accessibility_structure(L"toolbar");
+        }
     }
     ui::FileListView& focused_list = list_for(focused_pane());
     if (focused_list.IsRenaming() && !ui::contains(focused_list.bounds(), x, y)) {
@@ -5943,7 +5978,11 @@ void MainWindow::handle_mouse_up(float x, float y) {
         invalidate_all();
         return;
     }
+    const bool had_suggestions = toolbar_.showing_path_suggestions();
     if (toolbar_.OnSuggestionMouseUp(x, y)) {
+        if (had_suggestions && !toolbar_.showing_path_suggestions()) {
+            notify_accessibility_structure(L"toolbar");
+        }
         invalidate_all();
         return;
     }
@@ -6139,7 +6178,17 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         }
     }
     if (toolbar_.IsEditing()) {
+        const bool had_suggestions = toolbar_.showing_path_suggestions();
         toolbar_.OnKeyDown(key, modifiers.ctrl, modifiers.shift, modifiers.alt);
+        if (toolbar_.showing_path_suggestions()) {
+            if (key == VK_DOWN || key == VK_UP) {
+                notify_suggestion_selection();
+            }
+        } else if (had_suggestions) {
+            // Escape, Enter and Tab close the drop-down, so its accessible
+            // nodes must leave the tree with it.
+            notify_accessibility_structure(L"toolbar");
+        }
         invalidate_all();
         return;
     }

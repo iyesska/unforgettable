@@ -273,6 +273,7 @@ private:
     void notify_accessibility_name(std::wstring_view id, std::wstring name);
     void notify_accessibility_value(std::wstring_view id, std::wstring value);
     void notify_accessibility_live_region(std::wstring_view id);
+    void notify_suggestion_selection();
     void invalidate_accessibility();
     [[nodiscard]] RECT accessibility_bounds(D2D1_RECT_F bounds) const;
     [[nodiscard]] std::wstring accessibility_entry_id(Pane pane, std::size_t row,
