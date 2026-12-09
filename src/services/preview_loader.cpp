@@ -18,9 +18,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <cwctype>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace uf::services {
 namespace {
@@ -190,6 +192,42 @@ bool read_archive_stream(const std::wstring& path, std::size_t max_bytes, std::s
     return true;
 }
 
+std::uint16_t read_exif_orientation(IWICBitmapFrameDecode* frame) {
+    if (frame == nullptr) {
+        return 1;
+    }
+    ComPtr<IWICMetadataQueryReader> reader;
+    if (FAILED(frame->GetMetadataQueryReader(&reader)) || reader == nullptr) {
+        return 1;
+    }
+    constexpr std::array<const wchar_t*, 2> kQueries{
+        L"/app1/ifd/{ushort=274}",
+        L"/ifd/{ushort=274}",
+    };
+    for (const wchar_t* query : kQueries) {
+        PROPVARIANT value;
+        PropVariantInit(&value);
+        const HRESULT result = reader->GetMetadataByName(query, &value);
+        std::uint16_t orientation = 0;
+        if (SUCCEEDED(result)) {
+            if (value.vt == VT_UI2) {
+                orientation = value.uiVal;
+            } else if (value.vt == VT_UI4) {
+                orientation = static_cast<std::uint16_t>(
+                    std::min<ULONG>(value.ulVal, 0xFFFF));
+            } else if (value.vt == VT_I2) {
+                orientation = static_cast<std::uint16_t>(
+                    std::max<int>(value.iVal, 0));
+            }
+        }
+        PropVariantClear(&value);
+        if (SUCCEEDED(result)) {
+            return orientation >= 1 && orientation <= 8 ? orientation : 1;
+        }
+    }
+    return 1;
+}
+
 bool decode_frame(IWICImagingFactory* factory, IWICBitmapDecoder* decoder,
                   PreviewResult& result) {
     ComPtr<IWICBitmapFrameDecode> frame;
@@ -201,6 +239,10 @@ bool decode_frame(IWICImagingFactory* factory, IWICBitmapDecoder* decoder,
     if (FAILED(frame->GetSize(&width, &height)) || width == 0 || height == 0) {
         return false;
     }
+    // Phones store a landscape sensor image plus an orientation tag. Rotating
+    // the decoded pixels keeps Quick Look, its size caption and the display
+    // consistent with what other viewers show.
+    const std::uint16_t orientation = read_exif_orientation(frame.Get());
     result.image_width = width;
     result.image_height = height;
     const float scale = std::min(
@@ -232,6 +274,7 @@ bool decode_frame(IWICImagingFactory* factory, IWICBitmapDecoder* decoder,
         result.pixels.clear();
         return false;
     }
+    apply_exif_orientation(result, orientation);
     return true;
 }
 
@@ -388,6 +431,72 @@ PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t 
 }
 
 } // namespace
+
+void apply_exif_orientation(PreviewResult& result, std::uint16_t orientation) {
+    if (orientation < 2 || orientation > 8 || result.pixels.empty()) {
+        return;
+    }
+    const UINT width = result.width;
+    const UINT height = result.height;
+    const bool swaps_axes = orientation >= 5;
+    const UINT out_width = swaps_axes ? height : width;
+    const UINT out_height = swaps_axes ? width : height;
+    const std::size_t out_stride = static_cast<std::size_t>(out_width) * 4;
+    std::vector<std::uint8_t> rotated(out_stride * out_height);
+    for (UINT y = 0; y < out_height; ++y) {
+        for (UINT x = 0; x < out_width; ++x) {
+            UINT source_x = 0;
+            UINT source_y = 0;
+            switch (orientation) {
+            case 2:
+                source_x = width - 1 - x;
+                source_y = y;
+                break;
+            case 3:
+                source_x = width - 1 - x;
+                source_y = height - 1 - y;
+                break;
+            case 4:
+                source_x = x;
+                source_y = height - 1 - y;
+                break;
+            case 5:
+                source_x = y;
+                source_y = x;
+                break;
+            case 6:
+                source_x = y;
+                source_y = height - 1 - x;
+                break;
+            case 7:
+                source_x = width - 1 - y;
+                source_y = height - 1 - x;
+                break;
+            case 8:
+                source_x = width - 1 - y;
+                source_y = x;
+                break;
+            default:
+                source_x = x;
+                source_y = y;
+                break;
+            }
+            std::memcpy(rotated.data() + static_cast<std::size_t>(y) * out_stride +
+                            static_cast<std::size_t>(x) * 4,
+                        result.pixels.data() +
+                            static_cast<std::size_t>(source_y) * result.stride +
+                            static_cast<std::size_t>(source_x) * 4,
+                        4);
+        }
+    }
+    if (swaps_axes) {
+        std::swap(result.image_width, result.image_height);
+    }
+    result.pixels = std::move(rotated);
+    result.width = out_width;
+    result.height = out_height;
+    result.stride = out_width * 4;
+}
 
 PreviewKind preview_kind_for(std::wstring_view path, bool is_directory) {
     if (is_directory) {

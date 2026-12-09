@@ -46,6 +46,11 @@ struct PreviewResult {
 [[nodiscard]] std::wstring make_text_snippet(std::string_view bytes,
                                              std::size_t max_chars = 6000);
 
+/// Reorients premultiplied BGRA pixels according to an EXIF orientation value
+/// (1-8), swapping width and height for the rotated variants. Values outside
+/// the range and empty pixel buffers are left untouched.
+void apply_exif_orientation(PreviewResult& result, std::uint16_t orientation);
+
 /// Decodes one file preview at a time on a background STA thread. Images use
 /// WIC, readable files use their first bytes, everything else gets the shell's
 /// own thumbnail or large icon. Only the newest requested generation is kept.
