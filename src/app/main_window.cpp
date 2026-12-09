@@ -2409,10 +2409,6 @@ void MainWindow::create_item_in_archive(Pane pane, bool directory) {
 }
 
 void MainWindow::compress_selection(Pane pane) {
-    if (pane_in_archive(pane)) {
-        show_status_message(core::tr(L"Archive items can't be compressed directly."));
-        return;
-    }
     if (search_active_for(pane)) {
         show_status_message(core::tr(L"Exit search to compress items."));
         return;
@@ -2438,6 +2434,7 @@ void MainWindow::compress_selection(Pane pane) {
         return;
     }
 
+    const bool in_archive = pane_in_archive(pane);
     std::wstring base = entries.size() == 1 ? entries.front()->name
                                            : core::file_name(folder);
     if (entries.size() == 1 && !entries.front()->is_directory) {
@@ -2445,9 +2442,62 @@ void MainWindow::compress_selection(Pane pane) {
         if (dot != std::wstring::npos && dot > 0) {
             base.resize(dot);
         }
+    } else if (entries.size() > 1 && in_archive) {
+        const platform::ArchiveLocation location = platform::locate_archive(folder);
+        if (location.valid() && location.internal.empty() && base.size() > 4 &&
+            CompareStringOrdinal(base.c_str() + base.size() - 4, 4, L".zip", 4, TRUE) ==
+                CSTR_EQUAL) {
+            base.resize(base.size() - 4);
+        }
     }
     if (base.empty()) {
         base = core::tr(L"Archive");
+    }
+
+    if (in_archive) {
+        const auto taken = [&](const std::wstring& candidate) {
+            const auto listing = list_for(pane).listing_shared();
+            if (!listing || !listing->entries) {
+                return true;
+            }
+            for (const core::FileEntry& entry : *listing->entries) {
+                if (CompareStringOrdinal(entry.name.c_str(),
+                                         static_cast<int>(entry.name.size()),
+                                         candidate.c_str(),
+                                         static_cast<int>(candidate.size()), TRUE) ==
+                    CSTR_EQUAL) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        std::wstring archive_name = base + L".zip";
+        int suffix = 2;
+        while (taken(archive_name)) {
+            archive_name =
+                base + L" (" + std::to_wstring(suffix) + L").zip";
+            ++suffix;
+        }
+
+        const UINT_PTR operation_id = next_operation_id_++;
+        std::wstring error;
+        if (!platform::compress_archive_items(window_, folder, paths, archive_name,
+                                              operation_id, error)) {
+            platform::show_operation_error(
+                window_, core::tr(L"The items could not be compressed."), error);
+            return;
+        }
+
+        if (pane == Pane::Secondary) {
+            secondary_pending_select_name_ = archive_name;
+        } else {
+            pending_select_name_ = archive_name;
+        }
+        active_operations_[operation_id] = core::tr(L"Created \"{}\".", { archive_name });
+        show_status_message(core::count_message(paths.size(), L"Compressing 1 item…",
+                                                L"Compressing {} items…"));
+        return;
     }
 
     std::wstring archive = core::join_path(folder, base + L".zip");
@@ -3465,6 +3515,10 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                               Icon::Folder, false, true, false, false, false });
             items.push_back({ kCommandContextExtractItemsTo, core::tr(L"Extract to…"), L"",
                               Icon::Folder, false, true, false, false, false });
+            if (!searching) {
+                items.push_back({ kCommandContextCompress, core::tr(L"Compress to ZIP"), L"",
+                                  Icon::Folder, false, true, false, false, false });
+            }
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
             items.push_back({ kCommandContextRename, core::tr(L"Rename"), L"F2", Icon::Pencil,
                               false, true, false, false, false });
@@ -3522,6 +3576,10 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                               Icon::Folder, false, true, false, false, false });
             items.push_back({ kCommandContextExtractItemsTo, core::tr(L"Extract to…"), L"",
                               Icon::Folder, false, true, false, false, false });
+            if (!searching) {
+                items.push_back({ kCommandContextCompress, core::tr(L"Compress to ZIP"), L"",
+                                  Icon::Folder, false, true, false, false, false });
+            }
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
             items.push_back({ kCommandContextDelete, core::tr(L"Delete from archive"), L"Del",
                               Icon::None, false, true, false, false, true });

@@ -474,6 +474,28 @@ HRESULT run_compress(CompressRequest request) {
     return result;
 }
 
+struct CompressArchiveRequest {
+    HWND owner = nullptr;
+    std::wstring folder;
+    std::vector<std::wstring> items;
+    std::wstring name;
+    UINT_PTR operation_id = 0;
+};
+
+HRESULT run_compress_archive_items(CompressArchiveRequest request) {
+    HRESULT result =
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (SUCCEEDED(result)) {
+        std::wstring error;
+        result = archive_compress_items(request.folder, request.items, request.name, error);
+        CoUninitialize();
+    }
+
+    PostMessageW(request.owner, kFileOperationFinishedMessage,
+                 static_cast<WPARAM>(request.operation_id), static_cast<LPARAM>(result));
+    return result;
+}
+
 struct CreateArchiveItemRequest {
     HWND owner = nullptr;
     std::wstring folder;
@@ -777,6 +799,32 @@ bool compress_items(HWND owner, const std::vector<std::wstring>& paths,
     return true;
 }
 
+bool compress_archive_items(HWND owner, const std::wstring& virtual_folder,
+                            const std::vector<std::wstring>& items,
+                            const std::wstring& archive_name, UINT_PTR operation_id,
+                            std::wstring& error) {
+    if (virtual_folder.empty() || items.empty() || archive_name.empty()) {
+        error = core::tr(L"There are no items to process.");
+        return false;
+    }
+
+    CompressArchiveRequest request;
+    request.owner = owner;
+    request.folder = virtual_folder;
+    request.items = items;
+    request.name = archive_name;
+    request.operation_id = operation_id;
+    try {
+        std::thread([request = std::move(request)]() mutable {
+            run_compress_archive_items(std::move(request));
+        }).detach();
+    } catch (const std::system_error&) {
+        error = core::tr(L"The background operation could not be started.");
+        return false;
+    }
+    return true;
+}
+
 bool create_archive_item(HWND owner, const std::wstring& virtual_folder,
                          const std::wstring& name, bool directory, UINT_PTR operation_id,
                          std::wstring& error) {
@@ -1038,10 +1086,12 @@ void cleanup_stale_temporary_folders(const std::wstring& temporary_root) {
         }
 
         const std::wstring name = entry->path().filename().wstring();
-        if (name.rfind(L"edit-", 0) != 0 && name.rfind(L"drag-", 0) != 0) {
+        const bool known = name.rfind(L"edit-", 0) == 0 || name.rfind(L"drag-", 0) == 0 ||
+                           name.rfind(L"mutation-", 0) == 0;
+        if (!known) {
             continue;
         }
-        const std::wstring rest = name.substr(5);
+        const std::wstring rest = name.substr(name.find(L'-') + 1);
         const std::size_t separator = rest.find(L'-');
         if (separator == std::wstring::npos) {
             continue;

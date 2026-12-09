@@ -1170,6 +1170,73 @@ HRESULT create_zip_from_items(const std::wstring& archive_path,
     return result;
 }
 
+HRESULT archive_compress_items(const std::wstring& virtual_folder,
+                               const std::vector<std::wstring>& items,
+                               const std::wstring& archive_name, std::wstring& error) {
+    error.clear();
+    if (virtual_folder.empty() || items.empty() || archive_name.empty()) {
+        error = core::tr(L"There are no items to process.");
+        return E_INVALIDARG;
+    }
+    if (archive_name == L"." || archive_name == L".." ||
+        archive_name.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos) {
+        error = core::tr(L"The item could not be created.");
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    }
+    if (!locate_archive(virtual_folder).valid()) {
+        error = core::tr(L"The archive couldn't be opened. It may be damaged or not a ZIP file.");
+        return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME);
+    }
+
+    std::vector<core::FileEntry> entries;
+    std::wstring enumerate_error;
+    if (!enumerate_archive(virtual_folder, entries, enumerate_error)) {
+        error = enumerate_error.empty()
+                    ? core::tr(L"The archive couldn't be opened. It may be damaged or not a ZIP "
+                               L"file.")
+                    : std::move(enumerate_error);
+        return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+    }
+    for (const core::FileEntry& entry : entries) {
+        if (same_name(entry.name, archive_name)) {
+            error = core::tr(L"\"{}\" already exists.", { archive_name });
+            return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+        }
+    }
+
+    const std::wstring directory = make_mutation_temp_directory();
+    if (directory.empty()) {
+        error = core::tr(L"The temporary folder could not be created.");
+        return HRESULT_FROM_WIN32(ERROR_CANNOT_MAKE);
+    }
+
+    HRESULT result = extract_nested_archive_items(items, directory, error);
+    if (SUCCEEDED(result)) {
+        std::vector<std::wstring> extracted;
+        extracted.reserve(items.size());
+        for (const std::wstring& item : items) {
+            const std::wstring name = core::file_name(item);
+            if (name.empty()) {
+                error = core::tr(L"The item could not be compressed.");
+                result = HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+                break;
+            }
+            extracted.push_back(core::join_path(directory, name));
+        }
+        if (SUCCEEDED(result)) {
+            const std::wstring archive = core::join_path(directory, archive_name);
+            result = create_zip_from_items(archive, extracted, error);
+            if (SUCCEEDED(result)) {
+                result = archive_paste_items(virtual_folder, { archive }, error);
+            }
+        }
+    }
+
+    std::error_code code;
+    std::filesystem::remove_all(directory, code);
+    return result;
+}
+
 ArchiveLocation locate_archive(const std::wstring& path) {
     if (path.empty()) {
         return {};

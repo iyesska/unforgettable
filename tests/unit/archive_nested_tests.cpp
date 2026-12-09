@@ -516,3 +516,41 @@ UF_TEST(archive_adds_a_file_with_content) {
     UF_CHECK(add_zip_entry(archive, L"docs/payload.bin", temp.child(L"payload.bin"), false) ==
              HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
 }
+
+UF_TEST(archive_compresses_files_into_new_zip) {
+    NestedArchive fixture;
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED |
+                                                    COINIT_DISABLE_OLE1DDE);
+    std::wstring error;
+    const HRESULT result = archive_compress_items(
+        fixture.outer + L"\\inner.zip", { fixture.outer + L"\\inner.zip\\inside.txt" },
+        L"Bundle.zip", error);
+    if (SUCCEEDED(com)) {
+        CoUninitialize();
+    }
+    UF_REQUIRE(result == S_OK);
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\Bundle.zip\\inside.txt") ==
+             "nested content");
+
+    const HRESULT duplicate = archive_compress_items(
+        fixture.outer + L"\\inner.zip", { fixture.outer + L"\\inner.zip\\inside.txt" },
+        L"Bundle.zip", error);
+    UF_CHECK(duplicate == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
+    UF_CHECK(!error.empty());
+}
+
+UF_TEST(archive_compresses_folders_into_new_zip) {
+    NestedArchive fixture;
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED |
+                                                    COINIT_DISABLE_OLE1DDE);
+    std::wstring error;
+    const HRESULT result = archive_compress_items(
+        fixture.outer + L"\\inner.zip", { fixture.outer + L"\\inner.zip\\deep" },
+        L"Deep.zip", error);
+    if (SUCCEEDED(com)) {
+        CoUninitialize();
+    }
+    UF_REQUIRE(result == S_OK);
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\Deep.zip\\deep\\leaf.txt") == "leaf");
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\inside.txt") == "nested content");
+}

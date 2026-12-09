@@ -104,4 +104,11 @@ HRESULT archive_create_item(const std::wstring& virtual_folder, const std::wstri
 HRESULT create_zip_from_items(const std::wstring& archive_path,
                               const std::vector<std::wstring>& paths, std::wstring& error);
 
+/// Compresses items stored in an archive into a new ZIP added to the same
+/// archive folder. The name must not exist yet. Blocking; call from a worker
+/// thread with COM initialized.
+HRESULT archive_compress_items(const std::wstring& virtual_folder,
+                               const std::vector<std::wstring>& items,
+                               const std::wstring& archive_name, std::wstring& error);
+
 } // namespace uf::platform
