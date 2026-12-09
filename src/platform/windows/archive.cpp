@@ -1638,11 +1638,14 @@ HRESULT copy_into_archive(const std::wstring& virtual_folder,
 
         // CopyHere is asynchronous. Adding a second item before the first one
         // has initialized a fresh archive makes the shell drop it, so wait for
-        // each item before starting the next copy.
-        const auto item_deadline =
-            std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        // each item before starting the next copy. Large items keep the archive
+        // growing, so progress resets the timeout instead of capping the total
+        // time at a fixed value.
+        ArchiveStamp last_stamp = archive_stamp(location.archive);
+        auto last_progress = std::chrono::steady_clock::now();
         bool copied = false;
-        while (std::chrono::steady_clock::now() < item_deadline) {
+        while (std::chrono::steady_clock::now() - last_progress <
+               std::chrono::seconds(300)) {
             pump_pending_messages();
             std::vector<core::FileEntry> current;
             std::wstring current_error;
@@ -1650,6 +1653,11 @@ HRESULT copy_into_archive(const std::wstring& virtual_folder,
                 entry_present(current, expected[index])) {
                 copied = true;
                 break;
+            }
+            const ArchiveStamp stamp = archive_stamp(location.archive);
+            if (!(stamp == last_stamp)) {
+                last_stamp = stamp;
+                last_progress = std::chrono::steady_clock::now();
             }
             Sleep(100);
         }
@@ -1660,10 +1668,11 @@ HRESULT copy_into_archive(const std::wstring& virtual_folder,
     }
     VariantClear(&options);
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     ArchiveStamp previous_stamp{};
+    auto last_progress = std::chrono::steady_clock::now();
     int stable_checks = 0;
-    while (std::chrono::steady_clock::now() < deadline) {
+    while (std::chrono::steady_clock::now() - last_progress <
+           std::chrono::seconds(300)) {
         pump_pending_messages();
 
         bool complete = true;
@@ -1687,6 +1696,9 @@ HRESULT copy_into_archive(const std::wstring& virtual_folder,
             }
         } else {
             stable_checks = 0;
+        }
+        if (!(stamp == previous_stamp)) {
+            last_progress = std::chrono::steady_clock::now();
         }
         previous_stamp = stamp;
         Sleep(200);
