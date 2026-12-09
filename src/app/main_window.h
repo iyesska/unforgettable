@@ -50,8 +50,10 @@ public:
 
 private:
     enum class FocusArea {
-        List,
+        Tabs,
         Path,
+        Sidebar,
+        List,
     };
 
     /// A window can show a second folder pane next to the primary one. The
@@ -234,6 +236,12 @@ private:
     void handle_key_down(UINT key, ui::Modifiers modifiers);
     void handle_sys_key_down(UINT key, ui::Modifiers modifiers);
     void handle_editing_changed(bool editing);
+    /// Moves keyboard focus to another region for Tab and Shift+Tab traversal.
+    void set_focus_area(FocusArea area);
+    void cycle_focus(bool backwards);
+    void ensure_list_keyboard_selection();
+    [[nodiscard]] std::wstring focus_accessibility_id() const;
+    void notify_accessibility_focus();
 
     void invalidate_all();
     void invalidate_status();

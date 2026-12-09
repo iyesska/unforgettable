@@ -30,6 +30,9 @@ public:
     void SetCallbacks(Callbacks callbacks);
     void SetTabs(std::vector<TabStripItem> tabs, std::size_t active);
     void SetDropIndex(int index);
+    /// Draws a keyboard focus ring around the active tab while Tab traversal
+    /// is on the tab strip.
+    void SetKeyboardFocus(bool focused);
     void Layout(D2D1_RECT_F bounds);
     void Paint(Renderer& renderer, const Theme& theme);
 
@@ -80,6 +83,7 @@ private:
     float drag_start_x_ = 0.0f;
     std::size_t drag_index_ = 0;
     int drop_index_ = -1;
+    bool keyboard_focus_ = false;
     Callbacks callbacks_;
 };
 

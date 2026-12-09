@@ -772,6 +772,7 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         tab.selectable = true;
         tab.invokable = true;
         tab.focusable = true;
+        tab.focused = window_focused && focus_ == FocusArea::Tabs && index == active_tab_;
         tab.position_in_set = static_cast<int>(index) + 1;
         tab.size_of_set = static_cast<int>(tab_count);
         tabs.children.push_back(std::move(tab));
@@ -845,6 +846,7 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
     sidebar.name = core::tr(L"Sidebar");
     sidebar.control_type = UIA_ListControlTypeId;
     sidebar.bounds = accessibility_bounds(sidebar_.bounds());
+    sidebar.focusable = true;
     const std::wstring& sidebar_current = path_for(focused_pane());
     const std::vector<ui::SidebarItem>& places = sidebar_.items();
     for (std::size_t index = 0; index < places.size(); ++index) {
@@ -857,6 +859,8 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         item.invokable = true;
         item.focusable = true;
         item.selected = same_path(places[index].path, sidebar_current);
+        item.focused = window_focused && focus_ == FocusArea::Sidebar &&
+                       sidebar_.focused_item() == static_cast<int>(index);
         item.offscreen = offscreen_in(item.bounds, sidebar.bounds);
         item.position_in_set = static_cast<int>(index) + 1;
         item.size_of_set = static_cast<int>(places.size());
@@ -1054,6 +1058,13 @@ void MainWindow::accessibility_action(const std::wstring& id,
         }
         return;
     }
+    if (id == L"tabs") {
+        if (action == platform::AccessibilityAction::Focus ||
+            action == platform::AccessibilityAction::Invoke) {
+            set_focus_area(FocusArea::Tabs);
+        }
+        return;
+    }
     if (id.starts_with(L"tab.")) {
         std::size_t index = 0;
         std::size_t consumed = 0;
@@ -1062,7 +1073,12 @@ void MainWindow::accessibility_action(const std::wstring& id,
             return;
         }
         if (index < tabs_.size()) {
+            tab_strip_.SetKeyboardFocus(true);
+            sidebar_.SetKeyboardFocus(false);
             activate_tab(index, true);
+            focus_ = FocusArea::Tabs;
+            notify_accessibility_focus();
+            invalidate_all();
         }
         return;
     }
@@ -1078,7 +1094,7 @@ void MainWindow::accessibility_action(const std::wstring& id,
         } else if (action == platform::AccessibilityAction::Focus ||
                    action == platform::AccessibilityAction::Invoke) {
             toolbar_.FocusPathForEditing();
-            handle_editing_changed(true);
+            set_focus_area(FocusArea::Path);
         }
         return;
     }
@@ -1088,7 +1104,7 @@ void MainWindow::accessibility_action(const std::wstring& id,
         } else if (action == platform::AccessibilityAction::Focus ||
                    action == platform::AccessibilityAction::Invoke) {
             toolbar_.FocusFilter();
-            handle_editing_changed(true);
+            set_focus_area(FocusArea::Path);
         }
         return;
     }
@@ -1138,6 +1154,10 @@ void MainWindow::accessibility_action(const std::wstring& id,
         return;
     }
     if (id == L"sidebar") {
+        if (action == platform::AccessibilityAction::Focus ||
+            action == platform::AccessibilityAction::Invoke) {
+            set_focus_area(FocusArea::Sidebar);
+        }
         return;
     }
     if (id.starts_with(L"sidebar.")) {
@@ -1149,7 +1169,19 @@ void MainWindow::accessibility_action(const std::wstring& id,
         }
         const std::vector<ui::SidebarItem>& places = sidebar_.items();
         if (index < places.size()) {
-            navigate_to(places[index].path, true);
+            const std::wstring path = places[index].path;
+            if (action == platform::AccessibilityAction::Focus ||
+                action == platform::AccessibilityAction::Select) {
+                set_focus_area(FocusArea::Sidebar);
+                sidebar_.FocusItem(index);
+                notify_accessibility_focus();
+                invalidate_all();
+            } else if (action == platform::AccessibilityAction::Invoke) {
+                set_focus_area(FocusArea::Sidebar);
+                sidebar_.FocusItem(index);
+                navigate_to(path, true);
+                notify_accessibility_focus();
+            }
         }
         return;
     }
@@ -1157,11 +1189,8 @@ void MainWindow::accessibility_action(const std::wstring& id,
         if (action == platform::AccessibilityAction::Invoke ||
             action == platform::AccessibilityAction::Focus) {
             set_focused_pane(id == L"pane.primary.header" ? Pane::Primary : Pane::Secondary);
-            if (accessibility_ != nullptr) {
-                accessibility_->NotifyFocusChanged(
-                    id == L"pane.primary.header" ? L"pane.primary.list"
-                                                 : L"pane.secondary.list");
-            }
+            ensure_list_keyboard_selection();
+            set_focus_area(FocusArea::List);
         }
         return;
     }
@@ -1171,7 +1200,6 @@ void MainWindow::accessibility_action(const std::wstring& id,
         if (action == platform::AccessibilityAction::Focus ||
             action == platform::AccessibilityAction::Invoke) {
             set_focused_pane(pane);
-            focus_ = FocusArea::List;
             ui::FileListView& list = list_for(pane);
             if (!list.has_selection() && list.row_count() > 0) {
                 std::size_t row = list.focused_row().value_or(0);
@@ -1180,10 +1208,7 @@ void MainWindow::accessibility_action(const std::wstring& id,
                 }
                 list.select_row(row, false, false);
             }
-            if (accessibility_ != nullptr) {
-                accessibility_->NotifyFocusChanged(id);
-            }
-            invalidate_all();
+            set_focus_area(FocusArea::List);
         }
         return;
     }
@@ -1216,7 +1241,7 @@ void MainWindow::accessibility_action(const std::wstring& id,
         }
 
         set_focused_pane(pane);
-        focus_ = FocusArea::List;
+        set_focus_area(FocusArea::List);
         if (action == platform::AccessibilityAction::Invoke) {
             list.select_row(row, false, false);
             list.activate_row(row);
@@ -1228,6 +1253,7 @@ void MainWindow::accessibility_action(const std::wstring& id,
         } else if (action == platform::AccessibilityAction::RemoveFromSelection) {
             list.select_row(row, false, true);
         }
+        notify_accessibility_focus();
         invalidate_all();
         return true;
     };
@@ -1563,17 +1589,11 @@ void MainWindow::set_focused_pane(Pane pane) {
     }
     active_pane_ = pane;
     sidebar_.SetCurrentPath(path_for(pane));
-    update_toolbar();
-    if (accessibility_ != nullptr) {
-        const std::wstring list_id =
-            pane == Pane::Primary ? L"pane.primary.list" : L"pane.secondary.list";
-        const std::optional<std::size_t> row = list_for(pane).focused_row();
-        const core::FileEntry* entry = row ? list_for(pane).row_entry(*row) : nullptr;
-        accessibility_->NotifyFocusChanged(
-            focus_ == FocusArea::Path
-                ? L"toolbar.path"
-                : entry != nullptr ? accessibility_entry_id(pane, *row, entry->name) : list_id);
+    if (focus_ == FocusArea::Sidebar) {
+        sidebar_.FocusCurrent();
     }
+    update_toolbar();
+    notify_accessibility_focus();
     invalidate_all();
 }
 
@@ -2969,7 +2989,7 @@ void MainWindow::begin_rename() {
     }
     close_quick_look();
     if (list_for(focused_pane()).BeginRenameFocused()) {
-        focus_ = FocusArea::List;
+        set_focus_area(FocusArea::List);
         caret_visible_ = true;
         if (count > 1) {
             show_status_message(core::tr(L"Type a base name; Enter renames all selected items."));
@@ -3014,7 +3034,7 @@ void MainWindow::create_folder(Pane pane) {
         pending_select_name_ = name;
         pending_rename_name_ = name;
     }
-    focus_ = FocusArea::List;
+    set_focus_area(FocusArea::List);
     show_status_message(core::tr(L"Folder created."));
     refresh_pane(pane);
 }
@@ -3059,7 +3079,7 @@ void MainWindow::create_text_file(Pane pane) {
         pending_select_name_ = name;
         pending_rename_name_ = name;
     }
-    focus_ = FocusArea::List;
+    set_focus_area(FocusArea::List);
     show_status_message(core::tr(L"Text file created."));
     refresh_pane(pane);
 }
@@ -3118,7 +3138,7 @@ void MainWindow::create_item_in_archive(Pane pane, bool directory) {
         pending_rename_name_ = name;
     }
     active_operations_[operation_id] = core::tr(L"Created \"{}\".", { name });
-    focus_ = FocusArea::List;
+    set_focus_area(FocusArea::List);
     show_status_message(core::tr(L"Creating \"{}\"…", { name }));
 }
 
@@ -3984,9 +4004,7 @@ void MainWindow::begin_search() {
         }
     }
     toolbar_.FocusFilter();
-    focus_ = FocusArea::Path;
-    caret_visible_ = true;
-    toolbar_.SetCaretVisible(true);
+    set_focus_area(FocusArea::Path);
     invalidate_all();
 }
 
@@ -5045,12 +5063,15 @@ void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
     }
 
     if (ui::contains(tab_strip_.bounds(), x, y)) {
+        set_focus_area(FocusArea::Tabs);
         changed = tab_strip_.OnMouseDown(x, y);
     } else if (ui::contains(title_bar_.bounds(), x, y)) {
         changed = title_bar_.OnMouseDown(x, y);
     } else if (ui::contains(toolbar_.bounds(), x, y)) {
         changed = toolbar_.OnMouseDown(x, y);
     } else if (ui::contains(sidebar_.bounds(), x, y)) {
+        set_focus_area(FocusArea::Sidebar);
+        sidebar_.FocusAt(x, y);
         changed = sidebar_.OnMouseDown(x, y);
     } else {
         Pane pane = Pane::Primary;
@@ -5069,7 +5090,7 @@ void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
         ui::FileListView& list = list_for(pane);
         if (ui::contains(list.bounds(), x, y)) {
             set_focused_pane(pane);
-            focus_ = FocusArea::List;
+            set_focus_area(FocusArea::List);
             changed = list.OnMouseDown(x, y, modifiers);
             if (list.CanStartDrag(x, y)) {
                 const std::vector<const core::FileEntry*> entries = list.selected_entries();
@@ -5107,6 +5128,7 @@ void MainWindow::handle_mouse_up(float x, float y) {
     }
     split_dragging_ = false;
     cancel_drag_candidate();
+    notify_accessibility_focus();
     invalidate_all();
 }
 
@@ -5209,10 +5231,13 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         }
         return;
     }
+    if (key == VK_TAB && !modifiers.ctrl && !modifiers.alt) {
+        cycle_focus(modifiers.shift);
+        return;
+    }
     if (toolbar_.IsFiltering() && key == VK_RETURN && !modifiers.ctrl && !modifiers.alt) {
         toolbar_.CommitFilterEditing();
-        toolbar_.SetCaretVisible(false);
-        focus_ = FocusArea::List;
+        set_focus_area(FocusArea::List);
         if (!list_for(focused_pane()).has_selection()) {
             list_for(focused_pane()).OnKeyDown(VK_DOWN, ui::Modifiers{});
         }
@@ -5225,10 +5250,7 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
                 begin_search();
             } else {
                 toolbar_.FocusFilter();
-                focus_ = FocusArea::Path;
-                caret_visible_ = true;
-                toolbar_.SetCaretVisible(true);
-                invalidate_all();
+                set_focus_area(FocusArea::Path);
             }
             return;
         }
@@ -5282,6 +5304,73 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         return;
     }
 
+    if (focus_ == FocusArea::Tabs && !modifiers.ctrl && !modifiers.alt) {
+        switch (key) {
+        case VK_LEFT:
+            switch_tab(-1);
+            notify_accessibility_focus();
+            invalidate_all();
+            return;
+        case VK_RIGHT:
+            switch_tab(1);
+            notify_accessibility_focus();
+            invalidate_all();
+            return;
+        case VK_HOME:
+            if (!tabs_.empty()) {
+                activate_tab(0, true);
+                notify_accessibility_focus();
+            }
+            return;
+        case VK_END:
+            if (!tabs_.empty()) {
+                activate_tab(tabs_.size() - 1, true);
+                notify_accessibility_focus();
+            }
+            return;
+        default:
+            break;
+        }
+    }
+
+    if (focus_ == FocusArea::Sidebar && !modifiers.ctrl && !modifiers.alt) {
+        switch (key) {
+        case VK_UP:
+            if (sidebar_.MoveFocus(-1)) {
+                notify_accessibility_focus();
+                invalidate_all();
+            }
+            return;
+        case VK_DOWN:
+            if (sidebar_.MoveFocus(1)) {
+                notify_accessibility_focus();
+                invalidate_all();
+            }
+            return;
+        case VK_HOME:
+            sidebar_.FocusFirst();
+            notify_accessibility_focus();
+            invalidate_all();
+            return;
+        case VK_END:
+            sidebar_.FocusLast();
+            notify_accessibility_focus();
+            invalidate_all();
+            return;
+        case VK_RETURN:
+            if (sidebar_.ActivateFocused()) {
+                notify_accessibility_focus();
+                invalidate_all();
+            }
+            return;
+        case VK_ESCAPE:
+            set_focus_area(FocusArea::List);
+            return;
+        default:
+            break;
+        }
+    }
+
     if (key == VK_F5 || (modifiers.ctrl && key == 'R')) {
         refresh();
         return;
@@ -5301,6 +5390,11 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
     if (key == VK_F6 && split_visible_) {
         close_quick_look();
         set_focused_pane(active_pane_ == Pane::Primary ? Pane::Secondary : Pane::Primary);
+        if (focus_ == FocusArea::List) {
+            ensure_list_keyboard_selection();
+            notify_accessibility_focus();
+            invalidate_all();
+        }
         return;
     }
     if (modifiers.ctrl && modifiers.shift && key == 'E') {
@@ -5336,10 +5430,7 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
     }
     if (modifiers.ctrl && key == 'L') {
         toolbar_.FocusPathForEditing();
-        focus_ = FocusArea::Path;
-        caret_visible_ = true;
-        toolbar_.SetCaretVisible(true);
-        invalidate_all();
+        set_focus_area(FocusArea::Path);
         return;
     }
     if (modifiers.ctrl && modifiers.shift && key == 'F') {
@@ -5348,10 +5439,7 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
     }
     if (modifiers.ctrl && key == 'F') {
         toolbar_.FocusFilter();
-        focus_ = FocusArea::Path;
-        caret_visible_ = true;
-        toolbar_.SetCaretVisible(true);
-        invalidate_all();
+        set_focus_area(FocusArea::Path);
         return;
     }
     if (key == VK_ESCAPE && !tabs_.empty() && tabs_[active_tab_].search_active &&
@@ -5371,23 +5459,23 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         handle_command(kCommandToggleSystem);
         return;
     }
-    if (modifiers.ctrl && modifiers.shift && key == 'C') {
+    if (focus_ == FocusArea::List && modifiers.ctrl && modifiers.shift && key == 'C') {
         copy_selected_paths(focused_pane());
         return;
     }
-    if (modifiers.ctrl && !modifiers.shift && key == 'C') {
+    if (focus_ == FocusArea::List && modifiers.ctrl && !modifiers.shift && key == 'C') {
         copy_selection(focused_pane(), false);
         return;
     }
-    if (modifiers.ctrl && !modifiers.shift && key == 'X') {
+    if (focus_ == FocusArea::List && modifiers.ctrl && !modifiers.shift && key == 'X') {
         copy_selection(focused_pane(), true);
         return;
     }
-    if (modifiers.ctrl && !modifiers.shift && key == 'V') {
+    if (focus_ == FocusArea::List && modifiers.ctrl && !modifiers.shift && key == 'V') {
         paste_clipboard(focused_pane());
         return;
     }
-    if (modifiers.ctrl && modifiers.shift && key == 'N') {
+    if (focus_ == FocusArea::List && modifiers.ctrl && modifiers.shift && key == 'N') {
         create_folder(focused_pane());
         return;
     }
@@ -5395,15 +5483,15 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         open_new_window(path_for(focused_pane()));
         return;
     }
-    if (key == VK_F2) {
+    if (focus_ == FocusArea::List && key == VK_F2) {
         begin_rename();
         return;
     }
-    if (key == VK_DELETE) {
+    if (focus_ == FocusArea::List && key == VK_DELETE) {
         delete_selection(focused_pane(), modifiers.shift);
         return;
     }
-    if (key == VK_BACK) {
+    if (focus_ == FocusArea::List && key == VK_BACK) {
         if (list_for(focused_pane()).IsTypeAheadActive() &&
             list_for(focused_pane()).OnKeyDown(key, modifiers)) {
             invalidate_all();
@@ -5412,7 +5500,7 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         go_up();
         return;
     }
-    if (list_for(focused_pane()).OnKeyDown(key, modifiers)) {
+    if (focus_ == FocusArea::List && list_for(focused_pane()).OnKeyDown(key, modifiers)) {
         invalidate_all();
     }
 }
@@ -5433,10 +5521,7 @@ void MainWindow::handle_sys_key_down(UINT key, ui::Modifiers modifiers) {
         return;
     case 'D':
         toolbar_.FocusPathForEditing();
-        focus_ = FocusArea::Path;
-        caret_visible_ = true;
-        toolbar_.SetCaretVisible(true);
-        invalidate_all();
+        set_focus_area(FocusArea::Path);
         return;
     case VK_RETURN:
         if (list_for(focused_pane()).selected_count() == 1) {
@@ -5454,9 +5539,106 @@ void MainWindow::handle_sys_key_down(UINT key, ui::Modifiers modifiers) {
 
 void MainWindow::handle_editing_changed(bool editing) {
     focus_ = editing ? FocusArea::Path : FocusArea::List;
+    tab_strip_.SetKeyboardFocus(false);
+    sidebar_.SetKeyboardFocus(false);
     caret_visible_ = true;
     toolbar_.SetCaretVisible(true);
+    notify_accessibility_focus();
     invalidate_all();
+}
+
+void MainWindow::set_focus_area(FocusArea area) {
+    if (area != FocusArea::Path && toolbar_.IsEditing()) {
+        toolbar_.CommitActiveEditing();
+    }
+    focus_ = area;
+    tab_strip_.SetKeyboardFocus(area == FocusArea::Tabs);
+    sidebar_.SetKeyboardFocus(area == FocusArea::Sidebar);
+    if (area == FocusArea::Path) {
+        if (!toolbar_.IsEditing()) {
+            toolbar_.FocusPathForEditing();
+        }
+        caret_visible_ = true;
+        toolbar_.SetCaretVisible(true);
+    } else {
+        toolbar_.SetCaretVisible(false);
+    }
+    notify_accessibility_focus();
+    invalidate_all();
+}
+
+void MainWindow::cycle_focus(bool backwards) {
+    if (quick_look_.visible()) {
+        close_quick_look();
+    }
+    FocusArea next = FocusArea::List;
+    switch (focus_) {
+    case FocusArea::Tabs:
+        next = backwards ? FocusArea::List : FocusArea::Path;
+        break;
+    case FocusArea::Path:
+        next = backwards ? FocusArea::Tabs : FocusArea::Sidebar;
+        break;
+    case FocusArea::Sidebar:
+        next = backwards ? FocusArea::Path : FocusArea::List;
+        break;
+    case FocusArea::List:
+    default:
+        next = backwards ? FocusArea::Sidebar : FocusArea::Tabs;
+        break;
+    }
+    if (next == FocusArea::List) {
+        ensure_list_keyboard_selection();
+    }
+    set_focus_area(next);
+}
+
+void MainWindow::ensure_list_keyboard_selection() {
+    ui::FileListView& list = list_for(focused_pane());
+    if (list.has_selection() || list.row_count() == 0) {
+        return;
+    }
+    std::size_t row = list.focused_row().value_or(0);
+    if (row >= list.row_count()) {
+        row = 0;
+    }
+    list.select_row(row, false, false);
+}
+
+std::wstring MainWindow::focus_accessibility_id() const {
+    switch (focus_) {
+    case FocusArea::Tabs:
+        if (active_tab_ < tabs_.size()) {
+            return L"tab." + std::to_wstring(active_tab_);
+        }
+        return L"tabs";
+    case FocusArea::Path:
+        return toolbar_.IsFiltering() ? L"toolbar.filter" : L"toolbar.path";
+    case FocusArea::Sidebar: {
+        const int item = sidebar_.focused_item();
+        if (item >= 0 && static_cast<std::size_t>(item) < sidebar_.items().size()) {
+            return L"sidebar." + std::to_wstring(item);
+        }
+        return L"sidebar";
+    }
+    case FocusArea::List:
+    default: {
+        const Pane pane = focused_pane();
+        const ui::FileListView& list = list_for(pane);
+        if (const std::optional<std::size_t> row = list.focused_row()) {
+            if (const core::FileEntry* entry = list.row_entry(*row)) {
+                return accessibility_entry_id(pane, *row, entry->name);
+            }
+        }
+        return pane == Pane::Primary ? L"pane.primary.list" : L"pane.secondary.list";
+    }
+    }
+}
+
+void MainWindow::notify_accessibility_focus() {
+    if (accessibility_ != nullptr) {
+        accessibility_->NotifyFocusChanged(focus_accessibility_id());
+    }
 }
 
 void MainWindow::invalidate_all() {
@@ -5869,17 +6051,18 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         }
         const D2D1_POINT_2F point = client_to_dip(lparam);
         if (ui::contains(tab_strip_.bounds(), point)) {
+            set_focus_area(FocusArea::Tabs);
             tab_strip_.OnDoubleClick(point.x, point.y);
             invalidate_all();
         } else if (split_visible_ &&
                    ui::contains(secondary_list_.bounds(), point)) {
             set_focused_pane(Pane::Secondary);
-            focus_ = FocusArea::List;
+            set_focus_area(FocusArea::List);
             secondary_list_.OnMouseDoubleClick(point.x, point.y);
             invalidate_all();
         } else if (ui::contains(file_list_.bounds(), point)) {
             set_focused_pane(Pane::Primary);
-            focus_ = FocusArea::List;
+            set_focus_area(FocusArea::List);
             file_list_.OnMouseDoubleClick(point.x, point.y);
             invalidate_all();
         }
@@ -6021,23 +6204,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             toolbar_.SetCaretVisible(true);
             invalidate_all();
         }
-        if (accessibility_ != nullptr) {
-            if (focus_ == FocusArea::List) {
-                ui::FileListView& list = list_for(focused_pane());
-                const std::optional<std::size_t> row = list.focused_row();
-                const core::FileEntry* entry = row ? list.row_entry(*row) : nullptr;
-                if (entry != nullptr) {
-                    accessibility_->NotifyFocusChanged(
-                        accessibility_entry_id(focused_pane(), *row, entry->name));
-                } else {
-                    accessibility_->NotifyFocusChanged(
-                        focused_pane() == Pane::Primary ? L"pane.primary.list"
-                                                        : L"pane.secondary.list");
-                }
-            } else {
-                accessibility_->NotifyFocusChanged(L"toolbar.path");
-            }
-        }
+        notify_accessibility_focus();
         return 0;
 
     case kAccessibilityMessage: {

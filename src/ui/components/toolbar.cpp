@@ -532,6 +532,22 @@ void Toolbar::CancelEditing() {
     NotifyEditingChanged(false);
 }
 
+void Toolbar::CommitActiveEditing() {
+    if (filtering_) {
+        CommitFilterEditing();
+        return;
+    }
+    if (!editing_) {
+        return;
+    }
+    const std::wstring normalized = core::normalize_path(edit_buffer_);
+    if (normalized.empty() || core::paths_equal(normalized, state_.path)) {
+        CancelEditing();
+        return;
+    }
+    CommitEditing();
+}
+
 void Toolbar::FocusPathForEditing() {
     if (filtering_) {
         CommitFilterEditing();

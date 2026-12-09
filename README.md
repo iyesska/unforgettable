@@ -35,7 +35,7 @@ The interface ships in English and Spanish, follows the Windows display language
 - **Custom window chrome** drawn with Direct2D: borderless window with native resize borders, snapping, shadow, maximize handling and taskbar icon. The supplied Unforgettable mark is used as the app icon and title-bar mark.
 - **Context menus** drawn inside the window: open, open an archive, open in a new tab or split view, open with, extract a ZIP or the selected entries, compress to ZIP, show in Windows Explorer, cut, copy, rename, delete (including permanent), create shortcut, add to favorites, copy path(s), new folder, new text file, paste and the standard Windows Properties sheet.
 - **Status bar** with real data only: item and folder counts, selected size, drive free space, process working set and CPU usage.
-- **Keyboard-first operation**, with range and multi-selection plus direct path editing.
+- **Keyboard-first operation**, with `Tab` and `Shift`+`Tab` traversal across the tabs, address bar, sidebar and file list, range and multi-selection plus direct path editing.
 - **Marquee selection**: drag a rectangle over empty list space to select every row it touches, or hold `Ctrl` to add those rows to the current selection.
 - **Quick Look**: press `Space` on a selection to preview it without opening anything. Text files show their first lines, images decode at full quality, and other files use the Windows shell thumbnail. Works inside ZIP archives too, including nested ones: the entry is decompressed from the archive, so nothing is extracted. Selecting several items shows their combined size. Close with `Space`, `Esc`, a click outside the card or the close button.
 - **Local settings** in `%LOCALAPPDATA%\Unforgettable\settings.ini`. Theme, language, sorting, last folder, open tabs, favorites, per-folder column widths and window geometry persist across restarts.
@@ -53,6 +53,9 @@ The interface ships in English and Spanish, follows the Windows display language
 | `Enter` | In the path editor: navigate. In the list: open the focused item. In the search field: focus the results. While renaming: commit |
 | `Esc` | Exit search, cancel path editing or inline rename, close a menu or Quick Look, or clear the list selection |
 | `Space` | Open or close Quick Look for the current selection |
+| `Tab` / `Shift`+`Tab` | Move keyboard focus between the tabs, address bar, sidebar and file list |
+| `Left` / `Right` (tabs focused) | Previous / next tab |
+| `Up` / `Down` (sidebar focused) | Move the place cursor; `Enter` opens it |
 | `F2` | Rename the selected item inline, or a multi-selection as `Name (1)`, `Name (2)`… |
 | `Ctrl`+`Z` | Undo the last rename or batch rename |
 | `Ctrl`+`Y` / `Ctrl`+`Shift`+`Z` | Redo the last undone rename |

@@ -34,6 +34,19 @@ public:
     void SetItems(std::vector<SidebarItem> items, std::wstring current_path);
     void SetCurrentPath(std::wstring path);
     void SetDropPath(std::wstring path);
+    /// Paints the keyboard cursor row while Tab traversal is on the sidebar.
+    void SetKeyboardFocus(bool focused);
+    /// Puts the keyboard cursor on the item matching the current folder, or on
+    /// the first item when the folder is not listed.
+    void FocusCurrent();
+    /// Puts the keyboard cursor on the row under the pointer.
+    bool FocusAt(float x, float y);
+    void FocusItem(std::size_t item_index);
+    void FocusFirst();
+    void FocusLast();
+    /// Moves the keyboard cursor by one row and keeps it inside the viewport.
+    bool MoveFocus(int direction);
+    bool ActivateFocused();
     void Layout(D2D1_RECT_F bounds);
     void Paint(Renderer& renderer, const Theme& theme);
 
@@ -48,6 +61,7 @@ public:
     [[nodiscard]] std::wstring PathAt(float x, float y) const;
     [[nodiscard]] const std::vector<SidebarItem>& items() const noexcept;
     [[nodiscard]] D2D1_RECT_F item_rect(std::size_t index) const;
+    [[nodiscard]] int focused_item() const noexcept;
 
 private:
     struct Row {
@@ -56,6 +70,7 @@ private:
     };
 
     void RebuildLayout();
+    void EnsureFocusVisible();
     [[nodiscard]] int HitTest(float x, float y) const;
 
     D2D1_RECT_F bounds_{};
@@ -73,6 +88,8 @@ private:
     std::wstring drop_path_;
     int hovered_ = -1;
     int pressed_ = -1;
+    int focus_index_ = -1;
+    bool keyboard_focus_ = false;
     Callbacks callbacks_;
 };
 

@@ -326,6 +326,22 @@ bool selected(IUIAutomationElement* element) {
     return read_bool(element, UIA_SelectionItemIsSelectedPropertyId);
 }
 
+bool keyboard_focused(IUIAutomationElement* element) {
+    return read_bool(element, UIA_HasKeyboardFocusPropertyId);
+}
+
+bool any_child_focused(IUIAutomation* automation, IUIAutomationElement* element) {
+    if (element == nullptr) {
+        return false;
+    }
+    for (const ComPtr<IUIAutomationElement>& child : children(automation, element)) {
+        if (keyboard_focused(child.Get())) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool interactive_desktop() {
     USEROBJECTFLAGS flags{};
     DWORD needed = 0;
@@ -656,6 +672,91 @@ int main(int argc, char** argv) {
     std::printf("[ %s ] a structural refresh keeps the tab selection accurate\n",
                 selection_refreshed ? "PASS" : "FAIL");
     check(selection_refreshed, "the old tab no longer reports itself as selected");
+
+    if (native_window != nullptr) {
+        const HWND app_window = reinterpret_cast<HWND>(native_window);
+        const auto tap_tab = [&] {
+            PostMessageW(app_window, WM_KEYDOWN, VK_TAB, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_TAB, 0);
+        };
+
+        tap_tab();
+        bool path_focused = false;
+        const bool path_focused_ready = wait_for_app(
+            [&] {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                if (current == nullptr) {
+                    return false;
+                }
+                ComPtr<IUIAutomationElement> path =
+                    find_by_id(automation.Get(), current.Get(), L"toolbar.path");
+                path_focused = keyboard_focused(path.Get());
+                return path_focused;
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] Tab moves focus from the tabs to the address bar\n",
+                    path_focused_ready ? "PASS" : "FAIL");
+        check(path_focused_ready, "the address bar reports keyboard focus after Tab");
+
+        tap_tab();
+        bool sidebar_focused = false;
+        const bool sidebar_focused_ready = wait_for_app(
+            [&] {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                if (current == nullptr) {
+                    return false;
+                }
+                ComPtr<IUIAutomationElement> sidebar =
+                    find_by_id(automation.Get(), current.Get(), L"sidebar");
+                sidebar_focused = any_child_focused(automation.Get(), sidebar.Get());
+                return sidebar_focused;
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] Tab moves focus from the address bar to the sidebar\n",
+                    sidebar_focused_ready ? "PASS" : "FAIL");
+        check(sidebar_focused_ready, "a sidebar place reports keyboard focus after Tab");
+
+        tap_tab();
+        bool list_focused = false;
+        const bool list_focused_ready = wait_for_app(
+            [&] {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                if (current == nullptr) {
+                    return false;
+                }
+                ComPtr<IUIAutomationElement> current_list =
+                    find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                list_focused = keyboard_focused(current_list.Get()) ||
+                               any_child_focused(automation.Get(), current_list.Get());
+                return list_focused;
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] Tab moves focus from the sidebar to the file list\n",
+                    list_focused_ready ? "PASS" : "FAIL");
+        check(list_focused_ready, "the file list reports keyboard focus after Tab");
+
+        tap_tab();
+        bool tabs_focused = false;
+        const bool tabs_focused_ready = wait_for_app(
+            [&] {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                if (current == nullptr) {
+                    return false;
+                }
+                ComPtr<IUIAutomationElement> tabs =
+                    find_by_id(automation.Get(), current.Get(), L"tabs");
+                tabs_focused = any_child_focused(automation.Get(), tabs.Get());
+                return tabs_focused;
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] Tab wraps from the file list to the tabs\n",
+                    tabs_focused_ready ? "PASS" : "FAIL");
+        check(tabs_focused_ready, "the active tab reports keyboard focus after Tab");
+    }
 
     ComPtr<IUIAutomationElement> settings =
         find_by_id(automation.Get(), window.Get(), L"toolbar.settings");

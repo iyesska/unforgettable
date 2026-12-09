@@ -52,6 +52,10 @@ void TabStrip::SetCallbacks(Callbacks callbacks) {
     callbacks_ = std::move(callbacks);
 }
 
+void TabStrip::SetKeyboardFocus(bool focused) {
+    keyboard_focus_ = focused;
+}
+
 void TabStrip::SetDropIndex(int index) {
     drop_index_ = index >= 0 && static_cast<std::size_t>(index) < items_.size() ? index : -1;
 }
@@ -210,6 +214,12 @@ void TabStrip::Paint(Renderer& renderer, const Theme& theme) {
             if (ID2D1SolidColorBrush* border = renderer.brush(theme.border_strong)) {
                 target->DrawRoundedRectangle(D2D1::RoundedRect(inset(tab.rect, 0.5f), 7.5f, 7.5f),
                                              border, 1.0f);
+            }
+            if (keyboard_focus_) {
+                if (ID2D1SolidColorBrush* accent = renderer.brush(theme.accent)) {
+                    target->DrawRoundedRectangle(
+                        D2D1::RoundedRect(inset(tab.rect, 2.0f), 6.0f, 6.0f), accent, 1.5f);
+                }
             }
         }
         if (drop_index_ == static_cast<int>(index)) {

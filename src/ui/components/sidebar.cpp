@@ -32,7 +32,89 @@ void Sidebar::SetItems(std::vector<SidebarItem> items, std::wstring current_path
     current_path_ = std::move(current_path);
     hovered_ = -1;
     pressed_ = -1;
+    if (focus_index_ >= static_cast<int>(items_.size())) {
+        focus_index_ = items_.empty() ? -1 : static_cast<int>(items_.size()) - 1;
+    }
     RebuildLayout();
+}
+
+void Sidebar::SetKeyboardFocus(bool focused) {
+    keyboard_focus_ = focused;
+    if (focused && (focus_index_ < 0 || focus_index_ >= static_cast<int>(items_.size()))) {
+        FocusCurrent();
+    }
+}
+
+void Sidebar::FocusCurrent() {
+    if (items_.empty()) {
+        focus_index_ = -1;
+        return;
+    }
+    for (std::size_t index = 0; index < items_.size(); ++index) {
+        if (core::paths_equal(items_[index].path, current_path_)) {
+            FocusItem(index);
+            return;
+        }
+    }
+    FocusItem(0);
+}
+
+bool Sidebar::FocusAt(float x, float y) {
+    const int hit = HitTest(x, y);
+    if (hit < 0 || static_cast<std::size_t>(hit) >= rows_.size()) {
+        return false;
+    }
+    FocusItem(rows_[static_cast<std::size_t>(hit)].item_index);
+    return true;
+}
+
+void Sidebar::FocusItem(std::size_t item_index) {
+    if (item_index >= items_.size()) {
+        return;
+    }
+    focus_index_ = static_cast<int>(item_index);
+    EnsureFocusVisible();
+}
+
+void Sidebar::FocusFirst() {
+    FocusItem(0);
+}
+
+void Sidebar::FocusLast() {
+    if (!items_.empty()) {
+        FocusItem(items_.size() - 1);
+    }
+}
+
+bool Sidebar::MoveFocus(int direction) {
+    if (items_.empty()) {
+        return false;
+    }
+    if (focus_index_ < 0 || focus_index_ >= static_cast<int>(items_.size())) {
+        FocusCurrent();
+        return focus_index_ >= 0;
+    }
+    const int next = std::clamp(focus_index_ + direction, 0,
+                                static_cast<int>(items_.size()) - 1);
+    if (next == focus_index_) {
+        return false;
+    }
+    focus_index_ = next;
+    EnsureFocusVisible();
+    return true;
+}
+
+bool Sidebar::ActivateFocused() {
+    if (focus_index_ < 0 || static_cast<std::size_t>(focus_index_) >= items_.size() ||
+        !callbacks_.open_path) {
+        return false;
+    }
+    callbacks_.open_path(items_[static_cast<std::size_t>(focus_index_)].path);
+    return true;
+}
+
+int Sidebar::focused_item() const noexcept {
+    return focus_index_;
 }
 
 void Sidebar::SetCurrentPath(std::wstring path) {
@@ -146,6 +228,31 @@ void Sidebar::RebuildLayout() {
     }
 }
 
+void Sidebar::EnsureFocusVisible() {
+    if (focus_index_ < 0) {
+        return;
+    }
+    const float view_top = bounds_.top + 6.0f;
+    const float view_bottom = bounds_.bottom - 6.0f;
+    for (const Row& row : rows_) {
+        if (row.item_index != static_cast<std::size_t>(focus_index_)) {
+            continue;
+        }
+        float before = scroll_;
+        if (row.rect.top < view_top) {
+            scroll_ -= view_top - row.rect.top;
+        } else if (row.rect.bottom > view_bottom) {
+            scroll_ += row.rect.bottom - view_bottom;
+        }
+        const float max_scroll = std::max(0.0f, content_height_ - rect_height(bounds_));
+        scroll_ = std::clamp(scroll_, 0.0f, max_scroll);
+        if (scroll_ != before) {
+            RebuildLayout();
+        }
+        return;
+    }
+}
+
 void Sidebar::Paint(Renderer& renderer, const Theme& theme) {
     ID2D1HwndRenderTarget* target = renderer.target();
     if (target == nullptr) {
@@ -214,6 +321,12 @@ void Sidebar::Paint(Renderer& renderer, const Theme& theme) {
             if (ID2D1SolidColorBrush* border = renderer.brush(theme.accent)) {
                 target->DrawRoundedRectangle(D2D1::RoundedRect(fill_rect, 7.0f, 7.0f), border,
                                              1.5f);
+            }
+        }
+        if (keyboard_focus_ && focus_index_ == static_cast<int>(row.item_index)) {
+            if (ID2D1SolidColorBrush* border = renderer.brush(theme.accent)) {
+                target->DrawRoundedRectangle(
+                    D2D1::RoundedRect(inset(fill_rect, 1.0f), 6.0f, 6.0f), border, 1.5f);
             }
         }
 

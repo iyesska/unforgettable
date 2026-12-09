@@ -50,6 +50,9 @@ public:
 
     void SetCaretVisible(bool visible);
     void CancelEditing();
+    /// Commits the address or filter editor. Empty address input cancels the
+    /// edit instead of beeping, so Tab can always leave the toolbar.
+    void CommitActiveEditing();
     void FocusPathForEditing();
     void FocusFilter();
     void CommitFilterEditing();
