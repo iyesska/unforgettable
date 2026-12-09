@@ -58,6 +58,14 @@ public:
     bool read_entry(const ZipReaderEntry& entry, std::vector<std::uint8_t>& bytes,
                     std::size_t max_bytes, std::wstring& error) const;
 
+    /// Streams one entry to `sink` in bounded chunks without allocating its
+    /// full output. Works for stored and deflated entries. Fails when the entry
+    /// is encrypted, uses an unsupported method or is damaged; `sink` returns
+    /// false to abort.
+    bool stream_entry(const ZipReaderEntry& entry,
+                      const std::function<bool(const std::uint8_t*, std::size_t)>& sink,
+                      std::wstring& error) const;
+
     bool read_path(std::wstring_view name, std::vector<std::uint8_t>& bytes,
                    std::size_t max_bytes, std::wstring& error) const;
 

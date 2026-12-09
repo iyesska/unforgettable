@@ -186,6 +186,34 @@ UF_TEST(zip_reader_decompresses_deflated_entries) {
     UF_CHECK(read_entry_bytes(*reader, L"note.txt") == data);
 }
 
+UF_TEST(zip_reader_streams_deflated_entries) {
+    const std::string data = "deflated content that repeats: abcabcabcabcabcabcabcabc";
+    const std::string compressed = deflated_note_fixture();
+    const std::string bytes = make_zip({ { "note.txt", data, compressed, 8, 0, false } });
+    std::wstring error;
+    const auto reader = uf::platform::ZipReader::open_memory(
+        std::vector<std::uint8_t>(bytes.begin(), bytes.end()), error);
+    UF_REQUIRE(reader != nullptr);
+    const uf::platform::ZipReaderEntry* entry = reader->find_entry(L"note.txt");
+    UF_REQUIRE(entry != nullptr);
+
+    std::string streamed;
+    int calls = 0;
+    UF_CHECK(reader->stream_entry(
+        *entry,
+        [&](const std::uint8_t* chunk, std::size_t size) {
+            ++calls;
+            streamed.append(reinterpret_cast<const char*>(chunk), size);
+            return true;
+        },
+        error));
+    UF_CHECK(streamed == data);
+    UF_CHECK(calls > 0);
+
+    UF_CHECK(!reader->stream_entry(
+        *entry, [](const std::uint8_t*, std::size_t) { return false; }, error));
+}
+
 UF_TEST(zip_reader_reads_zip64_directory) {
     const std::string bytes =
         make_zip({ { "zip64.txt", "zip64 data", {}, 0, 0, false } }, true);

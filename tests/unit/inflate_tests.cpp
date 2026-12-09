@@ -45,6 +45,21 @@ std::string inflate_to_string(const std::vector<std::uint8_t>& compressed,
     return std::string(output.begin(), output.end());
 }
 
+std::string inflate_stream_to_string(const std::vector<std::uint8_t>& compressed,
+                                     std::uint64_t expected_size, int& sink_calls) {
+    std::string output;
+    std::uint64_t produced = 0;
+    const bool ok = uf::core::inflate_stream(
+        compressed.data(), compressed.size(), expected_size,
+        [&](const std::uint8_t* data, std::size_t size) {
+            ++sink_calls;
+            output.append(reinterpret_cast<const char*>(data), size);
+            return true;
+        },
+        produced);
+    return ok ? output : std::string();
+}
+
 } // namespace
 
 UF_TEST(inflate_raw_decodes_fixed_huffman_block) {
@@ -83,4 +98,48 @@ UF_TEST(inflate_raw_rejects_wrong_output_size) {
     std::vector<std::uint8_t> output;
     UF_CHECK(!uf::core::inflate_raw(compressed.data(), compressed.size(), output, 54));
     UF_CHECK(!uf::core::inflate_raw(compressed.data(), compressed.size(), output, 56));
+}
+
+UF_TEST(inflate_stream_matches_raw_for_all_block_types) {
+    const std::string fixed_expected =
+        "deflated content that repeats: abcabcabcabcabcabcabcabc";
+    int sink_calls = 0;
+    UF_CHECK(inflate_stream_to_string(fixed_huffman_fixture(), fixed_expected.size(),
+                                      sink_calls) == fixed_expected);
+
+    std::string dynamic_expected;
+    for (int repeat = 0; repeat < 5; ++repeat) {
+        dynamic_expected +=
+            "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu ";
+    }
+    UF_CHECK(inflate_stream_to_string(dynamic_huffman_fixture(), dynamic_expected.size(),
+                                      sink_calls) == dynamic_expected);
+
+    const std::string stored_expected = "stored block data with a few words";
+    UF_CHECK(inflate_stream_to_string(stored_fixture(), stored_expected.size(), sink_calls) ==
+             stored_expected);
+    UF_CHECK(sink_calls > 0);
+}
+
+UF_TEST(inflate_stream_stops_when_the_sink_aborts) {
+    const std::vector<std::uint8_t> compressed = fixed_huffman_fixture();
+    std::uint64_t produced = 0;
+    int calls = 0;
+    const bool ok = uf::core::inflate_stream(
+        compressed.data(), compressed.size(), 55,
+        [&](const std::uint8_t*, std::size_t) {
+            ++calls;
+            return false;
+        },
+        produced);
+    UF_CHECK(!ok);
+    UF_CHECK(calls == 1);
+    UF_CHECK(produced == 0);
+}
+
+UF_TEST(inflate_stream_rejects_wrong_output_size) {
+    const std::vector<std::uint8_t> compressed = fixed_huffman_fixture();
+    int sink_calls = 0;
+    UF_CHECK(inflate_stream_to_string(compressed, 54, sink_calls).empty());
+    UF_CHECK(inflate_stream_to_string(compressed, 56, sink_calls).empty());
 }

@@ -657,6 +657,71 @@ bool ZipReader::read_path(std::wstring_view name, std::vector<std::uint8_t>& byt
     return read_entry(*entry, bytes, max_bytes, error);
 }
 
+bool ZipReader::stream_entry(
+    const ZipReaderEntry& entry,
+    const std::function<bool(const std::uint8_t*, std::size_t)>& sink,
+    std::wstring& error) const {
+    error.clear();
+    if (entry.is_directory) {
+        error = core::tr(L"This file isn't inside the archive.");
+        return false;
+    }
+    if ((entry.flags & 0x0001U) != 0) {
+        error = core::tr(L"Password-protected entries aren't supported.");
+        return false;
+    }
+    if (entry.method != 0 && entry.method != 8) {
+        error = core::tr(L"This compression method isn't supported.");
+        return false;
+    }
+    if (entry.method == 0) {
+        return stream_stored_entry(entry, sink, error);
+    }
+    if (entry.size == 0) {
+        return true;
+    }
+    if (entry.compressed_size > std::numeric_limits<std::size_t>::max()) {
+        error = core::tr(L"The archive couldn't be read completely.");
+        return false;
+    }
+
+    std::uint8_t header[30];
+    if (!source_->read(entry.local_offset, header, sizeof(header)) ||
+        read_u32(header) != kLocalHeaderSignature) {
+        error = core::tr(L"The archive couldn't be read completely.");
+        return false;
+    }
+    const std::uint16_t name_size = read_u16(header + 26);
+    const std::uint16_t extra_size = read_u16(header + 28);
+    const std::uint64_t data_offset =
+        entry.local_offset + sizeof(header) + name_size + extra_size;
+    if (data_offset > source_->size() ||
+        entry.compressed_size > source_->size() - data_offset) {
+        error = core::tr(L"The archive couldn't be read completely.");
+        return false;
+    }
+
+    std::vector<std::uint8_t> compressed;
+    try {
+        compressed.resize(static_cast<std::size_t>(entry.compressed_size));
+    } catch (const std::bad_alloc&) {
+        error = core::tr(L"There is not enough memory");
+        return false;
+    }
+    if (!compressed.empty() &&
+        !source_->read(data_offset, compressed.data(), compressed.size())) {
+        error = core::tr(L"The archive couldn't be read completely.");
+        return false;
+    }
+
+    std::uint64_t produced = 0;
+    if (!core::inflate_stream(compressed.data(), compressed.size(), entry.size, sink, produced)) {
+        error = core::tr(L"The file couldn't be decompressed.");
+        return false;
+    }
+    return true;
+}
+
 bool ZipReader::stream_stored_entry(
     const ZipReaderEntry& entry,
     const std::function<bool(const std::uint8_t*, std::size_t)>& sink,

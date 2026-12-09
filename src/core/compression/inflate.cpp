@@ -2,7 +2,9 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <new>
+#include <utility>
 
 namespace uf::core {
 namespace {
@@ -220,19 +222,18 @@ bool read_dynamic_tables(BitReader& reader, Huffman& literals, Huffman& distance
     return true;
 }
 
+template <typename Output>
 bool inflate_compressed_block(BitReader& reader, const Huffman& literals,
-                              const Huffman& distances, std::vector<std::uint8_t>& output,
-                              std::size_t& produced) {
+                              const Huffman& distances, Output& output) {
     while (true) {
         const int symbol = decode(reader, literals);
         if (symbol < 0) {
             return false;
         }
         if (symbol < 256) {
-            if (produced >= output.size()) {
+            if (!output.put(static_cast<std::uint8_t>(symbol))) {
                 return false;
             }
-            output[produced++] = static_cast<std::uint8_t>(symbol);
             continue;
         }
         if (symbol == 256) {
@@ -263,29 +264,14 @@ bool inflate_compressed_block(BitReader& reader, const Huffman& literals,
         }
         const std::size_t distance =
             static_cast<std::size_t>(kDistanceBase[distance_index]) + value;
-        if (distance == 0 || distance > produced || produced + length > output.size()) {
+        if (!output.copy(distance, length)) {
             return false;
-        }
-        for (std::size_t step = 0; step < length; ++step) {
-            output[produced] = output[produced - distance];
-            ++produced;
         }
     }
 }
 
-} // namespace
-
-bool inflate_raw(const std::uint8_t* data, std::size_t size,
-                 std::vector<std::uint8_t>& output, std::size_t expected_size) {
-    try {
-        output.assign(expected_size, 0);
-    } catch (const std::bad_alloc&) {
-        output.clear();
-        return false;
-    }
-    std::size_t produced = 0;
-
-    BitReader reader(data, size);
+template <typename Output>
+bool inflate_blocks(BitReader& reader, Output& output) {
     bool final_block = false;
     while (!final_block) {
         std::uint32_t value = 0;
@@ -305,15 +291,12 @@ bool inflate_raw(const std::uint8_t* data, std::size_t size,
                 (length ^ complement) != 0xFFFFU) {
                 return false;
             }
-            if (produced + length > output.size()) {
-                return false;
-            }
             for (std::uint32_t index = 0; index < length; ++index) {
                 std::uint32_t byte = 0;
-                if (!reader.bits(8, byte)) {
+                if (!reader.bits(8, byte) ||
+                    !output.put(static_cast<std::uint8_t>(byte))) {
                     return false;
                 }
-                output[produced++] = static_cast<std::uint8_t>(byte);
             }
             continue;
         }
@@ -346,10 +329,165 @@ bool inflate_raw(const std::uint8_t* data, std::size_t size,
             return false;
         }
 
-        if (!inflate_compressed_block(reader, literals, distances, output, produced)) {
+        if (!inflate_compressed_block(reader, literals, distances, output)) {
             return false;
         }
     }
+    return true;
+}
+
+/// Writes into a caller-provided buffer that already has room for the expected
+/// output. Keeps the classic in-memory behaviour of `inflate_raw`.
+class BufferOutput {
+public:
+    BufferOutput(std::uint8_t* data, std::size_t capacity)
+        : data_(data), capacity_(capacity) {}
+
+    bool put(std::uint8_t byte) {
+        if (size_ >= capacity_) {
+            return false;
+        }
+        data_[size_++] = byte;
+        return true;
+    }
+
+    bool copy(std::size_t distance, std::size_t length) {
+        if (distance == 0 || distance > size_ || length > capacity_ - size_) {
+            return false;
+        }
+        for (std::size_t step = 0; step < length; ++step) {
+            data_[size_] = data_[size_ - distance];
+            ++size_;
+        }
+        return true;
+    }
+
+    [[nodiscard]] std::size_t size() const noexcept {
+        return size_;
+    }
+
+private:
+    std::uint8_t* data_ = nullptr;
+    std::size_t capacity_ = 0;
+    std::size_t size_ = 0;
+};
+
+/// Streams decoded bytes to a sink in bounded chunks while keeping the last
+/// 32 KiB of history for DEFLATE back-references.
+class StreamOutput {
+private:
+    static constexpr std::uint64_t kWindowSize = 32768;
+    static constexpr std::size_t kStagingSize = 64U * 1024U;
+
+public:
+    using Sink = std::function<bool(const std::uint8_t*, std::size_t)>;
+
+    StreamOutput(Sink sink, std::uint64_t expected_size)
+        : sink_(std::move(sink)), expected_size_(expected_size) {}
+
+    bool put(std::uint8_t byte) {
+        if (failed_ || produced_ >= expected_size_) {
+            return false;
+        }
+        write(byte);
+        return !failed_;
+    }
+
+    bool copy(std::size_t distance, std::size_t length) {
+        if (distance == 0 || distance > produced_ ||
+            static_cast<std::uint64_t>(length) > expected_size_ - produced_) {
+            return false;
+        }
+        for (std::size_t step = 0; step < length; ++step) {
+            const std::uint8_t byte =
+                window_[static_cast<std::size_t>((produced_ - distance) % kWindowSize)];
+            write(byte);
+            if (failed_) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool finish() {
+        return flush();
+    }
+
+    [[nodiscard]] std::uint64_t produced() const noexcept {
+        return produced_;
+    }
+
+private:
+    void write(std::uint8_t byte) {
+        window_[static_cast<std::size_t>(produced_ % kWindowSize)] = byte;
+        ++produced_;
+        staging_[staging_size_++] = byte;
+        if (staging_size_ == staging_.size()) {
+            flush();
+        }
+    }
+
+    bool flush() {
+        if (failed_) {
+            return false;
+        }
+        if (staging_size_ == 0) {
+            return true;
+        }
+        if (!sink_ || !sink_(staging_.data(), staging_size_)) {
+            failed_ = true;
+            staging_size_ = 0;
+            return false;
+        }
+        staging_size_ = 0;
+        return true;
+    }
+
+    Sink sink_;
+    std::uint64_t expected_size_ = 0;
+    std::uint64_t produced_ = 0;
+    std::array<std::uint8_t, kWindowSize> window_{};
+    std::array<std::uint8_t, kStagingSize> staging_{};
+    std::size_t staging_size_ = 0;
+    bool failed_ = false;
+};
+
+} // namespace
+
+bool inflate_raw(const std::uint8_t* data, std::size_t size,
+                 std::vector<std::uint8_t>& output, std::size_t expected_size) {
+    try {
+        output.assign(expected_size, 0);
+    } catch (const std::bad_alloc&) {
+        output.clear();
+        return false;
+    }
+
+    BitReader reader(data, size);
+    BufferOutput sink(output.data(), output.size());
+    if (!inflate_blocks(reader, sink)) {
+        return false;
+    }
+    return sink.size() == expected_size;
+}
+
+bool inflate_stream(const std::uint8_t* data, std::size_t size,
+                    std::uint64_t expected_size,
+                    const std::function<bool(const std::uint8_t*, std::size_t)>& sink,
+                    std::uint64_t& produced) {
+    produced = 0;
+    if (!sink) {
+        return false;
+    }
+    BitReader reader(data, size);
+    StreamOutput output(sink, expected_size);
+    if (!inflate_blocks(reader, output)) {
+        return false;
+    }
+    if (!output.finish()) {
+        return false;
+    }
+    produced = output.produced();
     return produced == expected_size;
 }
 

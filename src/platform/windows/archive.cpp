@@ -34,7 +34,6 @@ using Microsoft::WRL::ComPtr;
 
 constexpr std::size_t kZipExtensionLength = 4;
 constexpr std::uint64_t kMaxNestedArchiveBytes = 512ULL * 1024ULL * 1024ULL;
-constexpr std::uint64_t kMaxNestedExtractBytes = 1024ULL * 1024ULL * 1024ULL;
 
 bool has_zip_extension(std::wstring_view name) {
     if (name.size() <= kZipExtensionLength) {
@@ -438,10 +437,6 @@ HRESULT ensure_directory(const std::wstring& path) {
 HRESULT write_zip_entry(const ZipReader& reader, const ZipReaderEntry& entry,
                         const std::wstring& path, std::wstring& error) {
     const bool stored = entry.method == 0 && (entry.flags & 0x0001U) == 0;
-    if (!stored && entry.size > kMaxNestedExtractBytes) {
-        error = core::tr(L"This file is too large to extract from the archive.");
-        return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
-    }
     const std::wstring extended = core::to_extended_path(path);
     if (GetFileAttributesW(extended.c_str()) != INVALID_FILE_ATTRIBUTES) {
         error = core::tr(L"\"{}\" already exists.", { core::file_name(path) });
@@ -455,6 +450,7 @@ HRESULT write_zip_entry(const ZipReader& reader, const ZipReaderEntry& entry,
     }
 
     HRESULT result = S_OK;
+    DWORD write_error = ERROR_SUCCESS;
     const auto write_bytes = [&](const std::uint8_t* data, std::size_t size) {
         std::size_t written = 0;
         while (written < size) {
@@ -463,6 +459,10 @@ HRESULT write_zip_entry(const ZipReader& reader, const ZipReaderEntry& entry,
             DWORD count = 0;
             if (WriteFile(file, data + written, chunk, &count, nullptr) == FALSE ||
                 count == 0) {
+                write_error = GetLastError();
+                if (write_error == ERROR_SUCCESS) {
+                    write_error = ERROR_WRITE_FAULT;
+                }
                 return false;
             }
             written += count;
@@ -473,22 +473,24 @@ HRESULT write_zip_entry(const ZipReader& reader, const ZipReaderEntry& entry,
     if (stored) {
         std::wstring copy_error;
         if (!reader.stream_stored_entry(entry, write_bytes, copy_error)) {
-            error = std::move(copy_error);
-            result = HRESULT_FROM_WIN32(ERROR_READ_FAULT);
+            if (write_error != ERROR_SUCCESS) {
+                error = format_win32_error(write_error);
+                result = HRESULT_FROM_WIN32(write_error);
+            } else {
+                error = std::move(copy_error);
+                result = HRESULT_FROM_WIN32(ERROR_READ_FAULT);
+            }
         }
     } else {
-        std::vector<std::uint8_t> bytes;
         std::wstring read_error;
-        if (!reader.read_entry(entry, bytes, static_cast<std::size_t>(kMaxNestedExtractBytes),
-                               read_error)) {
-            error = std::move(read_error);
-            result = HRESULT_FROM_WIN32(ERROR_READ_FAULT);
-        } else if (!bytes.empty() && !write_bytes(bytes.data(), bytes.size())) {
-            const DWORD write_error = GetLastError();
-            error = format_win32_error(write_error == ERROR_SUCCESS ? ERROR_WRITE_FAULT
-                                                                    : write_error);
-            result = HRESULT_FROM_WIN32(write_error == ERROR_SUCCESS ? ERROR_WRITE_FAULT
-                                                                     : write_error);
+        if (!reader.stream_entry(entry, write_bytes, read_error)) {
+            if (write_error != ERROR_SUCCESS) {
+                error = format_win32_error(write_error);
+                result = HRESULT_FROM_WIN32(write_error);
+            } else {
+                error = std::move(read_error);
+                result = HRESULT_FROM_WIN32(ERROR_READ_FAULT);
+            }
         }
     }
     if (SUCCEEDED(result) && entry.modified_ticks != 0) {
@@ -725,16 +727,46 @@ bool archive_text_matches(const std::wstring& virtual_path, std::wstring_view qu
     }
 
     // Nested archives can be opaque to the shell namespace. The in-process
-    // reader decompresses deflated entries into memory, so keep this fallback
-    // bounded; top-level entries normally stream through the shell.
-    constexpr std::size_t kMaxFallbackTextBytes = 16U * 1024U * 1024U;
-    std::vector<std::uint8_t> data;
-    if (!read_archive_bytes(virtual_path, kMaxFallbackTextBytes, data) || data.empty()) {
+    // reader decompresses the entry through the streaming inflater, so this
+    // fallback also uses bounded memory.
+    const ArchiveLocation location = locate_archive(virtual_path);
+    if (!location.valid() || location.internal.empty()) {
         return false;
     }
+    std::shared_ptr<const ZipReader> reader;
+    std::wstring target;
+    bool nested = false;
+    std::wstring error;
+    if (!open_zip_chain(location, ZipChainMode::File, reader, target, nested, error)) {
+        return false;
+    }
+    const ZipReaderEntry* entry = reader->find_entry(target);
+    if (entry == nullptr || entry->is_directory) {
+        return false;
+    }
+
     core::TextContentScanner scanner(query);
-    scanner.Feed(reinterpret_cast<const char*>(data.data()), data.size());
-    return scanner.Finish();
+    bool found = false;
+    const bool streamed = reader->stream_entry(
+        *entry,
+        [&](const std::uint8_t* data, std::size_t size) {
+            if (is_canceled && is_canceled()) {
+                return false;
+            }
+            if (scanner.Feed(reinterpret_cast<const char*>(data), size)) {
+                found = true;
+                return false;
+            }
+            return !scanner.binary();
+        },
+        error);
+    if (found) {
+        return true;
+    }
+    if (scanner.binary()) {
+        return false;
+    }
+    return streamed && scanner.Finish();
 }
 
 } // namespace
