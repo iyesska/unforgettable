@@ -3887,12 +3887,10 @@ void MainWindow::open_entry(Pane pane, const core::FileEntry& entry) {
 }
 
 void MainWindow::sort_by(Pane pane, core::SortKey key) {
-    if (sort_.key == key) {
-        sort_.ascending = !sort_.ascending;
-    } else {
-        sort_.key = key;
-        sort_.ascending = true;
-    }
+    const core::DirectoryListing* listing = list_for(pane).listing();
+    const bool same_key = listing != nullptr && listing->sort.key == key;
+    sort_.key = key;
+    sort_.ascending = same_key ? !listing->sort.ascending : true;
     apply_sort_change(pane);
 }
 
