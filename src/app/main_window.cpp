@@ -2008,7 +2008,7 @@ void MainWindow::navigate_to(std::wstring path, bool add_history) {
 
 void MainWindow::navigate_primary_to(std::wstring path, bool add_history) {
     close_quick_look();
-    std::wstring normalized = core::normalize_path(path);
+    std::wstring normalized = core::normalize_path(path, current_path_);
     if (normalized.empty()) {
         show_status_message(core::tr(L"That path is not valid."));
         return;
@@ -2050,7 +2050,7 @@ void MainWindow::navigate_secondary_to(std::wstring path, bool add_history) {
         return;
     }
     close_quick_look();
-    std::wstring normalized = core::normalize_path(path);
+    std::wstring normalized = core::normalize_path(path, secondary_path_);
     if (normalized.empty()) {
         show_status_message(core::tr(L"That path is not valid."));
         return;

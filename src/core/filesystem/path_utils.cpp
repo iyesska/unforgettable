@@ -70,7 +70,7 @@ std::wstring normalized_for_compare(const std::wstring& input) {
 
 } // namespace
 
-std::wstring normalize_path(std::wstring_view input) {
+std::wstring normalize_path(std::wstring_view input, std::wstring_view base) {
     std::wstring path = trim_copy(input);
     if (path.size() >= 2) {
         const wchar_t first = path.front();
@@ -86,6 +86,24 @@ std::wstring normalize_path(std::wstring_view input) {
     path = strip_extended_prefix(std::move(path));
     path = expand_environment(path);
     std::ranges::replace(path, L'/', L'\\');
+
+    if (!base.empty()) {
+        std::wstring base_path(base);
+        std::ranges::replace(base_path, L'/', L'\\');
+        if (root_length(path) == 0) {
+            if (!base_path.empty() && base_path.back() != L'\\') {
+                base_path.push_back(L'\\');
+            }
+            path = base_path + path;
+        } else if (!path.empty() && path.front() == L'\\' &&
+                   (path.size() == 1 || path[1] != L'\\')) {
+            // A rooted path keeps the drive or UNC share of the current folder.
+            const std::size_t base_root = root_length(base_path);
+            if (base_root > 0) {
+                path = base_path.substr(0, base_root) + path;
+            }
+        }
+    }
 
     if (path.size() == 2 && path[1] == L':') {
         path.push_back(L'\\');

@@ -13,8 +13,10 @@ struct BreadcrumbSegment {
 
 /// Trim whitespace and a matching pair of surrounding quotes, expand environment
 /// variables, normalize separators and resolve the path to an absolute path.
-/// The result never keeps a trailing separator except at a filesystem root.
-std::wstring normalize_path(std::wstring_view input);
+/// A relative input is resolved against `base` when it is provided, otherwise
+/// against the process working directory. The result never keeps a trailing
+/// separator except at a filesystem root.
+std::wstring normalize_path(std::wstring_view input, std::wstring_view base = {});
 
 /// Convert a canonical path to the extended-length form used for filesystem APIs.
 std::wstring to_extended_path(const std::wstring& canonical_path);

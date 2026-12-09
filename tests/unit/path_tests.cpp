@@ -25,6 +25,15 @@ UF_TEST(normalize_resolves_relative_segments) {
     UF_CHECK(normalize_path(L"C:\\Windows\\System32\\..\\Temp") == L"C:\\Windows\\Temp");
 }
 
+UF_TEST(normalize_resolves_relative_input_against_a_base) {
+    UF_CHECK(normalize_path(L"System32", L"C:\\Windows") == L"C:\\Windows\\System32");
+    UF_CHECK(normalize_path(L"System32/", L"C:\\Windows/") == L"C:\\Windows\\System32");
+    UF_CHECK(normalize_path(L"..", L"C:\\Windows") == L"C:\\");
+    UF_CHECK(normalize_path(L"\\Temp", L"D:\\Data") == L"D:\\Temp");
+    UF_CHECK(normalize_path(L"Sub/Child", L"D:\\Data") == L"D:\\Data\\Sub\\Child");
+    UF_CHECK(normalize_path(L"C:\\Windows", L"D:\\Data") == L"C:\\Windows");
+}
+
 UF_TEST(normalize_expands_environment_variables) {
     SetEnvironmentVariableW(L"UNFORGETTABLE_TEST_DIR", L"C:\\Windows");
     const std::wstring path = normalize_path(L"%UNFORGETTABLE_TEST_DIR%\\System32");

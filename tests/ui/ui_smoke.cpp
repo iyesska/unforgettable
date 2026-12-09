@@ -1391,6 +1391,52 @@ int main(int argc, char** argv) {
                 check(renamed, "committing the rename through UI Automation renames the file");
             }
         }
+
+        // Relative address input resolves against the current folder instead of
+        // the process working directory.
+        ComPtr<IUIAutomationElement> relative_path =
+            find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+        check(set_value(relative_path.Get(), L"Folder"),
+              "the address bar accepts a relative folder name");
+        const bool relative_navigated = wait_for_app(
+            [&] {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                if (current == nullptr) {
+                    return false;
+                }
+                ComPtr<IUIAutomationElement> list =
+                    find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                return list != nullptr &&
+                       same_text(read_string(list.Get(), UIA_NamePropertyId),
+                                 folder + L"\\Folder");
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] a relative path navigates from the current folder\n",
+                    relative_navigated ? "PASS" : "FAIL");
+        check(relative_navigated, "typing Folder opens the child of the current folder");
+
+        ComPtr<IUIAutomationElement> parent_path =
+            find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+        check(set_value(parent_path.Get(), L".."),
+              "the address bar accepts a parent-relative path");
+        const bool parent_navigated = wait_for_app(
+            [&] {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                if (current == nullptr) {
+                    return false;
+                }
+                ComPtr<IUIAutomationElement> list =
+                    find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                return list != nullptr &&
+                       same_text(read_string(list.Get(), UIA_NamePropertyId), folder);
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] a parent-relative path returns to the parent\n",
+                    parent_navigated ? "PASS" : "FAIL");
+        check(parent_navigated, "typing .. returns to the parent of the current folder");
+
         SetWindowPos(app_window, nullptr, original_window.left, original_window.top,
                      original_window.right - original_window.left,
                      original_window.bottom - original_window.top, SWP_NOZORDER | SWP_NOACTIVATE);

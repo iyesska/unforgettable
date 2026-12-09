@@ -555,7 +555,7 @@ void Toolbar::CommitActiveEditing() {
     if (!editing_) {
         return;
     }
-    const std::wstring normalized = core::normalize_path(edit_buffer_);
+    const std::wstring normalized = core::normalize_path(edit_buffer_, state_.path);
     if (normalized.empty() || core::paths_equal(normalized, state_.path)) {
         CancelEditing();
         return;
@@ -856,7 +856,7 @@ void Toolbar::BeginEditing(bool select_all) {
 }
 
 void Toolbar::CommitEditing() {
-    std::wstring normalized = core::normalize_path(edit_buffer_);
+    std::wstring normalized = core::normalize_path(edit_buffer_, state_.path);
     if (normalized.empty()) {
         MessageBeep(MB_ICONWARNING);
         return;
