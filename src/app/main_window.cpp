@@ -1,7 +1,6 @@
 #include "app/main_window.h"
 
 #include "app/app_resources.h"
-#include "app/diagnostics.h"
 #include "core/filesystem/batch_rename.h"
 #include "core/filesystem/drop_rules.h"
 #include "core/filesystem/format_utils.h"
@@ -34,101 +33,6 @@
 
 namespace uf::app {
 namespace {
-
-int log_unhandled_exception(EXCEPTION_POINTERS* information) {
-    const EXCEPTION_RECORD* record =
-        information != nullptr ? information->ExceptionRecord : nullptr;
-    if (record == nullptr) {
-        trace_event("unhandled exception without a record");
-        return EXCEPTION_EXECUTE_HANDLER;
-    }
-    char buffer[256]{};
-    _snprintf_s(buffer, sizeof(buffer), _TRUNCATE,
-                "unhandled exception code=0x%08lX flags=0x%08lX address=%p "
-                "info0=%p info1=%p info2=%p",
-                static_cast<unsigned long>(record->ExceptionCode),
-                static_cast<unsigned long>(record->ExceptionFlags),
-                record->ExceptionAddress,
-                reinterpret_cast<void*>(record->ExceptionInformation[0]),
-                reinterpret_cast<void*>(record->ExceptionInformation[1]),
-                reinterpret_cast<void*>(record->ExceptionInformation[2]));
-    trace_event(buffer);
-    trace_value("main module base=%lld",
-                static_cast<long long>(reinterpret_cast<std::uintptr_t>(
-                    GetModuleHandleW(nullptr))));
-    {
-        HMODULE fault_module = nullptr;
-        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           reinterpret_cast<LPCWSTR>(record->ExceptionAddress),
-                           &fault_module);
-        wchar_t fault_path[MAX_PATH]{};
-        GetModuleFileNameW(fault_module, fault_path, MAX_PATH);
-        const wchar_t* fault_name = wcsrchr(fault_path, L'\\');
-        fault_name = fault_name != nullptr ? fault_name + 1 : fault_path;
-        _snprintf_s(buffer, sizeof(buffer), _TRUNCATE,
-                    "fault module=%ls offset=0x%llX",
-                    fault_name,
-                    static_cast<unsigned long long>(
-                        reinterpret_cast<std::uintptr_t>(record->ExceptionAddress) -
-                        reinterpret_cast<std::uintptr_t>(fault_module)));
-        trace_event(buffer);
-    }
-
-    if (information->ContextRecord != nullptr) {
-#if defined(_M_ARM64)
-        const CONTEXT* context = information->ContextRecord;
-        _snprintf_s(buffer, sizeof(buffer), _TRUNCATE,
-                    "context pc=%p sp=%p lr=%p fp=%p x0=%p x1=%p x8=%p x19=%p "
-                    "x20=%p x21=%p x25=%p x26=%p",
-                    reinterpret_cast<void*>(context->Pc), reinterpret_cast<void*>(context->Sp),
-                    reinterpret_cast<void*>(context->Lr),
-                    reinterpret_cast<void*>(context->Fp), reinterpret_cast<void*>(context->X0),
-                    reinterpret_cast<void*>(context->X1), reinterpret_cast<void*>(context->X8),
-                    reinterpret_cast<void*>(context->X19), reinterpret_cast<void*>(context->X20),
-                    reinterpret_cast<void*>(context->X21),
-                    reinterpret_cast<void*>(context->X25),
-                    reinterpret_cast<void*>(context->X26));
-        trace_event(buffer);
-        __try {
-            const auto* file_list =
-                reinterpret_cast<const std::uintptr_t*>(context->X19);
-            _snprintf_s(buffer, sizeof(buffer), _TRUNCATE,
-                        "file list state listing=%p rows=%p..%p cap=%p error=%p",
-                        reinterpret_cast<void*>(file_list[0x20 / 8]),
-                        reinterpret_cast<void*>(file_list[0x50 / 8]),
-                        reinterpret_cast<void*>(file_list[0x58 / 8]),
-                        reinterpret_cast<void*>(file_list[0x60 / 8]),
-                        reinterpret_cast<void*>(file_list[0x340 / 8]));
-            trace_event(buffer);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            trace_event("file list state unavailable");
-        }
-#endif
-    }
-
-    void* frames[40]{};
-    const USHORT count = RtlCaptureStackBackTrace(0, 40, frames, nullptr);
-    trace_value("stack frame count=%lld", static_cast<long long>(count));
-    for (USHORT index = 0; index < count; ++index) {
-        HMODULE module = nullptr;
-        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           reinterpret_cast<LPCWSTR>(frames[index]), &module);
-        wchar_t module_path[MAX_PATH]{};
-        GetModuleFileNameW(module, module_path, MAX_PATH);
-        const wchar_t* module_name = wcsrchr(module_path, L'\\');
-        module_name = module_name != nullptr ? module_name + 1 : module_path;
-        const auto offset = reinterpret_cast<std::uintptr_t>(frames[index]) -
-                            reinterpret_cast<std::uintptr_t>(module);
-        _snprintf_s(buffer, sizeof(buffer), _TRUNCATE,
-                    "frame %u pc=%p %ls+0x%llX",
-                    static_cast<unsigned int>(index), frames[index], module_name,
-                    static_cast<unsigned long long>(offset));
-        trace_event(buffer);
-    }
-    return EXCEPTION_EXECUTE_HANDLER;
-}
 
 constexpr wchar_t kWindowClass[] = L"Unforgettable.Native.Window";
 constexpr UINT kCaretTimerId = 1;
@@ -464,17 +368,7 @@ LRESULT CALLBACK MainWindow::WindowProc(HWND window, UINT message, WPARAM wparam
     if (self == nullptr) {
         return DefWindowProcW(window, message, wparam, lparam);
     }
-    return self->DispatchMessageWithBarrier(message, wparam, lparam);
-}
-
-LRESULT MainWindow::DispatchMessageWithBarrier(UINT message, WPARAM wparam, LPARAM lparam) {
-    __try {
-        return HandleMessage(message, wparam, lparam);
-    } __except (log_unhandled_exception(GetExceptionInformation())) {
-        trace_value("failing message %lld", static_cast<long long>(message));
-        TerminateProcess(GetCurrentProcess(), 0xC000041DU);
-        return 0;
-    }
+    return self->HandleMessage(message, wparam, lparam);
 }
 
 bool MainWindow::initialize(std::wstring& error) {
@@ -793,7 +687,6 @@ std::wstring MainWindow::accessibility_entry_id(Pane pane, std::size_t row,
 }
 
 platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
-    trace_event("accessibility tree begin");
     using platform::AccessibilityNode;
     AccessibilityNode root;
     root.id = L"root";
@@ -1084,7 +977,6 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         accessibility_bounds(status_bar_.bounds()));
     status.help = core::tr(L"Status");
     root.children.push_back(std::move(status));
-    trace_event("accessibility tree end");
     return root;
 }
 
@@ -1196,10 +1088,8 @@ void MainWindow::accessibility_action(const std::wstring& id,
             return;
         }
         if (popup_.activate_item(row)) {
-            trace_event("menu item activated");
             sync_popup_accessibility();
         }
-        trace_event("menu action done");
         return;
     }
     if (id.starts_with(L"toolbar.")) {
@@ -1781,11 +1671,9 @@ void MainWindow::paint_pane_header(Pane pane) {
 
 void MainWindow::paint() {
     if (painting_) {
-        trace_event("nested paint skipped");
         return;
     }
     painting_ = true;
-    trace_event("paint begin");
     if (!renderer_.Begin(theme_.window)) {
         painting_ = false;
         invalidate_all();
@@ -1819,7 +1707,6 @@ void MainWindow::paint() {
         invalidate_all();
     }
     painting_ = false;
-    trace_event("paint end");
 }
 
 ui::StatusInfo MainWindow::build_status_info() const {
@@ -1923,7 +1810,6 @@ bool MainWindow::use_light_theme() const {
 }
 
 void MainWindow::apply_theme() {
-    trace_event("theme begin");
     theme_ = ui::make_theme(use_light_theme(), platform::system_uses_high_contrast());
     if (window_ != nullptr) {
         const BOOL dark = theme_.dark ? TRUE : FALSE;
@@ -1935,9 +1821,7 @@ void MainWindow::apply_theme() {
     if (initialized_) {
         toolbar_.RefreshLayout(renderer_);
     }
-    trace_event("theme layout done");
     invalidate_all();
-    trace_event("theme done");
 }
 
 void MainWindow::navigate_to(std::wstring path, bool add_history) {
@@ -4111,16 +3995,10 @@ void MainWindow::show_popup(std::vector<ui::MenuItem> items, D2D1_POINT_2F ancho
                             bool align_right, std::wstring heading, std::wstring footer) {
     popup_.Show(renderer_, std::move(items), anchor, align_right, std::move(heading),
                 std::move(footer));
-    trace_value("popup width=%lld",
-                static_cast<long long>(popup_.bounds().right - popup_.bounds().left));
-    trace_value("popup height=%lld",
-                static_cast<long long>(popup_.bounds().bottom - popup_.bounds().top));
     sync_popup_accessibility();
 }
 
 void MainWindow::sync_popup_accessibility() {
-    trace_value("popup sync visible=%lld",
-                popup_.visible() ? 1LL : 0LL);
     const bool visible = popup_.visible();
     if (!visible && !accessibility_menu_open_) {
         return;
@@ -4562,7 +4440,6 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
 }
 
 void MainWindow::handle_command(int command) {
-    trace_value("command begin %lld", static_cast<long long>(command));
     sync_popup_accessibility();
     if (command >= kCommandNetworkServerBase &&
         command < kCommandNetworkServerBase + static_cast<int>(network_menu_paths_.size())) {
@@ -5642,16 +5519,12 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         return 1;
 
     case WM_PAINT: {
-        trace_event("wm_paint enter");
         PAINTSTRUCT paint_struct{};
         BeginPaint(window_, &paint_struct);
-        trace_event("wm_paint began");
         if (initialized_) {
             paint();
         }
-        trace_event("wm_paint painted");
         EndPaint(window_, &paint_struct);
-        trace_event("wm_paint done");
         return 0;
     }
 

@@ -1,6 +1,5 @@
 #include "ui/views/file_list_view.h"
 
-#include "app/diagnostics.h"
 #include "core/filesystem/file_name.h"
 #include "core/filesystem/filter.h"
 #include "core/filesystem/format_utils.h"
@@ -405,7 +404,8 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
         for (int row = first_row; row <= last_row; ++row) {
             if (listing_.get() != listing.get() || visible_entries_.data() != rows ||
                 visible_entries_.size() != row_count) {
-                app::trace_event("file list state changed while painting");
+                // A nested message changed the folder while this frame was being
+                // drawn; the next paint will use the new state.
                 break;
             }
             const std::size_t row_index = static_cast<std::size_t>(row);
@@ -414,7 +414,6 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
                 D2D1::RectF(row_left, top + 1.0f, row_right, top + kRowHeight - 1.0f);
             const std::uint32_t entry_index = visible_entries_[row_index];
             if (entry_index >= listing->entries->size()) {
-                app::trace_event("file list row index out of range while painting");
                 break;
             }
             const core::FileEntry& entry = (*listing->entries)[entry_index];
