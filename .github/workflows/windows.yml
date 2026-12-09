@@ -51,6 +51,7 @@ jobs:
           path: |
             build/arm64/release-arm64/bin/Unforgettable.exe
             build/arm64/release-arm64/bin/Unforgettable.pdb
+            build/arm64/release-arm64/Unforgettable.map
           if-no-files-found: warn
 
       - name: Package portable ARM64

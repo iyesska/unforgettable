@@ -191,7 +191,8 @@ target_compile_options(unforgettable PRIVATE
     /EHsc
     /Zc:preprocessor
 )
-target_link_options(unforgettable PRIVATE /MANIFEST:NO)
+target_link_options(unforgettable PRIVATE /MANIFEST:NO
+    "/MAP:${CMAKE_BINARY_DIR}/Unforgettable.map")
 set_target_properties(unforgettable PROPERTIES OUTPUT_NAME "Unforgettable")
 
 option(UNFORGETTABLE_BUILD_TESTS "Build the native test executables" ON)
