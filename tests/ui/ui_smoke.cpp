@@ -437,8 +437,15 @@ int main(int argc, char** argv) {
         check(list_rect.right > list_rect.left && list_rect.bottom > list_rect.top,
               "the file list has real screen bounds");
 
-        std::vector<ComPtr<IUIAutomationElement>> rows = children(automation.Get(), list.Get());
-        std::printf("[ %s ] rows are exposed\n", rows.size() >= 3 ? "PASS" : "FAIL");
+        std::vector<ComPtr<IUIAutomationElement>> rows;
+        const bool rows_appeared = wait_for(
+            [&] {
+                rows = children(automation.Get(), list.Get());
+                return contains_name(rows, L"alpha.txt") &&
+                       contains_name(rows, L"beta.txt") && contains_name(rows, L"Folder");
+            },
+            kActionTimeoutMs);
+        std::printf("[ %s ] rows are exposed\n", rows_appeared ? "PASS" : "FAIL");
         check(contains_name(rows, L"alpha.txt"), "alpha.txt is exposed as a row");
         check(contains_name(rows, L"beta.txt"), "beta.txt is exposed as a row");
         check(contains_name(rows, L"Folder"), "Folder is exposed as a row");
