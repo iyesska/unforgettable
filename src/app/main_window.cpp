@@ -567,6 +567,9 @@ void MainWindow::on_selection_changed(Pane pane) {
         accessibility_->NotifySelectionChanged(list_id, std::move(selected_ids),
                                                std::move(focused_id));
     }
+    if (accessibility_ != nullptr) {
+        notify_accessibility_name(L"status", ui::StatusBar::Describe(build_status_info()));
+    }
     invalidate_all();
 }
 
@@ -1797,9 +1800,9 @@ void MainWindow::update_toolbar() {
         accessibility_filter_visible_ = filter_visible;
         notify_accessibility_structure(L"toolbar");
     }
-    notify_accessibility_value(L"toolbar.path", toolbar_.path_text());
-    notify_accessibility_value(L"toolbar.filter", toolbar_.filter_text());
     if (accessibility_ != nullptr) {
+        notify_accessibility_value(L"toolbar.path", toolbar_.path_text());
+        notify_accessibility_value(L"toolbar.filter", toolbar_.filter_text());
         const std::wstring& current = path_for(focused_pane());
         const std::vector<ui::SidebarItem>& places = sidebar_.items();
         std::vector<std::wstring> selected;
@@ -5626,6 +5629,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             KillTimer(window_, kStatusTimerId);
             status_message_.clear();
             invalidate_status();
+            notify_accessibility_name(L"status", ui::StatusBar::Describe(build_status_info()));
         } else if (wparam == kDropRefreshTimerId) {
             KillTimer(window_, kDropRefreshTimerId);
             refresh_pane(Pane::Primary);
