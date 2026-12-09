@@ -114,6 +114,7 @@ constexpr int kCommandBackgroundExitSearch = 2114;
 constexpr int kCommandBackgroundSearchContents = 2115;
 constexpr int kCommandBackgroundExtractAllTo = 2116;
 constexpr int kCommandBackgroundExtractAll = 2112;
+constexpr int kCommandBackgroundTerminal = 2117;
 
 constexpr int kCommandSidebarOpenTab = 2201;
 constexpr int kCommandSidebarFavorite = 2202;
@@ -4528,6 +4529,8 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
                       Icon::Split, split_visible_, true, false, false, false });
     items.push_back({ kCommandBackgroundReveal, core::tr(L"Show folder in Explorer"), L"", Icon::External,
                       false, true, false, false, false });
+    items.push_back({ kCommandBackgroundTerminal, core::tr(L"Open in Terminal"), L"", Icon::External,
+                      false, true, false, false, false });
     const bool favorite = is_favorite(context_base_path_);
     items.push_back({ favorite ? kCommandBackgroundUnfavorite : kCommandBackgroundFavorite,
                       favorite ? core::tr(L"Remove from favorites") : core::tr(L"Add current folder to favorites"),
@@ -4539,6 +4542,39 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     show_popup(std::move(items), anchor, false,
                core::tr(searching ? L"SEARCH RESULTS" : L"FOLDER"), context_base_path_);
     invalidate_all();
+}
+
+void MainWindow::open_terminal(const std::wstring& path) {
+    if (path.empty()) {
+        return;
+    }
+    std::wstring executable = L"powershell.exe";
+    wchar_t windows[MAX_PATH]{};
+    const DWORD windows_length = GetEnvironmentVariableW(L"SystemRoot", windows, MAX_PATH);
+    if (windows_length > 0 && windows_length < MAX_PATH) {
+        const std::wstring candidate =
+            std::wstring(windows, windows_length) +
+            L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+        if (GetFileAttributesW(candidate.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            executable = candidate;
+        }
+    }
+
+    // The path is passed as the working directory, never interpolated into
+    // the command line, so folder names cannot change the command.
+    std::wstring command_line = L"powershell.exe -NoLogo -NoExit";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    const BOOL started =
+        CreateProcessW(executable.c_str(), command_line.data(), nullptr, nullptr, FALSE, 0,
+                       nullptr, path.c_str(), &startup, &process);
+    if (started == FALSE) {
+        show_status_message(core::tr(L"Windows could not open a terminal here."));
+        return;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
 }
 
 void MainWindow::handle_command(int command) {
@@ -4795,6 +4831,9 @@ void MainWindow::handle_command(int command) {
         break;
     case kCommandBackgroundRefresh:
         refresh_pane(context_pane_);
+        break;
+    case kCommandBackgroundTerminal:
+        open_terminal(context_base_path_);
         break;
     case kCommandBackgroundSearch:
         begin_search();

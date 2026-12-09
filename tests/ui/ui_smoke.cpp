@@ -844,6 +844,22 @@ int main(int argc, char** argv) {
                 background_menu_opened ? "PASS" : "FAIL");
             check(background_menu_opened, "the folder menu opens from empty list space");
 
+            bool terminal_listed = false;
+            if (background_menu != nullptr) {
+                for (const ComPtr<IUIAutomationElement>& item :
+                     children(automation.Get(), background_menu.Get())) {
+                    const std::wstring name = read_string(item.Get(), UIA_NamePropertyId);
+                    if (name.find(L"Open in Terminal") != std::wstring::npos ||
+                        name.find(L"Abrir en el Terminal") != std::wstring::npos) {
+                        terminal_listed = read_bool(item.Get(), UIA_IsEnabledPropertyId);
+                        break;
+                    }
+                }
+            }
+            std::printf("[ %s ] the folder menu offers a terminal in the folder\n",
+                        terminal_listed ? "PASS" : "FAIL");
+            check(terminal_listed, "the folder terminal action is exposed and enabled");
+
             bool search_invoked = false;
             if (background_menu != nullptr) {
                 for (const ComPtr<IUIAutomationElement>& item :
