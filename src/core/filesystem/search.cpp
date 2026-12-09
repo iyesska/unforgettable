@@ -576,7 +576,7 @@ SearchResult SearchDirectoryTree(const std::wstring& root, const std::wstring& q
     const bool match_relative = multiple_terms || has_path_separator(query);
     const bool search_contents = options.search_contents && !has_path_separator(query);
 
-    while (!pending.empty() && !result.truncated && !result.canceled) {
+    while (!pending.empty() && !result.canceled) {
         if (is_canceled && is_canceled()) {
             result.canceled = true;
             break;
@@ -645,10 +645,6 @@ SearchResult SearchDirectoryTree(const std::wstring& root, const std::wstring& q
                 entry.icon_index =
                     platform::shell_icon_index(full_path, is_directory, attributes);
                 result.entries.push_back(std::move(entry));
-                if (result.entries.size() >= options.max_results) {
-                    result.truncated = true;
-                    break;
-                }
             }
 
             if (is_directory && !is_reparse) {

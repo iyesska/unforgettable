@@ -35,7 +35,6 @@ UF_TEST(search_finds_files_in_subdirectories) {
     const SearchResult result = SearchDirectoryTree(temp.path(), L"alpha", SearchOptions{});
     UF_CHECK(result.error_code == ERROR_SUCCESS);
     UF_CHECK(!result.canceled);
-    UF_CHECK(!result.truncated);
     UF_CHECK(result.entries.size() == 2);
     UF_CHECK(find_entry(result, L"alpha.txt") != nullptr);
     UF_CHECK(find_entry(result, L"other-alpha.txt") != nullptr);
@@ -95,16 +94,14 @@ UF_TEST(search_respects_hidden_and_system_options) {
     UF_CHECK(SearchDirectoryTree(temp.path(), L"note", with_hidden).entries.size() == 2);
 }
 
-UF_TEST(search_reports_truncation) {
+UF_TEST(search_returns_every_match) {
     TempDirectory temp;
-    for (int index = 0; index < 5; ++index) {
+    for (int index = 0; index < 10001; ++index) {
         UF_REQUIRE(temp.write_file(L"match-" + std::to_wstring(index) + L".txt", "x"));
     }
-    SearchOptions options;
-    options.max_results = 2;
-    const SearchResult result = SearchDirectoryTree(temp.path(), L"match", options);
-    UF_CHECK(result.truncated);
-    UF_CHECK(result.entries.size() == 2);
+    const SearchResult result = SearchDirectoryTree(temp.path(), L"match", SearchOptions{});
+    UF_CHECK(result.canceled == false);
+    UF_CHECK(result.entries.size() == 10001);
 }
 
 UF_TEST(search_can_be_canceled) {

@@ -77,7 +77,7 @@ private:
         std::wstring search_root;
         bool search_active = false;
         bool search_running = false;
-        bool search_truncated = false;
+    
     };
 
     struct ClosedTab {

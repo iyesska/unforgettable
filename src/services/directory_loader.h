@@ -36,7 +36,6 @@ public:
         std::uint64_t free_bytes = 0;
         std::uint64_t total_bytes = 0;
         bool has_free_space = false;
-        bool truncated = false;
     };
 
     DirectoryLoader(HWND notify_window, UINT notify_message);

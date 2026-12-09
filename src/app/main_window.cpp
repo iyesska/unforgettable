@@ -1731,9 +1731,6 @@ ui::StatusInfo MainWindow::build_status_info() const {
         const TabState& tab = tabs_[active_tab_];
         if (tab.search_running) {
             info.message = core::tr(L"Searching subfolders\u2026");
-        } else if (tab.search_truncated) {
-            info.message = core::tr(L"Showing the first {} results for \"{}\"",
-                                    { std::to_wstring(info.item_count), tab.search_query });
         } else if (info.item_count == 1) {
             info.message =
                 core::tr(L"1 result for \"{}\"", { tab.search_query });
@@ -2135,7 +2132,6 @@ void MainWindow::on_directory_result() {
             }
         } else if (outcome.kind == services::DirectoryLoader::Outcome::Kind::Search) {
             tab.search_running = false;
-            tab.search_truncated = outcome.truncated;
             const bool no_results =
                 outcome.error.empty() && outcome.listing && outcome.listing->size() == 0;
             const std::wstring empty_title =
@@ -3918,7 +3914,6 @@ void MainWindow::begin_search() {
         const std::wstring seed(file_list_.filter());
         tab.search_active = true;
         tab.search_running = false;
-        tab.search_truncated = false;
         tab.search_query = seed;
         tab.search_root = current_path_;
         file_list_.SetFilter({});
@@ -3948,7 +3943,6 @@ void MainWindow::end_search(bool reload) {
     }
     tab.search_active = false;
     tab.search_running = false;
-    tab.search_truncated = false;
     tab.search_query.clear();
     tab.search_root.clear();
     KillTimer(window_, kSearchTimerId);
@@ -3978,7 +3972,6 @@ void MainWindow::start_search(std::wstring query) {
     }
     tab.search_root = current_path_;
     tab.search_running = true;
-    tab.search_truncated = false;
     file_list_.SetLoading(true);
     loading_ = true;
     tab.loading = true;

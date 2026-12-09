@@ -1629,7 +1629,7 @@ core::SearchResult SearchArchiveTree(const std::wstring& virtual_root, const std
     pending.push_back({ virtual_root, {} });
     std::size_t checked = 0;
 
-    while (!pending.empty() && !result.truncated && !result.canceled) {
+    while (!pending.empty() && !result.canceled) {
         if (is_canceled && is_canceled()) {
             result.canceled = true;
             break;
@@ -1682,10 +1682,6 @@ core::SearchResult SearchArchiveTree(const std::wstring& virtual_root, const std
             if (matched) {
                 entry.name = relative;
                 result.entries.push_back(std::move(entry));
-                if (result.entries.size() >= options.max_results) {
-                    result.truncated = true;
-                    break;
-                }
             }
             if (is_directory) {
                 pending.push_back(

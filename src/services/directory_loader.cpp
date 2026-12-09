@@ -204,7 +204,6 @@ void DirectoryLoader::Run() {
             outcome.kind = Outcome::Kind::Search;
             outcome.token = token;
             outcome.error = found.error_message;
-            outcome.truncated = found.truncated;
             outcome.elapsed_microseconds = found.elapsed_microseconds;
             outcome.listing = core::make_listing(task.path, std::move(found.entries), task.sort,
                                                 found.error_message);

@@ -18,15 +18,14 @@ struct SearchOptions {
     /// always match; contents are only read for files whose path did not match.
     /// Text is streamed, so files of any size can be scanned in bounded memory.
     bool search_contents = false;
-    std::size_t max_results = 10000;
 };
 
 struct SearchResult {
-    /// Matches with their path relative to the search root in `name`.
+    /// Matches with their path relative to the search root in `name`. Every
+    /// match is kept; there is no result cap.
     std::vector<FileEntry> entries;
     std::size_t visited_directories = 0;
     bool canceled = false;
-    bool truncated = false;
     DWORD error_code = ERROR_SUCCESS;
     std::wstring error_message;
     std::uint64_t elapsed_microseconds = 0;
