@@ -1990,6 +1990,15 @@ void MainWindow::apply_theme() {
 }
 
 void MainWindow::navigate_to(std::wstring path, bool add_history) {
+    // Any navigation ends an active address or filter edit. Committed editors
+    // clear this flag first, but breadcrumbs, hidden segments, sidebar places
+    // and automation actions can navigate while the editor is still open.
+    if (toolbar_.IsEditing()) {
+        toolbar_.CancelEditing();
+        if (focus_ == FocusArea::Path) {
+            set_focus_area(FocusArea::List);
+        }
+    }
     if (focused_pane() == Pane::Secondary) {
         navigate_secondary_to(std::move(path), add_history);
     } else {
