@@ -580,6 +580,29 @@ int main(int argc, char** argv) {
     std::printf("[ %s ] the back button returns to the folder\n", returned ? "PASS" : "FAIL");
     check(returned, "invoking back restores the previous folder");
 
+    ComPtr<IUIAutomationElement> new_tab =
+        find_by_id(automation.Get(), window.Get(), L"tab.new");
+    check(invoke(new_tab.Get()), "the new tab button accepts an invoke request");
+    ComPtr<IUIAutomationElement> second_tab;
+    const bool tab_created = wait_for_app(
+        [&] {
+            second_tab = find_by_id(automation.Get(), window.Get(), L"tab.1");
+            return second_tab != nullptr;
+        },
+        kActionTimeoutMs, process);
+    std::printf("[ %s ] a second tab appears\n", tab_created ? "PASS" : "FAIL");
+    check(tab_created, "invoking the new tab button creates a tab");
+
+    ComPtr<IUIAutomationElement> first_tab =
+        find_by_id(automation.Get(), window.Get(), L"tab.0");
+    check(select(first_tab.Get()), "the first tab accepts a selection request");
+    const bool tab_switched = wait_for_app(
+        [&] { return selected(first_tab.Get()) && !selected(second_tab.Get()); },
+        kActionTimeoutMs, process);
+    std::printf("[ %s ] switching tabs moves the tab selection\n",
+                tab_switched ? "PASS" : "FAIL");
+    check(tab_switched, "the previous tab stops reporting itself as selected");
+
     ComPtr<IUIAutomationElement> settings =
         find_by_id(automation.Get(), window.Get(), L"toolbar.settings");
     check(invoke(settings.Get()), "the settings button accepts an invoke request");

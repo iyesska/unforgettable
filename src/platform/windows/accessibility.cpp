@@ -165,10 +165,29 @@ struct Host {
     std::function<AccessibilityNode()> build;
     std::function<void(const std::wstring&, AccessibilityAction, const std::wstring&)> action;
     std::atomic<Element*> root{ nullptr };
+    std::atomic<bool> dirty{ true };
+    mutable std::atomic<bool> refresh_pending{ false };
 
     std::shared_ptr<const AccessibilityNode> snapshot() const {
+        if (dirty.load(std::memory_order_relaxed)) {
+            request_refresh();
+        }
         std::lock_guard<std::mutex> lock(mutex);
         return tree;
+    }
+
+    /// Asks the UI thread to publish a fresh tree. Reading a stale snapshot from
+    /// a UI Automation thread never blocks; the client sees the previous tree
+    /// for one message turn and the next read sees the rebuild.
+    void request_refresh() const {
+        if (refresh_pending.exchange(true)) {
+            return;
+        }
+        const HWND host_window = window.load();
+        if (host_window == nullptr ||
+            PostMessageW(host_window, kAccessibilityMessage, 0, 0) == FALSE) {
+            refresh_pending.store(false);
+        }
     }
 
     std::function<AccessibilityNode()> take_build() const {
@@ -204,15 +223,35 @@ struct Host {
         }
         std::unordered_map<std::wstring, std::wstring> parents;
         index_selection_members(*next, parents);
-        std::lock_guard<std::mutex> lock(mutex);
-        tree = std::move(next);
-        selection_parents = std::move(parents);
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            tree = std::move(next);
+            selection_parents = std::move(parents);
+        }
+        dirty.store(false, std::memory_order_release);
+        refresh_pending.store(false);
     }
 
     /// Rebuilds the snapshot when called from the UI thread. Reads from UI
     /// Automation threads only ever see the immutable tree published here.
     void invalidate() {
+        refresh_pending.store(false);
         if (GetCurrentThreadId() != ui_thread_id) {
+            return;
+        }
+        if (UiaClientsAreListening() == FALSE) {
+            // No assistive technology is running, so skip the expensive rebuild
+            // and refresh the tree the moment a client asks for it.
+            dirty.store(true, std::memory_order_release);
+            return;
+        }
+        rebuild();
+    }
+
+    /// Rebuilds a tree invalidated while no client was listening. Call it from
+    /// the UI thread, before a newly attached client reads the provider.
+    void refresh_if_dirty() {
+        if (GetCurrentThreadId() != ui_thread_id || !dirty.load(std::memory_order_acquire)) {
             return;
         }
         rebuild();
@@ -985,6 +1024,7 @@ public:
     }
 
     [[nodiscard]] IRawElementProviderSimple* Root() override {
+        host_->refresh_if_dirty();
         return root_.Get();
     }
 
@@ -1001,43 +1041,6 @@ public:
         if (element != nullptr) {
             UiaRaiseStructureChangedEvent(element.Get(), StructureChangeType_ChildrenInvalidated,
                                           nullptr, 0);
-        }
-    }
-
-    void NotifySelectionChanged(std::wstring_view node_id) override {
-        host_->invalidate();
-        if (UiaClientsAreListening() == FALSE) {
-            return;
-        }
-        const Tree tree = host_->snapshot();
-        if (tree == nullptr) {
-            return;
-        }
-        std::vector<std::size_t> search_path;
-        std::vector<std::size_t> found_path;
-        const AccessibilityNode* node = find_node(*tree, node_id, search_path, &found_path);
-        if (node == nullptr) {
-            return;
-        }
-
-        // Raising an event can reenter the provider, so copy every id while the
-        // snapshot that describes this selection is still held here.
-        std::vector<std::wstring> selected_ids;
-        for (const AccessibilityNode& child : node->children) {
-            if (child.selected) {
-                selected_ids.push_back(child.id);
-            }
-        }
-
-        ComPtr<Element> container = element_for_id(host_, node_id);
-        if (container != nullptr) {
-            UiaRaiseAutomationEvent(container.Get(), UIA_Selection_InvalidatedEventId);
-        }
-        for (const std::wstring& id : selected_ids) {
-            ComPtr<Element> item = element_for_id(host_, id);
-            if (item != nullptr) {
-                UiaRaiseAutomationEvent(item.Get(), UIA_SelectionItem_ElementSelectedEventId);
-            }
         }
     }
 

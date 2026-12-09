@@ -91,7 +91,7 @@ private:
     static constexpr UINT kPreviewReadyMessage = WM_APP + 4;
     static constexpr UINT kThumbnailMessage = WM_APP + 5;
     static constexpr UINT kNetworkMessage = WM_APP + 6;
-    static constexpr UINT kAccessibilityMessage = WM_APP + 7;
+    static constexpr UINT kAccessibilityMessage = platform::kAccessibilityMessage;
 
     LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
@@ -278,6 +278,7 @@ private:
     bool persist_session_ = true;
     std::wstring initial_path_;
     std::vector<TabState> tabs_;
+    std::vector<std::wstring> accessibility_tab_titles_;
     std::vector<ClosedTab> closed_tabs_;
     std::size_t active_tab_ = 0;
     core::NavigationHistory history_;

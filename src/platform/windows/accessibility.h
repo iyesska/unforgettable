@@ -16,6 +16,11 @@
 
 namespace uf::platform {
 
+/// Window message the provider uses to run accessibility work on the UI thread.
+/// A zero lparam asks the host to rebuild a snapshot that went stale while no
+/// client was listening; any other lparam carries an action request.
+inline constexpr UINT kAccessibilityMessage = WM_APP + 7;
+
 /// One element of the custom-rendered interface, described to UI Automation.
 /// Coordinates are physical screen pixels, because the window is per-monitor
 /// DPI aware and UIA clients draw focus rectangles around these rectangles.
@@ -63,7 +68,6 @@ public:
     virtual void Invalidate() = 0;
 
     virtual void NotifyStructureChanged(std::wstring_view node_id) = 0;
-    virtual void NotifySelectionChanged(std::wstring_view node_id) = 0;
     /// Updates a selection container without rebuilding the whole tree. Use it
     /// for long lists, where rebuilding on every keystroke would copy every row.
     virtual void NotifySelectionChanged(std::wstring_view node_id,

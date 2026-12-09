@@ -1789,7 +1789,16 @@ void MainWindow::update_toolbar() {
     notify_accessibility_name(L"toolbar.path");
     notify_accessibility_name(L"toolbar.filter");
     if (accessibility_ != nullptr) {
-        accessibility_->NotifySelectionChanged(L"sidebar");
+        const std::wstring& current = path_for(focused_pane());
+        const std::vector<ui::SidebarItem>& places = sidebar_.items();
+        std::vector<std::wstring> selected;
+        for (std::size_t index = 0; index < places.size(); ++index) {
+            if (core::paths_equal(places[index].path, current)) {
+                selected.push_back(L"sidebar." + std::to_wstring(index));
+                break;
+            }
+        }
+        accessibility_->NotifySelectionChanged(L"sidebar", std::move(selected), std::nullopt);
     }
 }
 
@@ -2431,16 +2440,30 @@ std::wstring MainWindow::tab_title(const std::wstring& path) const {
 
 void MainWindow::update_tab_strip() {
     std::vector<ui::TabStripItem> items;
+    std::vector<std::wstring> titles;
     items.reserve(tabs_.size());
+    titles.reserve(tabs_.size());
     for (std::size_t index = 0; index < tabs_.size(); ++index) {
         const std::wstring& path = index == active_tab_ ? current_path_ : tabs_[index].path;
-        items.push_back({ tab_title(path), ui::Icon::Folder, index == active_tab_ });
+        std::wstring title = tab_title(path);
+        items.push_back({ title, ui::Icon::Folder, index == active_tab_ });
+        titles.push_back(std::move(title));
     }
     tab_strip_.SetTabs(std::move(items), active_tab_);
-    notify_accessibility_structure(L"tabs");
-    if (accessibility_ != nullptr) {
-        accessibility_->NotifySelectionChanged(L"tabs");
+    const bool structure_changed = titles != accessibility_tab_titles_;
+    accessibility_tab_titles_ = std::move(titles);
+    if (accessibility_ == nullptr) {
+        return;
     }
+    if (structure_changed) {
+        accessibility_->NotifyStructureChanged(L"tabs");
+        return;
+    }
+    std::vector<std::wstring> selected;
+    if (active_tab_ < accessibility_tab_titles_.size()) {
+        selected.push_back(L"tab." + std::to_wstring(active_tab_));
+    }
+    accessibility_->NotifySelectionChanged(L"tabs", std::move(selected), std::nullopt);
 }
 
 void MainWindow::create_new_tab() {
@@ -5921,6 +5944,12 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         return 0;
 
     case kAccessibilityMessage: {
+        if (lparam == 0) {
+            if (accessibility_ != nullptr) {
+                accessibility_->Invalidate();
+            }
+            return 0;
+        }
         std::unique_ptr<AccessibilityActionRequest> request(
             reinterpret_cast<AccessibilityActionRequest*>(lparam));
         if (request != nullptr) {
