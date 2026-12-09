@@ -1808,6 +1808,28 @@ const core::FileEntry* FileListView::EntryAt(float x, float y) const {
     return &(*listing_->entries)[visible_entries_[static_cast<std::size_t>(row)]];
 }
 
+std::optional<std::wstring> FileListView::elided_name_at(float x, float y) const {
+    if (!renderer_ || !listing_ || renaming_entry_ ||
+        columns_[0].rect.right <= columns_[0].rect.left) {
+        return std::nullopt;
+    }
+    const core::FileEntry* entry = EntryAt(x, y);
+    if (entry == nullptr || entry->name.empty()) {
+        return std::nullopt;
+    }
+    const float available =
+        columns_[0].rect.right - 6.0f - (columns_[0].rect.left + 33.0f);
+    if (available <= 0.0f) {
+        return std::nullopt;
+    }
+    const DWRITE_FONT_WEIGHT weight =
+        entry->is_directory ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_MEDIUM;
+    if (renderer_->measure_text(entry->name, 12.5f, weight) <= available) {
+        return std::nullopt;
+    }
+    return entry->name;
+}
+
 bool FileListView::CanStartDrag(float x, float y) const {
     if (!listing_ || renaming_entry_ || !error_message_.empty()) {
         return false;

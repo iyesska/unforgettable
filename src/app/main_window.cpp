@@ -47,6 +47,7 @@ constexpr UINT kSearchTimerId = 7;
 // wrong handler and the list never refreshed.
 constexpr UINT kWatchTimerId = 8;
 constexpr UINT kSecondaryWatchTimerId = 9;
+constexpr UINT kTooltipTimerId = 10;
 constexpr UINT kCaretIntervalMs = 530;
 constexpr UINT kMetricsIntervalMs = 2000;
 constexpr UINT kStatusMessageMs = 3200;
@@ -54,6 +55,8 @@ constexpr UINT kDropRefreshDelayMs = 700;
 constexpr UINT kSpringOpenDelayMs = 800;
 constexpr UINT kSearchDebounceMs = 250;
 constexpr UINT kWatchDebounceMs = 350;
+constexpr UINT kTooltipDelayMs = 550;
+constexpr float kTooltipMaxWidth = 520.0f;
 constexpr float kPaneHeaderHeight = 34.0f;
 constexpr float kPaneMinWidth = 260.0f;
 constexpr float kPaneGutter = 8.0f;
@@ -194,6 +197,11 @@ ui::Modifiers current_modifiers() {
         (GetKeyState(VK_CONTROL) & 0x8000) != 0,
         (GetKeyState(VK_MENU) & 0x8000) != 0,
     };
+}
+
+D2D1_COLOR_F with_alpha(D2D1_COLOR_F color, float alpha) {
+    color.a *= alpha;
+    return color;
 }
 
 std::wstring entry_full_path(const std::wstring& folder, const core::FileEntry& entry) {
@@ -595,6 +603,7 @@ void MainWindow::on_selection_changed(Pane pane) {
 }
 
 void MainWindow::open_quick_look() {
+    hide_tooltip();
     ui::FileListView& list = list_for(focused_pane());
     if (!list.has_selection()) {
         show_status_message(core::tr(L"Select a file or folder to preview."));
@@ -1033,6 +1042,12 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         root.children.push_back(std::move(menu));
     }
 
+    if (tooltip_visible_ && !tooltip_text_.empty()) {
+        root.children.push_back(accessibility_item(
+            L"tooltip", tooltip_text_, UIA_ToolTipControlTypeId,
+            accessibility_bounds(tooltip_bounds())));
+    }
+
     AccessibilityNode status = accessibility_item(
         L"status", ui::StatusBar::Describe(build_status_info()), UIA_TextControlTypeId,
         accessibility_bounds(status_bar_.bounds()));
@@ -1447,6 +1462,7 @@ void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
 }
 
 void MainWindow::start_drag_from_list() {
+    hide_tooltip();
     drag_pending_ = false;
     if (drag_paths_.empty()) {
         return;
@@ -1797,6 +1813,7 @@ void MainWindow::paint() {
     status_bar_.Paint(renderer_, theme_, build_status_info());
     quick_look_.Paint(renderer_, theme_);
     popup_.Paint(renderer_, theme_);
+    paint_tooltip();
 
     if (!renderer_.End()) {
         invalidate_all();
@@ -4119,6 +4136,7 @@ void MainWindow::start_search(std::wstring query) {
 
 void MainWindow::show_popup(std::vector<ui::MenuItem> items, D2D1_POINT_2F anchor,
                             bool align_right, std::wstring heading, std::wstring footer) {
+    hide_tooltip();
     popup_.Show(renderer_, std::move(items), anchor, align_right, std::move(heading),
                 std::move(footer));
     sync_popup_accessibility();
@@ -5156,9 +5174,143 @@ void MainWindow::handle_mouse_move(float x, float y) {
     if (changed) {
         invalidate_all();
     }
+    update_tooltip(x, y);
+}
+
+std::wstring MainWindow::hover_hint_at(float x, float y) const {
+    if (!initialized_ || popup_.visible() || quick_look_.visible() || drag_pending_ ||
+        split_dragging_) {
+        return {};
+    }
+    const D2D1_POINT_2F point = D2D1::Point2F(x, y);
+    if (ui::contains(tab_strip_.bounds(), point)) {
+        const int index = tab_strip_.TabIndexAt(x, y);
+        if (index >= 0 && static_cast<std::size_t>(index) < tabs_.size()) {
+            return static_cast<std::size_t>(index) == active_tab_
+                       ? current_path_
+                       : tabs_[static_cast<std::size_t>(index)].path;
+        }
+        return {};
+    }
+    if (ui::contains(toolbar_.bounds(), point)) {
+        for (const ui::Toolbar::AccessibilityButton& button : toolbar_.accessibility_buttons()) {
+            if (ui::contains(button.rect, point)) {
+                return button.name;
+            }
+        }
+        return {};
+    }
+    if (ui::contains(sidebar_.bounds(), point)) {
+        const std::wstring path = sidebar_.PathAt(x, y);
+        if (!path.empty()) {
+            return path;
+        }
+        return {};
+    }
+    const Pane pane = split_visible_ && ui::contains(secondary_list_.bounds(), point)
+                          ? Pane::Secondary
+                          : Pane::Primary;
+    if (ui::contains(list_for(pane).bounds(), point)) {
+        if (const std::optional<std::wstring> name = list_for(pane).elided_name_at(x, y)) {
+            return *name;
+        }
+    }
+    return {};
+}
+
+void MainWindow::update_tooltip(float x, float y) {
+    std::wstring hint = hover_hint_at(x, y);
+    if (hint == hover_hint_) {
+        return;
+    }
+    hover_hint_ = std::move(hint);
+    tooltip_anchor_ = D2D1::Point2F(x, y);
+    KillTimer(window_, kTooltipTimerId);
+    if (tooltip_visible_) {
+        tooltip_visible_ = false;
+        tooltip_text_.clear();
+        invalidate_accessibility();
+        invalidate_all();
+    }
+    if (!hover_hint_.empty()) {
+        SetTimer(window_, kTooltipTimerId, kTooltipDelayMs, nullptr);
+    }
+}
+
+void MainWindow::hide_tooltip() {
+    KillTimer(window_, kTooltipTimerId);
+    hover_hint_.clear();
+    if (!tooltip_visible_) {
+        return;
+    }
+    tooltip_visible_ = false;
+    tooltip_text_.clear();
+    invalidate_accessibility();
+    invalidate_all();
+}
+
+D2D1_RECT_F MainWindow::tooltip_bounds() const {
+    if (tooltip_text_.empty() || !initialized_) {
+        return D2D1::RectF();
+    }
+    const float text_width =
+        renderer_.measure_text(tooltip_text_, 11.5f, DWRITE_FONT_WEIGHT_MEDIUM);
+    const float width = std::min(kTooltipMaxWidth, text_width + 24.0f);
+    const float height = 30.0f;
+    float left = tooltip_anchor_.x + 14.0f;
+    float top = tooltip_anchor_.y + 20.0f;
+    const float right_limit = std::max(8.0f, renderer_.width() - 8.0f);
+    const float bottom_limit =
+        std::max(8.0f, renderer_.height() - ui::kStatusBarHeight - 6.0f);
+    if (left + width > right_limit) {
+        left = std::max(8.0f, right_limit - width);
+    }
+    if (top + height > bottom_limit) {
+        top = std::max(8.0f, tooltip_anchor_.y - height - 10.0f);
+    }
+    return D2D1::RectF(left, top, left + width, top + height);
+}
+
+void MainWindow::paint_tooltip() {
+    if (!tooltip_visible_ || tooltip_text_.empty()) {
+        return;
+    }
+    ID2D1HwndRenderTarget* target = renderer_.target();
+    if (target == nullptr) {
+        return;
+    }
+    const D2D1_RECT_F bounds = tooltip_bounds();
+    if (bounds.right <= bounds.left) {
+        return;
+    }
+    for (int layer = 3; layer >= 1; --layer) {
+        const float spread = static_cast<float>(layer) * 2.1f + 1.5f;
+        if (ID2D1SolidColorBrush* shadow = renderer_.brush(
+                with_alpha(theme_.shadow, 0.10f + 0.03f * static_cast<float>(3 - layer)))) {
+            target->FillRoundedRectangle(
+                D2D1::RoundedRect(
+                    D2D1::RectF(bounds.left - spread, bounds.top - spread,
+                                bounds.right + spread, bounds.bottom + spread),
+                    8.0f + spread * 0.3f, 8.0f + spread * 0.3f),
+                shadow);
+        }
+    }
+    if (ID2D1SolidColorBrush* fill = renderer_.brush(theme_.raised)) {
+        target->FillRoundedRectangle(D2D1::RoundedRect(bounds, 8.0f, 8.0f), fill);
+    }
+    if (ID2D1SolidColorBrush* border = renderer_.brush(theme_.border_strong)) {
+        target->DrawRoundedRectangle(D2D1::RoundedRect(bounds, 8.0f, 8.0f), border, 1.0f);
+    }
+    const D2D1_RECT_F text_rect =
+        D2D1::RectF(bounds.left + 12.0f, bounds.top, bounds.right - 12.0f, bounds.bottom);
+    renderer_.push_clip(text_rect);
+    renderer_.draw_text(tooltip_text_, text_rect, 11.5f, DWRITE_FONT_WEIGHT_MEDIUM,
+                        theme_.text);
+    renderer_.pop_clip();
 }
 
 void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
+    hide_tooltip();
     if (quick_look_.visible()) {
         if (quick_look_.OnMouseDown(x, y)) {
             quick_look_click_ = true;
@@ -5956,6 +6108,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
     }
 
     case WM_MOVE:
+        hide_tooltip();
         invalidate_accessibility();
         return 0;
 
@@ -5967,6 +6120,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             }
             renderer_.Resize(LOWORD(lparam), HIWORD(lparam), static_cast<float>(dpi));
             if (initialized_) {
+                hide_tooltip();
                 layout();
                 invalidate_all();
             }
@@ -6000,6 +6154,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
     case WM_ACTIVATE:
         active_ = LOWORD(wparam) != WA_INACTIVE;
         if (!active_) {
+            hide_tooltip();
             title_bar_.OnMouseLeave();
             tab_strip_.OnMouseLeave();
             toolbar_.OnMouseLeave();
@@ -6094,6 +6249,15 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
                     refresh_pane(Pane::Primary);
                 }
             }
+        } else if (wparam == kTooltipTimerId) {
+            KillTimer(window_, kTooltipTimerId);
+            if (!hover_hint_.empty() && !popup_.visible() && !quick_look_.visible() &&
+                !drag_pending_ && !split_dragging_) {
+                tooltip_text_ = hover_hint_;
+                tooltip_visible_ = true;
+                invalidate_accessibility();
+                invalidate_all();
+            }
         } else if (wparam == kSecondaryWatchTimerId) {
             KillTimer(window_, kSecondaryWatchTimerId);
             if (initialized_ && split_visible_ && !secondary_path_.empty()) {
@@ -6167,6 +6331,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
 
     case WM_MOUSELEAVE:
         tracking_mouse_ = false;
+        hide_tooltip();
         title_bar_.OnMouseLeave();
         tab_strip_.OnMouseLeave();
         toolbar_.OnMouseLeave();
@@ -6283,6 +6448,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         if (!initialized_) {
             return 0;
         }
+        hide_tooltip();
         const float delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam));
         if (popup_.visible()) {
             if (popup_.OnMouseWheel(delta)) {
@@ -6329,6 +6495,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         if (!initialized_) {
             return 0;
         }
+        hide_tooltip();
         handle_key_down(static_cast<UINT>(wparam), current_modifiers());
         return 0;
 
@@ -6479,6 +6646,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         KillTimer(window_, kSearchTimerId);
         KillTimer(window_, kWatchTimerId);
         KillTimer(window_, kSecondaryWatchTimerId);
+        KillTimer(window_, kTooltipTimerId);
         if (watcher_) {
             watcher_->Stop();
         }

@@ -1269,6 +1269,70 @@ int main(int argc, char** argv) {
                      original_window.bottom - original_window.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
+    // Icon-only toolbar buttons and elided text reveal their full value in a
+    // themed tooltip, which is also published to UI Automation.
+    {
+        ComPtr<IUIAutomationElement> current =
+            find_window(automation.Get(), process.id());
+        ComPtr<IUIAutomationElement> settings_button =
+            current != nullptr
+                ? find_by_id(automation.Get(), current.Get(), L"toolbar.settings")
+                : nullptr;
+        check(settings_button != nullptr, "the settings button is available for hover");
+        if (settings_button != nullptr) {
+            const HWND app_window = reinterpret_cast<HWND>(native_window);
+            const RECT button_rect = read_rect(settings_button.Get());
+            POINT hover_point{ (button_rect.left + button_rect.right) / 2,
+                               (button_rect.top + button_rect.bottom) / 2 };
+            // The tooltip is armed by real hover tracking, so put the pointer
+            // over the button as well as posting the move for determinism.
+            POINT previous_cursor{};
+            GetCursorPos(&previous_cursor);
+            // A background window can lose the hover to whatever covers it,
+            // so raise it above other windows without activating it.
+            SetWindowPos(app_window, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetCursorPos(hover_point.x, hover_point.y);
+            ScreenToClient(app_window, &hover_point);
+            const LPARAM hover = MAKELPARAM(hover_point.x, hover_point.y);
+            PostMessageW(app_window, WM_MOUSEMOVE, 0, hover);
+
+            ComPtr<IUIAutomationElement> tooltip;
+            const bool tooltip_visible = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> window =
+                        find_window(automation.Get(), process.id());
+                    if (window == nullptr) {
+                        return false;
+                    }
+                    tooltip = find_by_id(automation.Get(), window.Get(), L"tooltip");
+                    return tooltip != nullptr &&
+                           same_text(read_string(tooltip.Get(), UIA_NamePropertyId),
+                                     read_string(settings_button.Get(), UIA_NamePropertyId));
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] hovering a toolbar button shows its name\n",
+                        tooltip_visible ? "PASS" : "FAIL");
+            check(tooltip_visible, "the hover tooltip names the settings button");
+
+            PostMessageW(app_window, WM_MOUSELEAVE, 0, 0);
+            const bool tooltip_hidden = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> window =
+                        find_window(automation.Get(), process.id());
+                    return window != nullptr &&
+                           find_by_id(automation.Get(), window.Get(), L"tooltip") == nullptr;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] leaving the button hides the tooltip\n",
+                        tooltip_hidden ? "PASS" : "FAIL");
+            check(tooltip_hidden, "the tooltip disappears when the pointer leaves");
+            SetCursorPos(previous_cursor.x, previous_cursor.y);
+            SetWindowPos(app_window, HWND_NOTOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+
     ComPtr<IUIAutomationElement> settings =
         find_by_id(automation.Get(), window.Get(), L"toolbar.settings");
     check(invoke(settings.Get()), "the settings button accepts an invoke request");

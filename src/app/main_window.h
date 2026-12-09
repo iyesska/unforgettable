@@ -230,6 +230,11 @@ private:
     void show_status_message(std::wstring message);
 
     void handle_mouse_move(float x, float y);
+    void update_tooltip(float x, float y);
+    void hide_tooltip();
+    [[nodiscard]] std::wstring hover_hint_at(float x, float y) const;
+    [[nodiscard]] D2D1_RECT_F tooltip_bounds() const;
+    void paint_tooltip();
     void handle_mouse_down(float x, float y, ui::Modifiers modifiers);
     void handle_mouse_up(float x, float y);
     void handle_middle_click(float x, float y);
@@ -352,6 +357,10 @@ private:
     std::wstring context_open_name_;
     std::wstring sidebar_context_path_;
     std::wstring status_message_;
+    std::wstring hover_hint_;
+    std::wstring tooltip_text_;
+    D2D1_POINT_2F tooltip_anchor_{};
+    bool tooltip_visible_ = false;
     std::wstring pending_select_name_;
     std::wstring pending_rename_name_;
     std::unordered_map<UINT_PTR, std::wstring> active_operations_;

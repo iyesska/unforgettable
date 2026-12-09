@@ -97,6 +97,9 @@ public:
 
     [[nodiscard]] std::wstring DropDestinationAt(float x, float y) const;
     [[nodiscard]] const core::FileEntry* EntryAt(float x, float y) const;
+    /// Returns the row's full name when the name column elides it, so the
+    /// window can show the rest in a tooltip. Empty when the name fits.
+    [[nodiscard]] std::optional<std::wstring> elided_name_at(float x, float y) const;
     [[nodiscard]] bool CanStartDrag(float x, float y) const;
 
     bool BeginRenameFocused();
