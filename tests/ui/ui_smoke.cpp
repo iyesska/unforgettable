@@ -1425,6 +1425,16 @@ int main(int argc, char** argv) {
                         }
                         return found;
                     };
+                    const auto toggle_pattern_for = [&](IUIAutomationElement* element) {
+                        ComPtr<IUnknown> unknown;
+                        ComPtr<IUIAutomationTogglePattern> pattern;
+                        if (element != nullptr &&
+                            SUCCEEDED(element->GetCurrentPattern(UIA_TogglePatternId, &unknown)) &&
+                            unknown != nullptr && SUCCEEDED(unknown.As(&pattern))) {
+                            return pattern;
+                        }
+                        return ComPtr<IUIAutomationTogglePattern>{};
+                    };
                     // 0 = headers not ready, 1 = ready without Size, 2 = ready
                     // with Size.
                     const auto header_state = [&]() -> int {
@@ -1457,8 +1467,43 @@ int main(int argc, char** argv) {
                         find_size_toggle(header_menu.Get());
                     check(size_toggle != nullptr,
                           "the size column has a visibility action");
-                    if (size_toggle != nullptr && initial_state != 0 &&
-                        invoke(size_toggle.Get())) {
+                    ComPtr<IUIAutomationTogglePattern> size_pattern =
+                        toggle_pattern_for(size_toggle.Get());
+                    ToggleState size_state = ToggleState_Indeterminate;
+                    const bool size_state_read =
+                        size_pattern != nullptr &&
+                        SUCCEEDED(size_pattern->get_CurrentToggleState(&size_state));
+                    std::printf("[ %s ] a column visibility item exposes TogglePattern\n",
+                                size_state_read ? "PASS" : "FAIL");
+                    check(size_state_read,
+                          "checkable menu items publish their toggle state");
+                    check(size_state_read &&
+                              size_state == (initial_state == 2 ? ToggleState_On
+                                                                : ToggleState_Off),
+                          "the toggle state matches the visible column");
+
+                    // Commands without a checkable state must not advertise the
+                    // pattern, otherwise a screen reader would offer a toggle
+                    // that does nothing.
+                    bool non_toggle_has_pattern = true;
+                    for (const ComPtr<IUIAutomationElement>& item :
+                         children(automation.Get(), header_menu.Get())) {
+                        const std::wstring name =
+                            read_string(item.Get(), UIA_NamePropertyId);
+                        if (name.starts_with(L"Reset column widths") ||
+                            name.starts_with(L"Restablecer anchos de columna")) {
+                            non_toggle_has_pattern = read_bool(
+                                item.Get(), UIA_IsTogglePatternAvailablePropertyId);
+                            break;
+                        }
+                    }
+                    std::printf("[ %s ] plain menu items do not expose TogglePattern\n",
+                                non_toggle_has_pattern ? "FAIL" : "PASS");
+                    check(!non_toggle_has_pattern,
+                          "only checkable menu commands publish TogglePattern");
+
+                    if (size_pattern != nullptr && initial_state != 0 &&
+                        SUCCEEDED(size_pattern->Toggle())) {
                         const int expected = initial_state == 2 ? 1 : 2;
                         const bool toggled = wait_for_app(
                             [&] { return header_state() == expected; },
@@ -1489,8 +1534,11 @@ int main(int argc, char** argv) {
                                     kActionTimeoutMs, process)) {
                                 ComPtr<IUIAutomationElement> second_toggle =
                                     find_size_toggle(second_menu.Get());
+                                ComPtr<IUIAutomationTogglePattern> second_pattern =
+                                    toggle_pattern_for(second_toggle.Get());
                                 const bool restored =
-                                    second_toggle != nullptr && invoke(second_toggle.Get()) &&
+                                    second_pattern != nullptr &&
+                                    SUCCEEDED(second_pattern->Toggle()) &&
                                     wait_for_app(
                                         [&] { return header_state() == initial_state; },
                                         kActionTimeoutMs, process);

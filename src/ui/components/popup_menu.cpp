@@ -141,6 +141,7 @@ std::vector<PopupMenu::AccessibilityItem> PopupMenu::accessibility_items() const
                                std::min(row_bottom, viewport_bottom()));
         item.enabled = row.item.enabled;
         item.checked = row.item.checked;
+        item.toggleable = row.item.checkable;
         item.interactive = row.interactive;
         item.heading = row.item.heading;
         items.push_back(std::move(item));

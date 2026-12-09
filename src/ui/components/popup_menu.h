@@ -20,6 +20,8 @@ struct MenuItem {
     bool separator = false;
     bool heading = false;
     bool danger = false;
+    /// Checked and unchecked checkable items alike publish TogglePattern.
+    bool checkable = false;
 };
 
 /// A custom-drawn popup menu. It lives inside the main window's render surface
@@ -49,6 +51,7 @@ public:
         D2D1_RECT_F rect{};
         bool enabled = true;
         bool checked = false;
+        bool toggleable = false;
         bool interactive = false;
         bool heading = false;
     };

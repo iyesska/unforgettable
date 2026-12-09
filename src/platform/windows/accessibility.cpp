@@ -63,7 +63,8 @@ class Element final : public IRawElementProviderSimple,
                       public ISelectionItemProvider,
                       public IValueProvider,
                       public IScrollProvider,
-                      public IScrollItemProvider {
+                      public IScrollItemProvider,
+                      public IToggleProvider {
 public:
     Element(std::shared_ptr<Host> host, std::vector<std::size_t> path, std::wstring id)
         : host_(std::move(host)), path_(std::move(path)), id_(std::move(id)) {}
@@ -142,6 +143,10 @@ public:
 
     // IScrollItemProvider
     HRESULT STDMETHODCALLTYPE ScrollIntoView() override;
+
+    // IToggleProvider
+    HRESULT STDMETHODCALLTYPE Toggle() override;
+    HRESULT STDMETHODCALLTYPE get_ToggleState(ToggleState* value) override;
 
 private:
     struct Resolved {
@@ -501,6 +506,8 @@ bool pattern_is_available(const AccessibilityNode& node, PATTERNID pattern) {
         return node.scrollable;
     case UIA_ScrollItemPatternId:
         return node.scroll_item;
+    case UIA_TogglePatternId:
+        return node.toggleable;
     default:
         return false;
     }
@@ -609,6 +616,8 @@ HRESULT Element::QueryInterface(REFIID iid, void** object) {
         *object = static_cast<IScrollProvider*>(this);
     } else if (iid == IID_IScrollItemProvider) {
         *object = static_cast<IScrollItemProvider*>(this);
+    } else if (iid == IID_IToggleProvider) {
+        *object = static_cast<IToggleProvider*>(this);
     } else {
         return E_NOINTERFACE;
     }
@@ -663,6 +672,9 @@ HRESULT Element::GetPatternProvider(PATTERNID pattern, IUnknown** provider) {
         break;
     case UIA_ScrollItemPatternId:
         *provider = static_cast<IScrollItemProvider*>(this);
+        break;
+    case UIA_TogglePatternId:
+        *provider = static_cast<IToggleProvider*>(this);
         break;
     default:
         return S_OK;
@@ -774,6 +786,12 @@ HRESULT Element::GetPropertyValue(PROPERTYID property, VARIANT* value) {
         break;
     case UIA_IsScrollItemPatternAvailablePropertyId:
         set_bool(*value, pattern_is_available(*node, UIA_ScrollItemPatternId));
+        break;
+    case UIA_IsTogglePatternAvailablePropertyId:
+        set_bool(*value, pattern_is_available(*node, UIA_TogglePatternId));
+        break;
+    case UIA_ToggleToggleStatePropertyId:
+        set_int(*value, node->toggled ? ToggleState_On : ToggleState_Off);
         break;
     case UIA_ScrollVerticallyScrollablePropertyId:
         set_bool(*value, node->vertically_scrollable);
@@ -1230,6 +1248,32 @@ HRESULT Element::ScrollIntoView() {
         return UIA_E_INVALIDOPERATION;
     }
     return run(AccessibilityAction::ScrollIntoView);
+}
+
+HRESULT Element::Toggle() {
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!resolved.node->toggleable) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    return run(AccessibilityAction::Toggle);
+}
+
+HRESULT Element::get_ToggleState(ToggleState* value) {
+    if (value == nullptr) {
+        return E_INVALIDARG;
+    }
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!resolved.node->toggleable) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    *value = resolved.node->toggled ? ToggleState_On : ToggleState_Off;
+    return S_OK;
 }
 
 namespace {

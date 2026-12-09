@@ -43,6 +43,9 @@ struct AccessibilityNode {
     bool editable = false;
     bool multi_select = false;
     bool selection_required = false;
+    /// Checkable menu items publish TogglePattern with their current state.
+    bool toggleable = false;
+    bool toggled = false;
     /// Containers that publish the ScrollPattern set this even when their
     /// content currently fits, so clients can query the axis state.
     bool scrollable = false;
@@ -64,6 +67,7 @@ enum class AccessibilityAction {
     Scroll,
     SetScrollPercent,
     ScrollIntoView,
+    Toggle,
 };
 
 /// Owns the UI Automation root provider for one window. The tree is built on

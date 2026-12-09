@@ -155,6 +155,33 @@ constexpr wchar_t kReleasesUrl[] = L"https://github.com/iyesska/unforgettable/re
 constexpr DWORD kDwmUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmWindowCornerPreference = 33;
 
+/// Menu commands that publish a checkable state through TogglePattern.
+bool is_toggle_command(int id) {
+    switch (id) {
+    case kCommandThemeSystem:
+    case kCommandThemeLight:
+    case kCommandThemeDark:
+    case kCommandToggleHidden:
+    case kCommandToggleSystem:
+    case kCommandToggleFoldersFirst:
+    case kCommandSortName:
+    case kCommandSortType:
+    case kCommandSortSize:
+    case kCommandSortDate:
+    case kCommandSortDirection:
+    case kCommandLanguageSystem:
+    case kCommandLanguageEnglish:
+    case kCommandLanguageSpanish:
+    case kCommandToggleTypeColumn:
+    case kCommandToggleDateColumn:
+    case kCommandToggleSizeColumn:
+    case kCommandBackgroundSearchContents:
+        return true;
+    default:
+        return false;
+    }
+}
+
 ui::Icon icon_for_place(const std::wstring& id) {
     if (id == L"home") {
         return ui::Icon::Home;
@@ -1133,9 +1160,6 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
                 continue;
             }
             std::wstring label = row.label;
-            if (row.checked) {
-                label += L" (" + core::tr(L"Checked") + L")";
-            }
             AccessibilityNode item =
                 accessibility_item(id, std::move(label), UIA_MenuItemControlTypeId,
                                    accessibility_bounds(row.rect));
@@ -1143,6 +1167,8 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
             item.enabled = row.enabled;
             item.invokable = true;
             item.focusable = true;
+            item.toggleable = row.toggleable;
+            item.toggled = row.checked;
             menu.children.push_back(std::move(item));
         }
         root.children.push_back(std::move(menu));
@@ -1318,7 +1344,8 @@ void MainWindow::accessibility_action(const std::wstring& id,
     if (id.starts_with(L"menu.")) {
         std::size_t row = 0;
         std::size_t consumed = 0;
-        if (action != platform::AccessibilityAction::Invoke ||
+        if ((action != platform::AccessibilityAction::Invoke &&
+             action != platform::AccessibilityAction::Toggle) ||
             !parse_number(std::wstring_view(id).substr(5), row, consumed) ||
             consumed != id.size() - 5) {
             return;
@@ -4430,6 +4457,9 @@ void MainWindow::start_search(std::wstring query) {
 void MainWindow::show_popup(std::vector<ui::MenuItem> items, D2D1_POINT_2F anchor,
                             bool align_right, std::wstring heading, std::wstring footer) {
     hide_tooltip();
+    for (ui::MenuItem& item : items) {
+        item.checkable = is_toggle_command(item.id);
+    }
     popup_.Show(renderer_, std::move(items), anchor, align_right, std::move(heading),
                 std::move(footer));
     sync_popup_accessibility();
