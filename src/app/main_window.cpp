@@ -1,6 +1,7 @@
 #include "app/main_window.h"
 
 #include "app/app_resources.h"
+#include "app/diagnostics.h"
 #include "core/filesystem/batch_rename.h"
 #include "core/filesystem/drop_rules.h"
 #include "core/filesystem/format_utils.h"
@@ -34,39 +35,6 @@
 namespace uf::app {
 namespace {
 
-/// Temporary diagnostics for the ARM64 UI crash. Writes short marker lines to
-/// %TEMP%\Unforgettable\trace-<pid>.log so the smoke test can print the last
-/// step the application reached before it died.
-void trace_event(const char* text) {
-    wchar_t directory[MAX_PATH]{};
-    const DWORD length = GetTempPathW(MAX_PATH, directory);
-    if (length == 0 || length >= MAX_PATH) {
-        return;
-    }
-    wchar_t directory_path[MAX_PATH + 32]{};
-    swprintf_s(directory_path, L"%sUnforgettable", directory);
-    CreateDirectoryW(directory_path, nullptr);
-    wchar_t path[MAX_PATH + 96]{};
-    swprintf_s(path, L"%s\\trace-%lu.log", directory_path,
-               static_cast<unsigned long>(GetCurrentProcessId()));
-    HANDLE file = CreateFileW(path, FILE_APPEND_DATA,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        return;
-    }
-    DWORD written = 0;
-    WriteFile(file, text, static_cast<DWORD>(lstrlenA(text)), &written, nullptr);
-    WriteFile(file, "\r\n", 2, &written, nullptr);
-    CloseHandle(file);
-}
-
-void trace_value(const char* format, long long value) {
-    char buffer[192]{};
-    _snprintf_s(buffer, sizeof(buffer), _TRUNCATE, format, value);
-    trace_event(buffer);
-}
-
 int log_unhandled_exception(EXCEPTION_POINTERS* information) {
     const EXCEPTION_RECORD* record =
         information != nullptr ? information->ExceptionRecord : nullptr;
@@ -88,6 +56,56 @@ int log_unhandled_exception(EXCEPTION_POINTERS* information) {
     trace_value("main module base=%lld",
                 static_cast<long long>(reinterpret_cast<std::uintptr_t>(
                     GetModuleHandleW(nullptr))));
+    {
+        HMODULE fault_module = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(record->ExceptionAddress),
+                           &fault_module);
+        wchar_t fault_path[MAX_PATH]{};
+        GetModuleFileNameW(fault_module, fault_path, MAX_PATH);
+        const wchar_t* fault_name = wcsrchr(fault_path, L'\\');
+        fault_name = fault_name != nullptr ? fault_name + 1 : fault_path;
+        _snprintf_s(buffer, sizeof(buffer), _TRUNCATE,
+                    "fault module=%ls offset=0x%llX",
+                    fault_name,
+                    static_cast<unsigned long long>(
+                        reinterpret_cast<std::uintptr_t>(record->ExceptionAddress) -
+                        reinterpret_cast<std::uintptr_t>(fault_module)));
+        trace_event(buffer);
+    }
+
+    if (information->ContextRecord != nullptr) {
+#if defined(_M_ARM64)
+        const CONTEXT* context = information->ContextRecord;
+        _snprintf_s(buffer, sizeof(buffer), _TRUNCATE,
+                    "context pc=%p sp=%p lr=%p fp=%p x0=%p x1=%p x8=%p x19=%p "
+                    "x20=%p x21=%p x25=%p x26=%p",
+                    reinterpret_cast<void*>(context->Pc), reinterpret_cast<void*>(context->Sp),
+                    reinterpret_cast<void*>(context->Lr),
+                    reinterpret_cast<void*>(context->Fp), reinterpret_cast<void*>(context->X0),
+                    reinterpret_cast<void*>(context->X1), reinterpret_cast<void*>(context->X8),
+                    reinterpret_cast<void*>(context->X19), reinterpret_cast<void*>(context->X20),
+                    reinterpret_cast<void*>(context->X21),
+                    reinterpret_cast<void*>(context->X25),
+                    reinterpret_cast<void*>(context->X26));
+        trace_event(buffer);
+        __try {
+            const auto* file_list =
+                reinterpret_cast<const std::uintptr_t*>(context->X19);
+            _snprintf_s(buffer, sizeof(buffer), _TRUNCATE,
+                        "file list state listing=%p rows=%p..%p cap=%p error=%p",
+                        reinterpret_cast<void*>(file_list[0x20 / 8]),
+                        reinterpret_cast<void*>(file_list[0x50 / 8]),
+                        reinterpret_cast<void*>(file_list[0x58 / 8]),
+                        reinterpret_cast<void*>(file_list[0x60 / 8]),
+                        reinterpret_cast<void*>(file_list[0x340 / 8]));
+            trace_event(buffer);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            trace_event("file list state unavailable");
+        }
+#endif
+    }
 
     void* frames[40]{};
     const USHORT count = RtlCaptureStackBackTrace(0, 40, frames, nullptr);
@@ -97,11 +115,15 @@ int log_unhandled_exception(EXCEPTION_POINTERS* information) {
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            reinterpret_cast<LPCWSTR>(frames[index]), &module);
+        wchar_t module_path[MAX_PATH]{};
+        GetModuleFileNameW(module, module_path, MAX_PATH);
+        const wchar_t* module_name = wcsrchr(module_path, L'\\');
+        module_name = module_name != nullptr ? module_name + 1 : module_path;
         const auto offset = reinterpret_cast<std::uintptr_t>(frames[index]) -
                             reinterpret_cast<std::uintptr_t>(module);
         _snprintf_s(buffer, sizeof(buffer), _TRUNCATE,
-                    "frame %u pc=%p module=%p offset=0x%llX",
-                    static_cast<unsigned int>(index), frames[index], module,
+                    "frame %u pc=%p %ls+0x%llX",
+                    static_cast<unsigned int>(index), frames[index], module_name,
                     static_cast<unsigned long long>(offset));
         trace_event(buffer);
     }
@@ -1758,8 +1780,14 @@ void MainWindow::paint_pane_header(Pane pane) {
 }
 
 void MainWindow::paint() {
+    if (painting_) {
+        trace_event("nested paint skipped");
+        return;
+    }
+    painting_ = true;
     trace_event("paint begin");
     if (!renderer_.Begin(theme_.window)) {
+        painting_ = false;
         invalidate_all();
         return;
     }
@@ -1790,6 +1818,7 @@ void MainWindow::paint() {
     if (!renderer_.End()) {
         invalidate_all();
     }
+    painting_ = false;
     trace_event("paint end");
 }
 

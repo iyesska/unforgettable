@@ -142,6 +142,8 @@ add_executable(unforgettable WIN32
     src/app/main_window.cpp
     src/app/main_window.h
     src/app/app_resources.h
+    src/app/diagnostics.cpp
+    src/app/diagnostics.h
     "${CMAKE_CURRENT_BINARY_DIR}/unforgettable.rc"
 
     src/ui/rendering/renderer.cpp

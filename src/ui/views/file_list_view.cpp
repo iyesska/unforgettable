@@ -1,5 +1,6 @@
 #include "ui/views/file_list_view.h"
 
+#include "app/diagnostics.h"
 #include "core/filesystem/file_name.h"
 #include "core/filesystem/filter.h"
 #include "core/filesystem/format_utils.h"
@@ -102,6 +103,9 @@ void FileListView::SetListing(std::shared_ptr<const core::DirectoryListing> list
                 }
             }
         }
+    } else {
+        visible_entries_.clear();
+        row_by_entry_.clear();
     }
 
     if (!can_preserve) {
@@ -185,6 +189,9 @@ void FileListView::ApplySnapshot(Snapshot snapshot) {
                 anchor_entry_ = index;
             }
         }
+    } else {
+        visible_entries_.clear();
+        row_by_entry_.clear();
     }
 
     scroll_ = std::max(0.0f, snapshot.scroll);
@@ -381,22 +388,36 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
         PaintEmptyState(renderer, theme);
     } else if (visible_entries_.empty()) {
         PaintEmptyState(renderer, theme);
+    } else if (!listing_ || !listing_->entries) {
+        PaintEmptyState(renderer, theme);
     } else {
+        const std::shared_ptr<const core::DirectoryListing> listing = listing_;
+        const std::uint32_t* const rows = visible_entries_.data();
+        const std::size_t row_count = visible_entries_.size();
         const float view_height = rect_height(list_rect_);
         const float first = scroll_ / kRowHeight;
         const int first_row = std::max(0, static_cast<int>(std::floor(first)));
-        const int last_row = std::min(static_cast<int>(visible_entries_.size()) - 1,
+        const int last_row = std::min(static_cast<int>(row_count) - 1,
                                       static_cast<int>(std::ceil((scroll_ + view_height) / kRowHeight)));
         const float row_left = bounds_.left + 8.0f;
         const float row_right = bounds_.right - 8.0f;
 
         for (int row = first_row; row <= last_row; ++row) {
+            if (listing_.get() != listing.get() || visible_entries_.data() != rows ||
+                visible_entries_.size() != row_count) {
+                app::trace_event("file list state changed while painting");
+                break;
+            }
             const std::size_t row_index = static_cast<std::size_t>(row);
             const float top = list_rect_.top + static_cast<float>(row) * kRowHeight - scroll_;
             const D2D1_RECT_F row_rect =
                 D2D1::RectF(row_left, top + 1.0f, row_right, top + kRowHeight - 1.0f);
             const std::uint32_t entry_index = visible_entries_[row_index];
-            const core::FileEntry& entry = (*listing_->entries)[entry_index];
+            if (entry_index >= listing->entries->size()) {
+                app::trace_event("file list row index out of range while painting");
+                break;
+            }
+            const core::FileEntry& entry = (*listing->entries)[entry_index];
             const bool selected = EntrySelected(entry_index);
             const bool hovered = hovered_row_ == row;
             const bool drop_target = drop_entry_ && *drop_entry_ == entry_index;
@@ -427,7 +448,7 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
                 !entry.is_directory && core::is_thumbnail_candidate(entry.name);
             ID2D1Bitmap* thumbnail;
             if (thumbnail_candidate) {
-                const std::wstring full_path = core::join_path(listing_->path, entry.name);
+                const std::wstring full_path = core::join_path(listing->path, entry.name);
                 thumbnail = thumbnails_.Get(renderer, full_path);
                 if (thumbnail == nullptr && thumbnail_request_ &&
                     thumbnails_.ShouldRequest(renderer, full_path)) {

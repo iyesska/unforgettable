@@ -258,6 +258,7 @@ private:
     HWND window_ = nullptr;
     bool active_ = true;
     bool initialized_ = false;
+    bool painting_ = false;
     bool tracking_mouse_ = false;
     bool nc_tracking_mouse_ = false;
     bool caret_visible_ = true;
