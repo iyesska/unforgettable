@@ -2019,6 +2019,42 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Middle-clicking a sidebar place opens it in a new tab, like its
+    // context menu entry.
+    if (native_window != nullptr) {
+        ComPtr<IUIAutomationElement> place =
+            find_by_id(automation.Get(), window.Get(), L"sidebar.0");
+        ComPtr<IUIAutomationElement> tabs_group =
+            find_by_id(automation.Get(), window.Get(), L"tabs");
+        const std::size_t tab_count =
+            tabs_group != nullptr ? children(automation.Get(), tabs_group.Get()).size() : 0;
+        if (place != nullptr) {
+            const HWND app_window = reinterpret_cast<HWND>(native_window);
+            const RECT bounds = read_rect(place.Get());
+            POINT point{ (bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2 };
+            ScreenToClient(app_window, &point);
+            const LPARAM position = MAKELPARAM(point.x, point.y);
+            PostMessageW(app_window, WM_MBUTTONDOWN, MK_MBUTTON, position);
+            PostMessageW(app_window, WM_MBUTTONUP, 0, position);
+            const bool place_tab = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> group =
+                        find_by_id(automation.Get(), current.Get(), L"tabs");
+                    return group != nullptr &&
+                           children(automation.Get(), group.Get()).size() > tab_count;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] middle-clicking a sidebar place opens a tab\n",
+                        place_tab ? "PASS" : "FAIL");
+            check(place_tab, "the sidebar place opens in a new tab");
+        }
+    }
+
     ComPtr<IUIAutomationElement> settings =
         find_by_id(automation.Get(), window.Get(), L"toolbar.settings");
     check(invoke(settings.Get()), "the settings button accepts an invoke request");

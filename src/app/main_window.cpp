@@ -5796,6 +5796,14 @@ void MainWindow::handle_middle_click(float x, float y) {
         return;
     }
 
+    if (ui::contains(sidebar_.bounds(), x, y)) {
+        const std::wstring path = sidebar_.PathAt(x, y);
+        if (!path.empty()) {
+            open_in_new_tab(path);
+        }
+        return;
+    }
+
     if (split_visible_ && ui::contains(secondary_list_.bounds(), x, y)) {
         const core::FileEntry* entry = secondary_list_.EntryAt(x, y);
         if (entry != nullptr &&
