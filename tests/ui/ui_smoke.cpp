@@ -930,6 +930,74 @@ int main(int argc, char** argv) {
             }
         }
 
+        // Right-clicking the column header opens the sort and column menu.
+        {
+            ComPtr<IUIAutomationElement> header_list =
+                find_by_id(automation.Get(), window.Get(), L"pane.primary.list");
+            if (header_list != nullptr) {
+                const RECT bounds = read_rect(header_list.Get());
+                POINT point{ (bounds.left + bounds.right) / 2, bounds.top + 10 };
+                ScreenToClient(app_window, &point);
+                const LPARAM position = MAKELPARAM(point.x, point.y);
+                PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, position);
+                PostMessageW(app_window, WM_RBUTTONUP, 0, position);
+                ComPtr<IUIAutomationElement> header_menu;
+                const bool header_menu_opened = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        header_menu =
+                            find_by_id(automation.Get(), current.Get(), L"menu");
+                        return header_menu != nullptr;
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] right-clicking the column header opens its menu\n",
+                            header_menu_opened ? "PASS" : "FAIL");
+                check(header_menu_opened, "the column header exposes a sort and column menu");
+                if (header_menu_opened) {
+                    const std::vector<ComPtr<IUIAutomationElement>> header_items =
+                        children(automation.Get(), header_menu.Get());
+                    const auto header_has = [&](std::wstring_view english,
+                                                std::wstring_view spanish) {
+                        for (const ComPtr<IUIAutomationElement>& item : header_items) {
+                            const std::wstring name =
+                                read_string(item.Get(), UIA_NamePropertyId);
+                            if (name.starts_with(english) || name.starts_with(spanish)) {
+                                return read_bool(item.Get(), UIA_IsEnabledPropertyId);
+                            }
+                        }
+                        return false;
+                    };
+                    const bool header_actions =
+                        header_has(L"Sort by name", L"Ordenar por nombre") &&
+                        header_has(L"Sort by date modified",
+                                   L"Ordenar por fecha de modificaci\u00F3n") &&
+                        header_has(L"Show type column", L"Mostrar columna de tipo") &&
+                        header_has(L"Show date column", L"Mostrar columna de fecha") &&
+                        header_has(L"Reset column widths",
+                                   L"Restablecer anchos de columna");
+                    std::printf("[ %s ] the header menu offers sort and column actions\n",
+                                header_actions ? "PASS" : "FAIL");
+                    check(header_actions,
+                          "the header menu lists sorting, column visibility and reset");
+                    PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                    PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                    wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> current =
+                                find_window(automation.Get(), process.id());
+                            return current != nullptr &&
+                                   find_by_id(automation.Get(), current.Get(), L"menu") ==
+                                       nullptr;
+                        },
+                        kActionTimeoutMs, process);
+                }
+            }
+        }
+
         // Search runs on the tab worker and updates the list in place. This
         // covers the folder menu entry and the relative names in the results.
         ComPtr<IUIAutomationElement> search_list =

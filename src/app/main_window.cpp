@@ -124,6 +124,9 @@ constexpr int kCommandBackgroundProperties = 2118;
 
 constexpr int kCommandHiddenCrumbBase = 2500;
 constexpr int kCommandEditAddress = 2600;
+constexpr int kCommandToggleTypeColumn = 2700;
+constexpr int kCommandToggleDateColumn = 2701;
+constexpr int kCommandResetColumnWidths = 2702;
 
 constexpr int kCommandSidebarOpen = 2201;
 constexpr int kCommandSidebarOpenTab = 2202;
@@ -525,6 +528,9 @@ void MainWindow::initialize_callbacks() {
 
     configure_list_callbacks(file_list_, Pane::Primary);
     configure_list_callbacks(secondary_list_, Pane::Secondary);
+    file_list_.SetColumnVisibility(settings_.show_type_column, settings_.show_date_column);
+    secondary_list_.SetColumnVisibility(settings_.show_type_column,
+                                        settings_.show_date_column);
 
     ui::PopupMenu::Callbacks popup_callbacks;
     popup_callbacks.command = [this](int command) { handle_command(command); };
@@ -4692,6 +4698,38 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     invalidate_all();
 }
 
+void MainWindow::show_header_menu(Pane pane, D2D1_POINT_2F anchor) {
+    using ui::Icon;
+    using ui::MenuItem;
+
+    context_pane_ = pane;
+    context_base_path_ = path_for(pane);
+    std::vector<MenuItem> items;
+    items.push_back({ kCommandSortName, core::tr(L"Sort by name"), L"", Icon::None,
+                      sort_.key == core::SortKey::Name, true, false, false, false });
+    items.push_back({ kCommandSortType, core::tr(L"Sort by type"), L"", Icon::None,
+                      sort_.key == core::SortKey::Type, true, false, false, false });
+    items.push_back({ kCommandSortSize, core::tr(L"Sort by size"), L"", Icon::None,
+                      sort_.key == core::SortKey::Size, true, false, false, false });
+    items.push_back({ kCommandSortDate, core::tr(L"Sort by date modified"), L"", Icon::None,
+                      sort_.key == core::SortKey::DateModified, true, false, false, false });
+    items.push_back({ kCommandSortDirection, core::tr(L"Descending order"), L"", Icon::None,
+                      !sort_.ascending, true, false, false, false });
+    items.push_back({ kCommandToggleFoldersFirst, core::tr(L"Folders before files"), L"",
+                      Icon::None, sort_.folders_first, true, false, false, false });
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ kCommandToggleTypeColumn, core::tr(L"Show type column"), L"",
+                      Icon::None, settings_.show_type_column, true, false, false, false });
+    items.push_back({ kCommandToggleDateColumn, core::tr(L"Show date column"), L"",
+                      Icon::None, settings_.show_date_column, true, false, false, false });
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ kCommandResetColumnWidths, core::tr(L"Reset column widths"), L"",
+                      Icon::None, false, true, false, false, false });
+    show_popup(std::move(items), anchor, false, core::tr(L"SORT AND COLUMNS"),
+               path_for(pane));
+    invalidate_all();
+}
+
 void MainWindow::show_hidden_crumbs_menu(D2D1_RECT_F crumb_rect) {
     using ui::Icon;
     using ui::MenuItem;
@@ -4845,6 +4883,23 @@ void MainWindow::handle_command(int command) {
         if (split_visible_) {
             apply_sort_change(Pane::Secondary);
         }
+        break;
+    case kCommandToggleTypeColumn:
+    case kCommandToggleDateColumn: {
+        bool& flag = command == kCommandToggleTypeColumn ? settings_.show_type_column
+                                                         : settings_.show_date_column;
+        flag = !flag;
+        save_settings();
+        file_list_.SetColumnVisibility(settings_.show_type_column,
+                                       settings_.show_date_column);
+        secondary_list_.SetColumnVisibility(settings_.show_type_column,
+                                            settings_.show_date_column);
+        invalidate_all();
+        break;
+    }
+    case kCommandResetColumnWidths:
+        list_for(context_pane_).ResetColumnWidths();
+        remember_folder_view(path_for(context_pane_), ui::FileListView::ColumnWidths{});
         break;
     case kCommandLanguageSystem:
     case kCommandLanguageEnglish:
@@ -5585,6 +5640,10 @@ void MainWindow::handle_right_click(float x, float y) {
     context_anchor_ = D2D1::Point2F(x, y);
     context_pane_ = pane;
     context_base_path_ = path_for(pane);
+    if (y < list_for(pane).bounds().top + ui::kListHeaderHeight) {
+        show_header_menu(pane, context_anchor_);
+        return;
+    }
     if (!list_for(pane).OnRightClick(x, y)) {
         if (y >= list_for(pane).bounds().top + ui::kListHeaderHeight) {
             show_background_menu(pane, context_anchor_);

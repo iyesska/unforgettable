@@ -71,6 +71,8 @@ public:
     [[nodiscard]] ColumnWidths column_widths() const noexcept;
     void SetColumnWidths(ColumnWidths widths);
     void ResetColumnWidths();
+    /// Applies the user's column preferences on top of the responsive widths.
+    void SetColumnVisibility(bool show_type, bool show_date);
     /// True when the pointer is over a divider between two column headers.
     [[nodiscard]] bool WantsResizeCursor(float x, float y) const;
     void SetLoading(bool loading);
@@ -214,6 +216,8 @@ private:
 
     ColumnWidths column_widths_{};
     ColumnWidths resize_origin_widths_{};
+    bool show_type_column_ = true;
+    bool show_date_column_ = true;
     float resize_origin_x_ = 0.0f;
     int resizing_column_ = -1;
     int hovered_divider_ = -1;

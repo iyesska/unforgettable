@@ -271,6 +271,15 @@ void FileListView::ResetColumnWidths() {
     RebuildColumns();
 }
 
+void FileListView::SetColumnVisibility(bool show_type, bool show_date) {
+    if (show_type_column_ == show_type && show_date_column_ == show_date) {
+        return;
+    }
+    show_type_column_ = show_type;
+    show_date_column_ = show_date;
+    RebuildColumns();
+}
+
 bool FileListView::WantsResizeCursor(float x, float y) const {
     return DividerAt(x, y) >= 0;
 }
@@ -302,8 +311,8 @@ void FileListView::RebuildColumns() {
     const float content_right = bounds_.right - kHorizontalPadding;
     const float available = std::max(0.0f, content_right - content_left);
 
-    const bool show_type = available >= 760.0f;
-    const bool show_date = available >= 540.0f;
+    const bool show_type = show_type_column_ && available >= 760.0f;
+    const bool show_date = show_date_column_ && available >= 540.0f;
 
     float type_width =
         show_type ? (column_widths_[1] > 0.0f ? column_widths_[1] : 140.0f) : 0.0f;

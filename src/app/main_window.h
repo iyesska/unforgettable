@@ -209,6 +209,7 @@ private:
     void show_context_menu(D2D1_POINT_2F anchor);
     void open_context_menu_from_keyboard();
     void show_background_menu(Pane pane, D2D1_POINT_2F anchor);
+    void show_header_menu(Pane pane, D2D1_POINT_2F anchor);
     void show_hidden_crumbs_menu(D2D1_RECT_F crumb_rect);
     void open_terminal(const std::wstring& path);
     void show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F anchor);
