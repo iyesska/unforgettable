@@ -159,6 +159,13 @@ enum class ZipChainMode { Folder, File };
 
 bool open_nested_archive(const ZipReader& parent, const ZipReaderEntry& entry,
                          std::shared_ptr<const ZipReader>& reader, std::wstring& error) {
+    if (entry.method == 0 && (entry.flags & 0x0001U) == 0) {
+        reader = parent.open_stored_child(entry, error);
+        if (reader != nullptr) {
+            return true;
+        }
+        error.clear();
+    }
     if (entry.size > kMaxNestedArchiveBytes) {
         error = core::tr(L"This archive is too large to open from inside another archive.");
         return false;

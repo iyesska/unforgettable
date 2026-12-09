@@ -40,6 +40,12 @@ public:
     static std::shared_ptr<const ZipReader> open_memory(std::vector<std::uint8_t> bytes,
                                                         std::wstring& error);
 
+    /// Opens an entry that is itself an uncompressed ZIP archive by reading the
+    /// parent source in place, without copying the archive. Returns nullptr when
+    /// the entry is compressed, encrypted or not a readable ZIP.
+    std::shared_ptr<const ZipReader> open_stored_child(const ZipReaderEntry& entry,
+                                                       std::wstring& error) const;
+
     [[nodiscard]] const std::vector<ZipReaderEntry>& entries() const noexcept {
         return entries_;
     }

@@ -120,7 +120,7 @@ class ZipReader::Source {
 public:
     virtual ~Source() = default;
     [[nodiscard]] virtual std::uint64_t size() const = 0;
-    virtual bool read(std::uint64_t offset, void* data, std::size_t size) = 0;
+    virtual bool read(std::uint64_t offset, void* data, std::size_t size) const = 0;
 };
 
 namespace {
@@ -140,7 +140,7 @@ public:
         return size_;
     }
 
-    bool read(std::uint64_t offset, void* data, std::size_t size) override {
+    bool read(std::uint64_t offset, void* data, std::size_t size) const override {
         if (offset + size > size_) {
             return false;
         }
@@ -166,7 +166,7 @@ public:
 private:
     HANDLE handle_;
     std::uint64_t size_;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
 };
 
 class MemorySource final : public ZipReader::Source {
@@ -177,7 +177,7 @@ public:
         return bytes_.size();
     }
 
-    bool read(std::uint64_t offset, void* data, std::size_t size) override {
+    bool read(std::uint64_t offset, void* data, std::size_t size) const override {
         if (offset + size > bytes_.size()) {
             return false;
         }
@@ -189,6 +189,31 @@ public:
 
 private:
     std::vector<std::uint8_t> bytes_;
+};
+
+class SliceSource final : public ZipReader::Source {
+public:
+    SliceSource(std::shared_ptr<const ZipReader::Source> parent, std::uint64_t offset,
+                std::uint64_t size)
+        : parent_(std::move(parent)), offset_(offset), size_(size) {}
+    SliceSource(const SliceSource&) = delete;
+    SliceSource& operator=(const SliceSource&) = delete;
+
+    [[nodiscard]] std::uint64_t size() const override {
+        return size_;
+    }
+
+    bool read(std::uint64_t offset, void* data, std::size_t size) const override {
+        if (offset + size > size_) {
+            return false;
+        }
+        return parent_->read(offset_ + offset, data, size);
+    }
+
+private:
+    std::shared_ptr<const ZipReader::Source> parent_;
+    std::uint64_t offset_ = 0;
+    std::uint64_t size_ = 0;
 };
 
 struct Zip64Values {
@@ -502,6 +527,37 @@ std::shared_ptr<const ZipReader> ZipReader::open_memory(std::vector<std::uint8_t
     }
     try {
         return parse_source(std::make_shared<MemorySource>(std::move(bytes)), error);
+    } catch (const std::bad_alloc&) {
+        error = core::tr(L"There is not enough memory");
+        return nullptr;
+    }
+}
+
+std::shared_ptr<const ZipReader> ZipReader::open_stored_child(const ZipReaderEntry& entry,
+                                                              std::wstring& error) const {
+    error.clear();
+    if (entry.is_directory || entry.method != 0 || (entry.flags & 0x0001U) != 0) {
+        return nullptr;
+    }
+
+    std::uint8_t header[30];
+    if (!source_->read(entry.local_offset, header, sizeof(header)) ||
+        read_u32(header) != kLocalHeaderSignature) {
+        error = core::tr(L"The archive couldn't be read completely.");
+        return nullptr;
+    }
+    const std::uint16_t name_size = read_u16(header + 26);
+    const std::uint16_t extra_size = read_u16(header + 28);
+    const std::uint64_t data_offset =
+        entry.local_offset + sizeof(header) + name_size + extra_size;
+    if (data_offset + entry.size > source_->size()) {
+        error = core::tr(L"The archive couldn't be read completely.");
+        return nullptr;
+    }
+
+    try {
+        return parse_source(std::make_shared<SliceSource>(source_, data_offset, entry.size),
+                            error);
     } catch (const std::bad_alloc&) {
         error = core::tr(L"There is not enough memory");
         return nullptr;
