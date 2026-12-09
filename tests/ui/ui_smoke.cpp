@@ -174,6 +174,33 @@ private:
     DWORD id_ = 0;
 };
 
+void print_trace(DWORD process_id) {
+    wchar_t directory[MAX_PATH]{};
+    if (GetTempPathW(MAX_PATH, directory) == 0) {
+        return;
+    }
+    wchar_t path[MAX_PATH + 64]{};
+    swprintf_s(path, L"%sUnforgettable\\trace-%lu.log", directory,
+               static_cast<unsigned long>(process_id));
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        std::printf("  no application trace was written\n");
+        return;
+    }
+    std::vector<std::string> lines;
+    std::string line;
+    while (std::getline(file, line)) {
+        lines.push_back(std::move(line));
+    }
+    constexpr std::size_t kTraceTail = 80;
+    const std::size_t start = lines.size() > kTraceTail ? lines.size() - kTraceTail : 0;
+    std::printf("  application trace (last %zu of %zu lines):\n", lines.size() - start,
+                lines.size());
+    for (std::size_t index = start; index < lines.size(); ++index) {
+        std::printf("    %s\n", lines[index].c_str());
+    }
+}
+
 /// Like wait_for, but stops as soon as the application exits so the test never
 /// sends UI Automation requests to a dead provider.
 template <typename Predicate>
@@ -616,6 +643,7 @@ int main(int argc, char** argv) {
         if (process.exited()) {
             std::printf("  application exit code: 0x%08lX\n",
                         static_cast<unsigned long>(process.exit_code()));
+            print_trace(process.id());
             std::error_code cleanup;
             std::filesystem::remove_all(folder, cleanup);
             std::printf("\nUI smoke test failed.\n");
@@ -641,6 +669,7 @@ int main(int argc, char** argv) {
     if (process.exited()) {
         std::printf("  application exit code: 0x%08lX\n",
                     static_cast<unsigned long>(process.exit_code()));
+        print_trace(process.id());
         std::error_code cleanup;
         std::filesystem::remove_all(folder, cleanup);
         std::printf("\nUI smoke test failed.\n");

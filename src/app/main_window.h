@@ -94,6 +94,10 @@ private:
     static constexpr UINT kAccessibilityMessage = WM_APP + 7;
 
     LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
+    /// Temporary ARM64 crash diagnostics: logs exceptions escaping the window
+    /// procedure and terminates the process instead of letting the system
+    /// report a generic fatal callback exception.
+    LRESULT DispatchMessageWithBarrier(UINT message, WPARAM wparam, LPARAM lparam);
 
     bool initialize(std::wstring& error);
     void initialize_callbacks();
