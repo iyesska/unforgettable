@@ -1727,6 +1727,15 @@ float FileListView::scroll_offset() const noexcept {
     return scroll_;
 }
 
+bool FileListView::focus_row(std::size_t row) {
+    if (!listing_ || row >= visible_entries_.size() || IsRenaming()) {
+        return false;
+    }
+    focus_entry_ = visible_entries_[row];
+    EnsureRowVisible(row);
+    return true;
+}
+
 bool FileListView::select_row(std::size_t row, bool add, bool remove) {
     if (!listing_ || row >= visible_entries_.size() || IsRenaming()) {
         return false;

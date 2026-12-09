@@ -1425,9 +1425,10 @@ void MainWindow::accessibility_action(const std::wstring& id,
         if (action == platform::AccessibilityAction::Invoke) {
             list.select_row(row, false, false);
             list.activate_row(row);
-        } else if (action == platform::AccessibilityAction::Select ||
-                   action == platform::AccessibilityAction::Focus) {
+        } else if (action == platform::AccessibilityAction::Select) {
             list.select_row(row, false, false);
+        } else if (action == platform::AccessibilityAction::Focus) {
+            list.focus_row(row);
         } else if (action == platform::AccessibilityAction::AddToSelection) {
             list.select_row(row, true, false);
         } else if (action == platform::AccessibilityAction::RemoveFromSelection) {
@@ -4616,9 +4617,11 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                               Icon::Folder, false, !searching, false, false, false });
             items.push_back({ kCommandContextCopyPath, core::tr(L"Copy path"), L"Ctrl+Shift+C", Icon::Copy,
                               false, true, false, false, false });
-            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
-            items.push_back({ kCommandContextProperties, core::tr(L"Properties"), L"Alt+Enter", Icon::Info,
-                              false, true, false, false, false });
+            if (!in_archive) {
+                items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+                items.push_back({ kCommandContextProperties, core::tr(L"Properties"),
+                                  L"Alt+Enter", Icon::Info, false, true, false, false, false });
+            }
         }
     } else {
         heading = core::format_item_count(context_entries_.size());
@@ -4658,6 +4661,11 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
         }
         items.push_back({ kCommandContextCopyPath, core::tr(L"Copy paths"), L"Ctrl+Shift+C", Icon::Copy,
                           false, true, false, false, false });
+        if (!in_archive) {
+            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+            items.push_back({ kCommandContextProperties, core::tr(L"Properties"), L"Alt+Enter",
+                              Icon::Info, false, true, false, false, false });
+        }
     }
 
     show_popup(std::move(items), anchor, false, heading, L"");
@@ -5146,10 +5154,13 @@ void MainWindow::handle_command(int command) {
         }
         break;
     case kCommandContextProperties:
-        if (context_entries_.size() == 1) {
-            const std::wstring path =
-                entry_full_path(context_base_path_, *context_entries_.front());
-            if (!platform::show_properties(window_, path)) {
+        if (!context_entries_.empty()) {
+            std::vector<std::wstring> paths;
+            paths.reserve(context_entries_.size());
+            for (const core::FileEntry* entry : context_entries_) {
+                paths.push_back(entry_full_path(context_base_path_, *entry));
+            }
+            if (!platform::show_properties(window_, paths)) {
                 show_status_message(core::tr(L"Properties could not be opened."));
             }
         }
@@ -6111,10 +6122,9 @@ void MainWindow::handle_sys_key_down(UINT key, ui::Modifiers modifiers) {
         context_entries_ = list_for(focused_pane()).selected_entries();
         context_pane_ = focused_pane();
         context_base_path_ = path_for(focused_pane());
-        if (context_entries_.size() == 1) {
+        if (!context_entries_.empty()) {
             handle_command(kCommandContextProperties);
-        } else if (context_entries_.empty() &&
-                   !platform::locate_archive(context_base_path_).valid()) {
+        } else if (!platform::locate_archive(context_base_path_).valid()) {
             // Explorer also shows the folder's own Properties from Alt+Enter
             // when nothing is selected.
             handle_command(kCommandBackgroundProperties);

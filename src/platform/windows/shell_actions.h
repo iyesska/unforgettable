@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <string>
+#include <vector>
 
 namespace uf::platform {
 
@@ -13,6 +14,9 @@ bool shell_open(const std::wstring& path);
 bool reveal_in_explorer(const std::wstring& path);
 
 bool show_properties(HWND owner, const std::wstring& path);
+
+/// Shows the merged Windows properties sheet for several selected items.
+bool show_properties(HWND owner, const std::vector<std::wstring>& paths);
 
 /// Shows the Windows "Open with" picker for a file.
 bool open_with(HWND owner, const std::wstring& path);

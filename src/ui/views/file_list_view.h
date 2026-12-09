@@ -143,6 +143,10 @@ public:
     [[nodiscard]] bool row_focused(std::size_t row) const;
     [[nodiscard]] std::optional<std::size_t> focused_row() const;
     [[nodiscard]] float scroll_offset() const noexcept;
+    /// Moves the keyboard focus to a row without changing the selection. Used
+    /// by UI Automation, where focusing an item must not collapse a
+    /// multi-selection that a following AddToSelection is extending.
+    bool focus_row(std::size_t row);
     bool select_row(std::size_t row, bool add, bool remove);
     void activate_row(std::size_t row);
 

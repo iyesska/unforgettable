@@ -2,12 +2,12 @@
 #include "core/filesystem/path_utils.h"
 #include "core/text/localization.h"
 #include "platform/windows/win32_error.h"
-#include "core/text/localization.h"
 
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <shlguid.h>
 #include <wrl/client.h>
 
 namespace uf::platform {
@@ -58,6 +58,50 @@ bool show_properties(HWND owner, const std::wstring& path) {
         return false;
     }
     return SHObjectProperties(owner, SHOP_FILEPATH, path.c_str(), nullptr) != FALSE;
+}
+
+bool show_properties(HWND owner, const std::vector<std::wstring>& paths) {
+    if (paths.empty()) {
+        return false;
+    }
+    if (paths.size() == 1) {
+        return show_properties(owner, paths.front());
+    }
+
+    std::vector<PIDLIST_ABSOLUTE> pidls;
+    pidls.reserve(paths.size());
+    for (const std::wstring& path : paths) {
+        PIDLIST_ABSOLUTE pidl = nullptr;
+        if (!path.empty() &&
+            SUCCEEDED(SHParseDisplayName(path.c_str(), nullptr, &pidl, 0, nullptr))) {
+            pidls.push_back(pidl);
+        }
+    }
+
+    bool shown = false;
+    // Do not show a partial sheet when one of the selected items disappeared
+    // between the click and the shell call.
+    if (pidls.size() == paths.size()) {
+        std::vector<PCIDLIST_ABSOLUTE> absolute;
+        absolute.reserve(pidls.size());
+        for (PIDLIST_ABSOLUTE pidl : pidls) {
+            absolute.push_back(pidl);
+        }
+        Microsoft::WRL::ComPtr<IShellItemArray> items;
+        if (SUCCEEDED(SHCreateShellItemArrayFromIDLists(
+                static_cast<UINT>(absolute.size()), absolute.data(), &items))) {
+            Microsoft::WRL::ComPtr<IDataObject> data;
+            if (SUCCEEDED(items->BindToHandler(nullptr, BHID_DataObject,
+                                               IID_PPV_ARGS(&data)))) {
+                shown = SUCCEEDED(SHMultiFileProperties(data.Get(), 0));
+            }
+        }
+    }
+
+    for (PIDLIST_ABSOLUTE pidl : pidls) {
+        CoTaskMemFree(pidl);
+    }
+    return shown;
 }
 
 bool open_with(HWND owner, const std::wstring& path) {

@@ -15,8 +15,10 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -192,6 +194,37 @@ bool wait_for_app(Predicate predicate, DWORD timeout_ms, Process& process) {
     return !process.exited() && predicate();
 }
 
+struct ProcessDialogSearch {
+    DWORD process_id = 0;
+    HWND dialog = nullptr;
+};
+
+BOOL CALLBACK find_process_dialog_proc(HWND window, LPARAM parameter) {
+    auto* search = reinterpret_cast<ProcessDialogSearch*>(parameter);
+    DWORD process_id = 0;
+    GetWindowThreadProcessId(window, &process_id);
+    if (process_id != search->process_id || IsWindowVisible(window) == FALSE) {
+        return TRUE;
+    }
+    wchar_t class_name[64]{};
+    if (GetClassNameW(window, class_name, static_cast<int>(std::size(class_name))) > 0 &&
+        wcscmp(class_name, L"#32770") == 0) {
+        search->dialog = window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/// Finds a visible Win32 dialog owned by the application. Shell property
+/// sheets run their own modal loop, so this avoids UI Automation while the app
+/// thread is busy.
+HWND find_process_dialog(DWORD process_id) {
+    ProcessDialogSearch search;
+    search.process_id = process_id;
+    EnumWindows(find_process_dialog_proc, reinterpret_cast<LPARAM>(&search));
+    return search.dialog;
+}
+
 ComPtr<IUIAutomationElement> find_window(IUIAutomation* automation, DWORD process_id) {
     ComPtr<IUIAutomationElement> root;
     if (FAILED(automation->GetRootElement(&root)) || root == nullptr) {
@@ -337,6 +370,17 @@ bool select(IUIAutomationElement* element) {
         return false;
     }
     return SUCCEEDED(pattern->Select());
+}
+
+bool add_to_selection(IUIAutomationElement* element) {
+    ComPtr<IUnknown> unknown;
+    ComPtr<IUIAutomationSelectionItemPattern> pattern;
+    if (element == nullptr ||
+        FAILED(element->GetCurrentPattern(UIA_SelectionItemPatternId, &unknown)) ||
+        unknown == nullptr || FAILED(unknown.As(&pattern)) || pattern == nullptr) {
+        return false;
+    }
+    return SUCCEEDED(pattern->AddToSelection());
 }
 
 bool selected(IUIAutomationElement* element) {
@@ -646,6 +690,97 @@ int main(int argc, char** argv) {
             check(selected_count == 1, "the list reports the selected file");
         } else {
             check(false, "the list exposes the selection pattern");
+        }
+
+        // A multiple selection exposes one merged Windows properties sheet.
+        ComPtr<IUIAutomationElement> first_file;
+        for (const ComPtr<IUIAutomationElement>& row : rows) {
+            if (same_text(read_string(row.Get(), UIA_NamePropertyId), L"alpha.txt")) {
+                first_file = row;
+                break;
+            }
+        }
+        if (native_window != nullptr && first_file != nullptr && beta != nullptr) {
+            check(add_to_selection(first_file.Get()),
+                  "alpha.txt accepts an add-to-selection request");
+            const bool both_selected = wait_for_app(
+                [&] { return selected(first_file.Get()) && selected(beta.Get()); },
+                kActionTimeoutMs, process);
+            if (!both_selected) {
+                std::printf("  alpha selected: %d, beta selected: %d\n",
+                            selected(first_file.Get()) ? 1 : 0,
+                            selected(beta.Get()) ? 1 : 0);
+            }
+            std::printf("[ %s ] extending the selection keeps both rows selected\n",
+                        both_selected ? "PASS" : "FAIL");
+            check(both_selected, "both files report themselves as selected");
+            if (both_selected) {
+                const HWND app_window = reinterpret_cast<HWND>(native_window);
+                PostMessageW(app_window, WM_KEYDOWN, VK_APPS, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_APPS, 0);
+                ComPtr<IUIAutomationElement> multi_menu;
+                const bool multi_menu_opened = wait_for_app(
+                    [&] {
+                        multi_menu = find_by_id(automation.Get(), window.Get(), L"menu");
+                        return multi_menu != nullptr;
+                    },
+                    kActionTimeoutMs, process);
+                check(multi_menu_opened, "the multiple selection context menu opens");
+                if (multi_menu_opened) {
+                    ComPtr<IUIAutomationElement> properties_item;
+                    for (const ComPtr<IUIAutomationElement>& item :
+                         children(automation.Get(), multi_menu.Get())) {
+                        const std::wstring name =
+                            read_string(item.Get(), UIA_NamePropertyId);
+                        if (name.starts_with(L"Properties") ||
+                            name.starts_with(L"Propiedades")) {
+                            properties_item = item;
+                            break;
+                        }
+                    }
+                    check(properties_item != nullptr,
+                          "the multiple selection menu offers Properties");
+                    if (properties_item == nullptr) {
+                        std::printf("  menu items:");
+                        for (const ComPtr<IUIAutomationElement>& item :
+                             children(automation.Get(), multi_menu.Get())) {
+                            std::printf(" [%ls]",
+                                        read_string(item.Get(), UIA_NamePropertyId).c_str());
+                        }
+                        std::printf("\n");
+                    }
+                    const bool invoked = invoke(properties_item.Get());
+                    check(invoked, "the multiple selection Properties item accepts invoke");
+                    HWND properties_dialog = nullptr;
+                    const bool dialog_opened =
+                        invoked && wait_for_app(
+                                       [&] {
+                                           properties_dialog =
+                                               find_process_dialog(process.id());
+                                           return properties_dialog != nullptr;
+                                       },
+                                       kActionTimeoutMs, process);
+                    std::printf(
+                        "[ %s ] Properties for several files opens a shell sheet\n",
+                        dialog_opened ? "PASS" : "FAIL");
+                    check(dialog_opened,
+                          "the merged properties sheet opens for a multiple selection");
+                    if (dialog_opened) {
+                        PostMessageW(properties_dialog, WM_CLOSE, 0, 0);
+                        const bool dialog_closed = wait_for_app(
+                            [&] { return find_process_dialog(process.id()) == nullptr; },
+                            kActionTimeoutMs, process);
+                        check(dialog_closed,
+                              "closing the merged properties sheet returns control");
+                    } else {
+                        PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                        PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                    }
+                }
+            }
+            check(select(beta.Get()),
+                  "beta.txt accepts a selection request after Properties");
+            wait_for_app([&] { return selected(beta.Get()); }, kActionTimeoutMs, process);
         }
 
         ComPtr<IUIAutomationElement> folder_item;
