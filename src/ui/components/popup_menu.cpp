@@ -113,6 +113,40 @@ D2D1_RECT_F PopupMenu::bounds() const noexcept {
     return bounds_;
 }
 
+std::vector<PopupMenu::AccessibilityItem> PopupMenu::accessibility_items() const {
+    std::vector<AccessibilityItem> items;
+    items.reserve(rows_.size());
+    for (std::size_t index = 0; index < rows_.size(); ++index) {
+        const Row& row = rows_[index];
+        if (row.item.separator) {
+            continue;
+        }
+        AccessibilityItem item;
+        item.row = index;
+        item.label = row.item.label;
+        item.shortcut = row.item.shortcut;
+        item.rect = row.rect;
+        item.enabled = row.item.enabled;
+        item.checked = row.item.checked;
+        item.interactive = row.interactive;
+        item.heading = row.item.heading;
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+
+bool PopupMenu::activate_item(std::size_t row) {
+    if (!visible_ || row >= rows_.size() || !rows_[row].interactive || !rows_[row].item.enabled) {
+        return false;
+    }
+    Execute(static_cast<int>(row));
+    return true;
+}
+
+const std::wstring& PopupMenu::heading() const noexcept {
+    return heading_;
+}
+
 void PopupMenu::Layout(Renderer& renderer) {
     float content_width = kMinWidth;
     if (!heading_.empty()) {

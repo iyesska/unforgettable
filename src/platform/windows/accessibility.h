@@ -1,0 +1,71 @@
+#pragma once
+
+#include <windows.h>
+#include <objbase.h>
+#include <oleauto.h>
+#include <uiautomationclient.h>
+#include <uiautomationcore.h>
+#include <uiautomationcoreapi.h>
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace uf::platform {
+
+/// One element of the custom-rendered interface, described to UI Automation.
+/// Coordinates are physical screen pixels, because the window is per-monitor
+/// DPI aware and UIA clients draw focus rectangles around these rectangles.
+struct AccessibilityNode {
+    std::wstring id;
+    std::wstring name;
+    std::wstring help;
+    std::wstring value;
+    CONTROLTYPEID control_type = UIA_PaneControlTypeId;
+    RECT bounds{};
+    int position_in_set = 0;
+    int size_of_set = 0;
+    bool enabled = true;
+    bool focusable = false;
+    bool selected = false;
+    bool focused = false;
+    bool offscreen = false;
+    bool invokable = false;
+    bool selectable = false;
+    bool editable = false;
+    bool multi_select = false;
+    bool selection_required = false;
+    std::vector<AccessibilityNode> children;
+};
+
+enum class AccessibilityAction {
+    Invoke,
+    Select,
+    AddToSelection,
+    RemoveFromSelection,
+    Focus,
+    SetValue,
+};
+
+/// Owns the UI Automation root provider for one window. The tree is rebuilt on
+/// demand from `build_tree`; call Invalidate whenever the interface changes.
+class AccessibilityProvider {
+public:
+    virtual ~AccessibilityProvider() = default;
+
+    [[nodiscard]] virtual IRawElementProviderSimple* Root() = 0;
+    virtual void Invalidate() = 0;
+
+    virtual void NotifyStructureChanged(std::wstring_view node_id) = 0;
+    virtual void NotifySelectionChanged(std::wstring_view node_id) = 0;
+    virtual void NotifyFocusChanged(std::wstring_view node_id) = 0;
+    virtual void NotifyNameChanged(std::wstring_view node_id) = 0;
+};
+
+std::shared_ptr<AccessibilityProvider> CreateAccessibilityProvider(
+    HWND window, std::function<AccessibilityNode()> build_tree,
+    std::function<void(const std::wstring&, AccessibilityAction, const std::wstring&)> action);
+
+} // namespace uf::platform

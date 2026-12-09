@@ -1550,6 +1550,81 @@ void FileListView::ClearSelection() {
     NotifySelectionChanged();
 }
 
+std::size_t FileListView::row_count() const noexcept {
+    return visible_entries_.size();
+}
+
+const core::FileEntry* FileListView::row_entry(std::size_t row) const {
+    if (!listing_ || row >= visible_entries_.size()) {
+        return nullptr;
+    }
+    const std::uint32_t index = visible_entries_[row];
+    if (index >= listing_->entries->size()) {
+        return nullptr;
+    }
+    return &(*listing_->entries)[index];
+}
+
+D2D1_RECT_F FileListView::row_rect(std::size_t row) const {
+    const float top = list_rect_.top + static_cast<float>(row) * kRowHeight - scroll_;
+    return D2D1::RectF(bounds_.left + 8.0f, top + 1.0f, bounds_.right - 8.0f,
+                       top + kRowHeight - 1.0f);
+}
+
+bool FileListView::row_selected(std::size_t row) const {
+    if (!listing_ || row >= visible_entries_.size()) {
+        return false;
+    }
+    return selected_.contains(visible_entries_[row]);
+}
+
+bool FileListView::row_focused(std::size_t row) const {
+    if (!listing_ || !focus_entry_ || row >= visible_entries_.size()) {
+        return false;
+    }
+    return visible_entries_[row] == *focus_entry_;
+}
+
+std::optional<std::size_t> FileListView::focused_row() const {
+    if (!focus_entry_) {
+        return std::nullopt;
+    }
+    const std::size_t row = RowFromEntry(*focus_entry_);
+    if (row == kNoRow || row >= visible_entries_.size()) {
+        return std::nullopt;
+    }
+    return row;
+}
+
+bool FileListView::select_row(std::size_t row, bool add, bool remove) {
+    if (!listing_ || row >= visible_entries_.size() || IsRenaming()) {
+        return false;
+    }
+    const std::uint32_t index = visible_entries_[row];
+    if (remove) {
+        selected_.erase(index);
+        if (focus_entry_ && *focus_entry_ == index) {
+            focus_entry_.reset();
+        }
+    } else if (add) {
+        selected_.insert(index);
+        focus_entry_ = index;
+        anchor_entry_ = index;
+    } else {
+        SelectSingle(index);
+    }
+    EnsureRowVisible(row);
+    NotifySelectionChanged();
+    return true;
+}
+
+void FileListView::activate_row(std::size_t row) {
+    if (row > 0x7FFFFFFFU) {
+        return;
+    }
+    ActivateRow(static_cast<int>(row));
+}
+
 std::size_t FileListView::selected_count() const noexcept {
     return selected_.size();
 }

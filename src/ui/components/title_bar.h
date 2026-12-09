@@ -28,6 +28,9 @@ public:
     [[nodiscard]] bool IsCaptionPoint(float x, float y) const;
     [[nodiscard]] bool IsButtonPoint(float x, float y) const;
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
+    [[nodiscard]] D2D1_RECT_F minimize_rect() const;
+    [[nodiscard]] D2D1_RECT_F maximize_rect() const;
+    [[nodiscard]] D2D1_RECT_F close_rect() const;
 
 private:
     enum class Control {

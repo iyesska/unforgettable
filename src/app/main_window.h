@@ -3,6 +3,7 @@
 #include "core/filesystem/rename_history.h"
 #include "core/navigation/navigation_history.h"
 #include "core/storage/settings.h"
+#include "platform/windows/accessibility.h"
 #include "platform/windows/drives.h"
 #include "platform/windows/known_folders.h"
 #include "platform/windows/process_metrics.h"
@@ -27,6 +28,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -89,6 +91,7 @@ private:
     static constexpr UINT kPreviewReadyMessage = WM_APP + 4;
     static constexpr UINT kThumbnailMessage = WM_APP + 5;
     static constexpr UINT kNetworkMessage = WM_APP + 6;
+    static constexpr UINT kAccessibilityMessage = WM_APP + 7;
 
     LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
@@ -96,6 +99,7 @@ private:
     void initialize_callbacks();
     void initialize_sidebar();
     void initialize_drag_drop();
+    void initialize_accessibility();
     std::wstring resolve_initial_path() const;
 
     void layout();
@@ -230,6 +234,15 @@ private:
     [[nodiscard]] D2D1_POINT_2F screen_to_dip(LPARAM lparam) const;
     [[nodiscard]] float dip_scale() const;
 
+    [[nodiscard]] platform::AccessibilityNode build_accessibility_tree() const;
+    void accessibility_action(const std::wstring& id, platform::AccessibilityAction action,
+                              const std::wstring& value);
+    void notify_accessibility_structure(std::wstring_view id);
+    void notify_accessibility_name(std::wstring_view id);
+    [[nodiscard]] RECT accessibility_bounds(D2D1_RECT_F bounds) const;
+    [[nodiscard]] std::wstring accessibility_entry_id(Pane pane, std::size_t row,
+                                                      std::wstring_view name) const;
+
     HINSTANCE instance_ = nullptr;
     HWND window_ = nullptr;
     bool active_ = true;
@@ -238,6 +251,7 @@ private:
     bool nc_tracking_mouse_ = false;
     bool caret_visible_ = true;
     FocusArea focus_ = FocusArea::List;
+    DWORD ui_thread_id_ = 0;
 
     ui::Renderer renderer_;
     ui::Theme theme_;
@@ -266,6 +280,7 @@ private:
     std::unique_ptr<services::ThumbnailLoader> thumbnail_loader_;
     std::unique_ptr<services::NetworkDiscovery> network_discovery_;
     std::uint64_t preview_generation_ = 0;
+    std::shared_ptr<platform::AccessibilityProvider> accessibility_;
 
     bool split_visible_ = false;
     Pane active_pane_ = Pane::Primary;
@@ -273,6 +288,7 @@ private:
     bool split_dragging_ = false;
     bool split_hovered_ = false;
     bool quick_look_click_ = false;
+    bool accessibility_menu_open_ = false;
     D2D1_RECT_F primary_pane_bar_{};
     D2D1_RECT_F secondary_pane_bar_{};
     D2D1_RECT_F split_divider_rect_{};

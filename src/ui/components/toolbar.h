@@ -63,6 +63,20 @@ public:
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
     [[nodiscard]] D2D1_RECT_F editor_rect() const noexcept;
 
+    struct AccessibilityButton {
+        std::wstring id;
+        std::wstring name;
+        D2D1_RECT_F rect{};
+        bool enabled = true;
+    };
+
+    [[nodiscard]] std::vector<AccessibilityButton> accessibility_buttons() const;
+    [[nodiscard]] D2D1_RECT_F path_rect() const noexcept;
+    [[nodiscard]] D2D1_RECT_F filter_rect() const noexcept;
+    [[nodiscard]] D2D1_RECT_F clear_filter_rect() const noexcept;
+    [[nodiscard]] std::wstring path_text() const;
+    [[nodiscard]] std::wstring filter_text() const;
+
 private:
     enum class TargetType {
         None,

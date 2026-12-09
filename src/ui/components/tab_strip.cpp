@@ -425,6 +425,18 @@ D2D1_RECT_F TabStrip::bounds() const noexcept {
     return bounds_;
 }
 
+std::size_t TabStrip::tab_count() const noexcept {
+    return layout_.size();
+}
+
+D2D1_RECT_F TabStrip::tab_rect(std::size_t index) const {
+    return index < layout_.size() ? layout_[index].rect : D2D1::RectF();
+}
+
+D2D1_RECT_F TabStrip::new_tab_rect() const {
+    return new_tab_rect_;
+}
+
 TabStrip::Hit TabStrip::HitTest(float x, float y) const {
     if (!contains(bounds_, x, y)) {
         return {};

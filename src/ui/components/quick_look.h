@@ -25,6 +25,11 @@ public:
 
     [[nodiscard]] bool visible() const noexcept;
     [[nodiscard]] const std::wstring& path() const noexcept;
+    [[nodiscard]] const std::wstring& title() const noexcept;
+    [[nodiscard]] const std::wstring& detail() const noexcept;
+    [[nodiscard]] const std::wstring& text() const noexcept;
+    [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
+    [[nodiscard]] D2D1_RECT_F close_rect() const noexcept;
 
     void Layout(D2D1_RECT_F content);
     void Paint(Renderer& renderer, const Theme& theme);

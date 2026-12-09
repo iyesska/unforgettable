@@ -167,6 +167,18 @@ D2D1_RECT_F TitleBar::bounds() const noexcept {
     return bounds_;
 }
 
+D2D1_RECT_F TitleBar::minimize_rect() const {
+    return ControlRect(Control::Minimize);
+}
+
+D2D1_RECT_F TitleBar::maximize_rect() const {
+    return ControlRect(Control::Maximize);
+}
+
+D2D1_RECT_F TitleBar::close_rect() const {
+    return ControlRect(Control::Close);
+}
+
 TitleBar::Control TitleBar::HitTest(float x, float y) const {
     if (!contains(bounds_, x, y)) {
         return Control::None;

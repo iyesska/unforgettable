@@ -746,6 +746,40 @@ D2D1_RECT_F Toolbar::editor_rect() const noexcept {
     return pill_rect_;
 }
 
+D2D1_RECT_F Toolbar::path_rect() const noexcept {
+    return text_rect_;
+}
+
+D2D1_RECT_F Toolbar::filter_rect() const noexcept {
+    return text_rect_;
+}
+
+D2D1_RECT_F Toolbar::clear_filter_rect() const noexcept {
+    return pencil_rect_;
+}
+
+std::wstring Toolbar::path_text() const {
+    return editing_ ? edit_buffer_ : state_.path;
+}
+
+std::wstring Toolbar::filter_text() const {
+    return filtering_ ? edit_buffer_ : state_.filter;
+}
+
+std::vector<Toolbar::AccessibilityButton> Toolbar::accessibility_buttons() const {
+    std::vector<AccessibilityButton> buttons;
+    buttons.push_back({ L"back", core::tr(L"Back"), back_rect_, state_.can_back });
+    buttons.push_back({ L"forward", core::tr(L"Forward"), forward_rect_, state_.can_forward });
+    buttons.push_back({ L"up", core::tr(L"Up"), up_rect_, state_.can_up });
+    buttons.push_back({ L"refresh", core::tr(L"Refresh"), refresh_rect_, !state_.loading });
+    buttons.push_back({ L"split",
+                        state_.split ? core::tr(L"Close split view")
+                                     : core::tr(L"Split view"),
+                        split_rect_, true });
+    buttons.push_back({ L"settings", core::tr(L"Settings"), gear_rect_, true });
+    return buttons;
+}
+
 void Toolbar::BeginEditing(bool select_all) {
     if (filtering_) {
         CommitFilterEditing();

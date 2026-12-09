@@ -23,8 +23,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 
@@ -183,6 +185,41 @@ ui::Modifiers current_modifiers() {
 
 std::wstring entry_full_path(const std::wstring& folder, const core::FileEntry& entry) {
     return core::join_path(folder, entry.name);
+}
+
+std::uint32_t stable_name_hash(std::wstring_view text) {
+    std::uint32_t hash = 2166136261U;
+    for (const wchar_t character : text) {
+        hash ^= static_cast<std::uint32_t>(character);
+        hash *= 16777619U;
+    }
+    return hash;
+}
+
+bool parse_number(std::wstring_view text, std::size_t& value, std::size_t& consumed) {
+    value = 0;
+    consumed = 0;
+    while (consumed < text.size() && text[consumed] >= L'0' && text[consumed] <= L'9') {
+        value = value * 10 + static_cast<std::size_t>(text[consumed] - L'0');
+        ++consumed;
+    }
+    return consumed > 0;
+}
+
+struct AccessibilityActionRequest {
+    std::wstring id;
+    platform::AccessibilityAction action = platform::AccessibilityAction::Invoke;
+    std::wstring value;
+};
+
+platform::AccessibilityNode accessibility_item(std::wstring id, std::wstring name,
+                                               CONTROLTYPEID type, RECT bounds) {
+    platform::AccessibilityNode node;
+    node.id = std::move(id);
+    node.name = std::move(name);
+    node.control_type = type;
+    node.bounds = bounds;
+    return node;
 }
 
 std::wstring item_count_label(std::size_t count) {
@@ -507,6 +544,19 @@ void MainWindow::on_selection_changed(Pane pane) {
     if (quick_look_.visible() && pane == focused_pane()) {
         update_quick_look();
     }
+    if (accessibility_ != nullptr) {
+        const std::wstring list_id =
+            pane == Pane::Primary ? L"pane.primary.list" : L"pane.secondary.list";
+        accessibility_->NotifySelectionChanged(list_id);
+        if (focus_ == FocusArea::List && active_pane_ == pane) {
+            const std::optional<std::size_t> row = list_for(pane).focused_row();
+            const core::FileEntry* entry = row ? list_for(pane).row_entry(*row) : nullptr;
+            if (entry != nullptr) {
+                accessibility_->NotifyFocusChanged(
+                    accessibility_entry_id(pane, *row, entry->name));
+            }
+        }
+    }
     invalidate_all();
 }
 
@@ -528,6 +578,7 @@ void MainWindow::close_quick_look() {
     if (preview_loader_) {
         preview_loader_->Cancel();
     }
+    notify_accessibility_structure(L"root");
     invalidate_all();
 }
 
@@ -544,6 +595,7 @@ void MainWindow::update_quick_look() {
         if (preview_loader_) {
             preview_loader_->Cancel();
         }
+        notify_accessibility_structure(L"root");
         invalidate_all();
         return;
     }
@@ -558,6 +610,7 @@ void MainWindow::update_quick_look() {
     if (preview_loader_) {
         preview_loader_->Request(std::move(path), entry.is_directory, preview_generation_);
     }
+    notify_accessibility_structure(L"root");
     invalidate_all();
 }
 
@@ -578,6 +631,572 @@ void MainWindow::initialize_drag_drop() {
         show_status_message(core::tr(L"Drag and drop is unavailable. {}", { error }));
     } else {
         drop_registered_ = true;
+    }
+}
+
+void MainWindow::initialize_accessibility() {
+    if (accessibility_ != nullptr) {
+        return;
+    }
+    ui_thread_id_ = GetCurrentThreadId();
+    accessibility_ = platform::CreateAccessibilityProvider(
+        window_, [this] { return build_accessibility_tree(); },
+        [this](const std::wstring& id, platform::AccessibilityAction action,
+               const std::wstring& value) {
+            if (GetCurrentThreadId() == ui_thread_id_) {
+                accessibility_action(id, action, value);
+                return;
+            }
+            auto request = std::make_unique<AccessibilityActionRequest>();
+            request->id = id;
+            request->action = action;
+            request->value = value;
+            SendMessageW(window_, kAccessibilityMessage, 0,
+                         reinterpret_cast<LPARAM>(request.release()));
+        });
+}
+
+RECT MainWindow::accessibility_bounds(D2D1_RECT_F bounds) const {
+    RECT rect{};
+    if (window_ == nullptr || bounds.right <= bounds.left || bounds.bottom <= bounds.top) {
+        return rect;
+    }
+    const float scale = dip_scale();
+    POINT top_left{ static_cast<LONG>(std::lround(bounds.left * scale)),
+                    static_cast<LONG>(std::lround(bounds.top * scale)) };
+    POINT bottom_right{ static_cast<LONG>(std::lround(bounds.right * scale)),
+                        static_cast<LONG>(std::lround(bounds.bottom * scale)) };
+    ClientToScreen(window_, &top_left);
+    ClientToScreen(window_, &bottom_right);
+    return RECT{ top_left.x, top_left.y, bottom_right.x, bottom_right.y };
+}
+
+std::wstring MainWindow::accessibility_entry_id(Pane pane, std::size_t row,
+                                                std::wstring_view name) const {
+    std::wstring id =
+        pane == Pane::Primary ? L"pane.primary.entry." : L"pane.secondary.entry.";
+    id += std::to_wstring(row);
+    id += L".";
+    id += std::to_wstring(stable_name_hash(name));
+    return id;
+}
+
+platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
+    using platform::AccessibilityNode;
+    AccessibilityNode root;
+    root.id = L"root";
+
+    wchar_t title[512]{};
+    if (window_ != nullptr) {
+        GetWindowTextW(window_, title, 512);
+    }
+    root.name = title;
+    root.help = current_path_;
+    root.control_type = UIA_WindowControlTypeId;
+    root.focusable = true;
+    const bool window_focused = window_ != nullptr && GetFocus() == window_;
+    root.focused = window_focused;
+
+    RECT client{};
+    if (window_ != nullptr) {
+        GetClientRect(window_, &client);
+        POINT top_left{ client.left, client.top };
+        POINT bottom_right{ client.right, client.bottom };
+        ClientToScreen(window_, &top_left);
+        ClientToScreen(window_, &bottom_right);
+        root.bounds = RECT{ top_left.x, top_left.y, bottom_right.x, bottom_right.y };
+    }
+
+    const auto title_button = [this](std::wstring id, std::wstring name, D2D1_RECT_F bounds) {
+        AccessibilityNode node =
+            accessibility_item(std::move(id), std::move(name), UIA_ButtonControlTypeId,
+                               accessibility_bounds(bounds));
+        node.invokable = true;
+        node.focusable = true;
+        return node;
+    };
+    const auto offscreen_in = [](const RECT& item, const RECT& clip) {
+        return item.bottom <= clip.top || item.top >= clip.bottom || item.right <= clip.left ||
+               item.left >= clip.right;
+    };
+    root.children.push_back(
+        title_button(L"title.minimize", core::tr(L"Minimize"), title_bar_.minimize_rect()));
+    root.children.push_back(title_button(
+        L"title.maximize",
+        IsZoomed(window_) != FALSE ? core::tr(L"Restore") : core::tr(L"Maximize"),
+        title_bar_.maximize_rect()));
+    root.children.push_back(
+        title_button(L"title.close", core::tr(L"Close"), title_bar_.close_rect()));
+
+    AccessibilityNode tabs;
+    tabs.id = L"tabs";
+    tabs.name = core::tr(L"Tabs");
+    tabs.control_type = UIA_TabControlTypeId;
+    tabs.bounds = accessibility_bounds(tab_strip_.bounds());
+    tabs.selection_required = true;
+    tabs.focusable = true;
+    const std::size_t tab_count = std::min(tabs_.size(), tab_strip_.tab_count());
+    for (std::size_t index = 0; index < tab_count; ++index) {
+        AccessibilityNode tab;
+        tab.id = L"tab." + std::to_wstring(index);
+        tab.name = tab_title(tabs_[index].path);
+        tab.help = tabs_[index].path;
+        tab.control_type = UIA_TabItemControlTypeId;
+        tab.bounds = accessibility_bounds(tab_strip_.tab_rect(index));
+        tab.offscreen = offscreen_in(tab.bounds, tabs.bounds);
+        tab.selected = index == active_tab_;
+        tab.selectable = true;
+        tab.invokable = true;
+        tab.focusable = true;
+        tab.position_in_set = static_cast<int>(index) + 1;
+        tab.size_of_set = static_cast<int>(tab_count);
+        tabs.children.push_back(std::move(tab));
+    }
+    tabs.children.push_back(
+        title_button(L"tab.new", core::tr(L"New tab"), tab_strip_.new_tab_rect()));
+    root.children.push_back(std::move(tabs));
+
+    AccessibilityNode toolbar;
+    toolbar.id = L"toolbar";
+    toolbar.name = core::tr(L"Toolbar");
+    toolbar.control_type = UIA_ToolBarControlTypeId;
+    toolbar.bounds = accessibility_bounds(toolbar_.bounds());
+    for (const ui::Toolbar::AccessibilityButton& button : toolbar_.accessibility_buttons()) {
+        AccessibilityNode node =
+            accessibility_item(L"toolbar." + button.id, button.name, UIA_ButtonControlTypeId,
+                               accessibility_bounds(button.rect));
+        node.enabled = button.enabled;
+        node.invokable = true;
+        node.focusable = true;
+        toolbar.children.push_back(std::move(node));
+        if (button.id != L"refresh") {
+            continue;
+        }
+
+        AccessibilityNode path =
+            accessibility_item(L"toolbar.path", core::tr(L"Address"), UIA_EditControlTypeId,
+                               accessibility_bounds(toolbar_.path_rect()));
+        path.value = toolbar_.path_text();
+        path.help = core::tr(L"Address");
+        path.editable = true;
+        path.focusable = true;
+        path.focused = window_focused && focus_ == FocusArea::Path && toolbar_.IsEditing();
+        toolbar.children.push_back(std::move(path));
+
+        if (toolbar_.HasActiveFilter() || toolbar_.IsFiltering()) {
+            AccessibilityNode filter =
+                accessibility_item(L"toolbar.filter", core::tr(L"Filter"),
+                                   UIA_EditControlTypeId,
+                                   accessibility_bounds(toolbar_.filter_rect()));
+            filter.value = toolbar_.filter_text();
+            filter.help = core::tr(L"Filter this folder");
+            filter.editable = true;
+            filter.focusable = true;
+            filter.focused = window_focused && focus_ == FocusArea::Path && toolbar_.IsFiltering();
+            toolbar.children.push_back(std::move(filter));
+        }
+        if (toolbar_.HasActiveFilter()) {
+            AccessibilityNode clear =
+                accessibility_item(L"toolbar.clear-filter", core::tr(L"Clear filter"),
+                                   UIA_ButtonControlTypeId,
+                                   accessibility_bounds(toolbar_.clear_filter_rect()));
+            clear.invokable = true;
+            clear.focusable = true;
+            toolbar.children.push_back(std::move(clear));
+        }
+    }
+    root.children.push_back(std::move(toolbar));
+
+    const auto same_path = [](const std::wstring& first, const std::wstring& second) {
+        if (first.empty() || second.empty()) {
+            return first.empty() && second.empty();
+        }
+        return CompareStringOrdinal(first.c_str(), static_cast<int>(first.size()),
+                                    second.c_str(), static_cast<int>(second.size()),
+                                    TRUE) == CSTR_EQUAL;
+    };
+
+    AccessibilityNode sidebar;
+    sidebar.id = L"sidebar";
+    sidebar.name = core::tr(L"Sidebar");
+    sidebar.control_type = UIA_ListControlTypeId;
+    sidebar.bounds = accessibility_bounds(sidebar_.bounds());
+    const std::wstring& sidebar_current = path_for(focused_pane());
+    const std::vector<ui::SidebarItem>& places = sidebar_.items();
+    for (std::size_t index = 0; index < places.size(); ++index) {
+        AccessibilityNode item = accessibility_item(
+            L"sidebar." + std::to_wstring(index), places[index].label,
+            UIA_ListItemControlTypeId, accessibility_bounds(sidebar_.item_rect(index)));
+        item.help = places[index].path;
+        item.value = places[index].path;
+        item.selectable = true;
+        item.invokable = true;
+        item.focusable = true;
+        item.selected = same_path(places[index].path, sidebar_current);
+        item.offscreen = offscreen_in(item.bounds, sidebar.bounds);
+        item.position_in_set = static_cast<int>(index) + 1;
+        item.size_of_set = static_cast<int>(places.size());
+        sidebar.children.push_back(std::move(item));
+    }
+    root.children.push_back(std::move(sidebar));
+
+    const auto add_pane_header = [&](Pane pane, D2D1_RECT_F bounds) {
+        if (bounds.right <= bounds.left) {
+            return;
+        }
+        AccessibilityNode header = accessibility_item(
+            pane == Pane::Primary ? L"pane.primary.header" : L"pane.secondary.header",
+            core::tr(pane == Pane::Primary ? L"Primary pane" : L"Secondary pane"),
+            UIA_ButtonControlTypeId, accessibility_bounds(bounds));
+        header.help = path_for(pane);
+        header.selected = active_pane_ == pane;
+        header.invokable = true;
+        header.focusable = true;
+        root.children.push_back(std::move(header));
+    };
+    if (split_visible_) {
+        add_pane_header(Pane::Primary, primary_pane_bar_);
+        add_pane_header(Pane::Secondary, secondary_pane_bar_);
+    }
+
+    const auto add_pane_list = [&](Pane pane) {
+        const bool secondary = pane == Pane::Secondary;
+        const ui::FileListView& list = list_for(pane);
+        AccessibilityNode node;
+        node.id = secondary ? L"pane.secondary.list" : L"pane.primary.list";
+        node.name = path_for(pane);
+        node.help = core::tr(L"File list");
+        node.control_type = UIA_ListControlTypeId;
+        node.bounds = accessibility_bounds(list.bounds());
+        node.multi_select = true;
+        node.focusable = true;
+        node.focused = window_focused && focus_ == FocusArea::List && active_pane_ == pane;
+
+        const std::size_t row_count = list.row_count();
+        for (std::size_t row = 0; row < row_count; ++row) {
+            const core::FileEntry* entry = list.row_entry(row);
+            if (entry == nullptr) {
+                continue;
+            }
+            AccessibilityNode item;
+            item.id = accessibility_entry_id(pane, row, entry->name);
+            item.name = entry->name;
+            item.help = entry->type_label();
+            if (!entry->is_directory) {
+                item.help += L"  \u00B7  " + core::format_file_size(entry->size);
+            }
+            if (entry->last_write_ticks != 0) {
+                item.help += L"  \u00B7  " + core::format_filetime(entry->last_write_ticks);
+            }
+            item.value = entry_full_path(path_for(pane), *entry);
+            item.control_type = UIA_ListItemControlTypeId;
+            item.bounds = accessibility_bounds(list.row_rect(row));
+            item.offscreen = offscreen_in(item.bounds, node.bounds);
+            item.selectable = true;
+            item.invokable = true;
+            item.focusable = true;
+            item.selected = list.row_selected(row);
+            item.focused = window_focused && focus_ == FocusArea::List &&
+                           active_pane_ == pane && list.row_focused(row);
+            item.position_in_set = static_cast<int>(row) + 1;
+            item.size_of_set = static_cast<int>(row_count);
+            node.children.push_back(std::move(item));
+        }
+        root.children.push_back(std::move(node));
+    };
+    add_pane_list(Pane::Primary);
+    if (split_visible_) {
+        add_pane_list(Pane::Secondary);
+    }
+
+    if (quick_look_.visible()) {
+        AccessibilityNode preview =
+            accessibility_item(L"quicklook", quick_look_.title(), UIA_PaneControlTypeId,
+                               accessibility_bounds(quick_look_.bounds()));
+        preview.help = quick_look_.detail();
+        preview.focusable = true;
+        preview.focused = false;
+        if (!quick_look_.text().empty()) {
+            std::wstring text = quick_look_.text();
+            constexpr std::size_t kMaxPreviewText = 8000;
+            if (text.size() > kMaxPreviewText) {
+                text.resize(kMaxPreviewText);
+                text += L"\u2026";
+            }
+            AccessibilityNode body =
+                accessibility_item(L"quicklook.text", std::move(text), UIA_TextControlTypeId,
+                                   accessibility_bounds(quick_look_.bounds()));
+            preview.children.push_back(std::move(body));
+        }
+        AccessibilityNode close =
+            accessibility_item(L"quicklook.close", core::tr(L"Close"), UIA_ButtonControlTypeId,
+                               accessibility_bounds(quick_look_.close_rect()));
+        close.invokable = true;
+        close.focusable = true;
+        preview.children.push_back(std::move(close));
+        root.children.push_back(std::move(preview));
+    }
+
+    if (popup_.visible()) {
+        AccessibilityNode menu = accessibility_item(
+            L"menu",
+            popup_.heading().empty() ? core::tr(L"Menu") : popup_.heading(),
+            UIA_MenuControlTypeId, accessibility_bounds(popup_.bounds()));
+        menu.focusable = true;
+        for (const ui::PopupMenu::AccessibilityItem& row : popup_.accessibility_items()) {
+            const std::wstring id = L"menu." + std::to_wstring(row.row);
+            if (row.heading) {
+                AccessibilityNode heading = accessibility_item(
+                    id, row.label, UIA_TextControlTypeId, accessibility_bounds(row.rect));
+                menu.children.push_back(std::move(heading));
+                continue;
+            }
+            std::wstring label = row.label;
+            if (row.checked) {
+                label += L" (" + core::tr(L"Checked") + L")";
+            }
+            AccessibilityNode item =
+                accessibility_item(id, std::move(label), UIA_MenuItemControlTypeId,
+                                   accessibility_bounds(row.rect));
+            item.help = row.shortcut;
+            item.enabled = row.enabled;
+            item.invokable = true;
+            item.focusable = true;
+            menu.children.push_back(std::move(item));
+        }
+        root.children.push_back(std::move(menu));
+    }
+
+    AccessibilityNode status = accessibility_item(
+        L"status", ui::StatusBar::Describe(build_status_info()), UIA_TextControlTypeId,
+        accessibility_bounds(status_bar_.bounds()));
+    status.help = core::tr(L"Status");
+    root.children.push_back(std::move(status));
+    return root;
+}
+
+void MainWindow::notify_accessibility_structure(std::wstring_view id) {
+    if (accessibility_ != nullptr) {
+        accessibility_->NotifyStructureChanged(id);
+    }
+}
+
+void MainWindow::notify_accessibility_name(std::wstring_view id) {
+    if (accessibility_ != nullptr) {
+        accessibility_->NotifyNameChanged(id);
+    }
+}
+
+void MainWindow::accessibility_action(const std::wstring& id,
+                                      platform::AccessibilityAction action,
+                                      const std::wstring& value) {
+    if (action == platform::AccessibilityAction::Focus && window_ != nullptr) {
+        SetForegroundWindow(window_);
+        SetFocus(window_);
+    }
+    if (id == L"title.minimize") {
+        if (action == platform::AccessibilityAction::Invoke) {
+            ShowWindow(window_, SW_MINIMIZE);
+        }
+        return;
+    }
+    if (id == L"title.maximize") {
+        if (action == platform::AccessibilityAction::Invoke) {
+            ShowWindow(window_, IsZoomed(window_) != FALSE ? SW_RESTORE : SW_MAXIMIZE);
+        }
+        return;
+    }
+    if (id == L"title.close") {
+        if (action == platform::AccessibilityAction::Invoke) {
+            PostMessageW(window_, WM_CLOSE, 0, 0);
+        }
+        return;
+    }
+    if (id == L"tab.new") {
+        if (action == platform::AccessibilityAction::Invoke) {
+            create_new_tab();
+        }
+        return;
+    }
+    if (id.starts_with(L"tab.")) {
+        std::size_t index = 0;
+        std::size_t consumed = 0;
+        if (!parse_number(std::wstring_view(id).substr(4), index, consumed) ||
+            consumed != id.size() - 4) {
+            return;
+        }
+        if (index < tabs_.size()) {
+            activate_tab(index, true);
+        }
+        return;
+    }
+    if (id == L"toolbar.path") {
+        if (action == platform::AccessibilityAction::SetValue) {
+            const std::wstring& current = path_for(focused_pane());
+            if (!value.empty() &&
+                CompareStringOrdinal(value.c_str(), static_cast<int>(value.size()),
+                                     current.c_str(), static_cast<int>(current.size()),
+                                     TRUE) != CSTR_EQUAL) {
+                navigate_to(value, true);
+            }
+        } else if (action == platform::AccessibilityAction::Focus ||
+                   action == platform::AccessibilityAction::Invoke) {
+            toolbar_.FocusPathForEditing();
+            handle_editing_changed(true);
+        }
+        return;
+    }
+    if (id == L"toolbar.filter") {
+        if (action == platform::AccessibilityAction::SetValue) {
+            apply_filter(focused_pane(), value);
+        } else if (action == platform::AccessibilityAction::Focus ||
+                   action == platform::AccessibilityAction::Invoke) {
+            toolbar_.FocusFilter();
+            handle_editing_changed(true);
+        }
+        return;
+    }
+    if (id == L"toolbar.clear-filter") {
+        if (action == platform::AccessibilityAction::Invoke) {
+            toolbar_.ClearFilter();
+        }
+        return;
+    }
+    if (id == L"quicklook.close") {
+        if (action == platform::AccessibilityAction::Invoke) {
+            close_quick_look();
+        }
+        return;
+    }
+    if (id.starts_with(L"menu.")) {
+        std::size_t row = 0;
+        std::size_t consumed = 0;
+        if (action != platform::AccessibilityAction::Invoke ||
+            !parse_number(std::wstring_view(id).substr(5), row, consumed) ||
+            consumed != id.size() - 5) {
+            return;
+        }
+        if (popup_.activate_item(row)) {
+            notify_accessibility_structure(L"root");
+        }
+        return;
+    }
+    if (id.starts_with(L"toolbar.")) {
+        const std::wstring command = id.substr(8);
+        if (action != platform::AccessibilityAction::Invoke) {
+            return;
+        }
+        if (command == L"back") {
+            go_back(focused_pane());
+        } else if (command == L"forward") {
+            go_forward(focused_pane());
+        } else if (command == L"up") {
+            go_up(focused_pane());
+        } else if (command == L"refresh") {
+            refresh();
+        } else if (command == L"split") {
+            toggle_split();
+        } else if (command == L"settings") {
+            show_settings_menu();
+        }
+        return;
+    }
+    if (id == L"sidebar") {
+        return;
+    }
+    if (id.starts_with(L"sidebar.")) {
+        std::size_t index = 0;
+        std::size_t consumed = 0;
+        if (!parse_number(std::wstring_view(id).substr(8), index, consumed) ||
+            consumed != id.size() - 8) {
+            return;
+        }
+        const std::vector<ui::SidebarItem>& places = sidebar_.items();
+        if (index < places.size()) {
+            navigate_to(places[index].path, true);
+        }
+        return;
+    }
+    if (id == L"pane.primary.header" || id == L"pane.secondary.header") {
+        if (action == platform::AccessibilityAction::Invoke ||
+            action == platform::AccessibilityAction::Focus) {
+            set_focused_pane(id == L"pane.primary.header" ? Pane::Primary : Pane::Secondary);
+            if (accessibility_ != nullptr) {
+                accessibility_->NotifyFocusChanged(
+                    id == L"pane.primary.header" ? L"pane.primary.list"
+                                                 : L"pane.secondary.list");
+            }
+        }
+        return;
+    }
+    if (id == L"pane.primary.list" || id == L"pane.secondary.list") {
+        const Pane pane =
+            id == L"pane.primary.list" ? Pane::Primary : Pane::Secondary;
+        if (action == platform::AccessibilityAction::Focus ||
+            action == platform::AccessibilityAction::Invoke) {
+            set_focused_pane(pane);
+            focus_ = FocusArea::List;
+            ui::FileListView& list = list_for(pane);
+            if (!list.has_selection() && list.row_count() > 0) {
+                std::size_t row = list.focused_row().value_or(0);
+                if (row >= list.row_count()) {
+                    row = 0;
+                }
+                list.select_row(row, false, false);
+            }
+            if (accessibility_ != nullptr) {
+                accessibility_->NotifyFocusChanged(id);
+            }
+            invalidate_all();
+        }
+        return;
+    }
+
+    const auto entry_action = [&](Pane pane) {
+        const std::wstring prefix =
+            pane == Pane::Primary ? L"pane.primary.entry." : L"pane.secondary.entry.";
+        if (!id.starts_with(prefix)) {
+            return false;
+        }
+        std::wstring_view tail(id);
+        tail.remove_prefix(prefix.size());
+        std::size_t row = 0;
+        std::size_t consumed = 0;
+        if (!parse_number(tail, row, consumed) || consumed >= tail.size() ||
+            tail[consumed] != L'.') {
+            return true;
+        }
+        std::size_t hash = 0;
+        std::size_t hash_consumed = 0;
+        if (!parse_number(tail.substr(consumed + 1), hash, hash_consumed) ||
+            consumed + 1 + hash_consumed != tail.size()) {
+            return true;
+        }
+
+        ui::FileListView& list = list_for(pane);
+        const core::FileEntry* entry = list.row_entry(row);
+        if (entry == nullptr || stable_name_hash(entry->name) != hash) {
+            return true;
+        }
+
+        set_focused_pane(pane);
+        focus_ = FocusArea::List;
+        if (action == platform::AccessibilityAction::Invoke) {
+            list.select_row(row, false, false);
+            list.activate_row(row);
+        } else if (action == platform::AccessibilityAction::Select ||
+                   action == platform::AccessibilityAction::Focus) {
+            list.select_row(row, false, false);
+        } else if (action == platform::AccessibilityAction::AddToSelection) {
+            list.select_row(row, true, false);
+        } else if (action == platform::AccessibilityAction::RemoveFromSelection) {
+            list.select_row(row, false, true);
+        }
+        invalidate_all();
+        return true;
+    };
+    if (entry_action(Pane::Primary) || entry_action(Pane::Secondary)) {
+        return;
     }
 }
 
@@ -818,6 +1437,7 @@ void MainWindow::initialize_sidebar() {
     }
 
     sidebar_.SetItems(std::move(items), current_path_);
+    notify_accessibility_structure(L"sidebar");
 }
 
 std::wstring MainWindow::resolve_initial_path() const {
@@ -908,12 +1528,25 @@ void MainWindow::set_focused_pane(Pane pane) {
     active_pane_ = pane;
     sidebar_.SetCurrentPath(path_for(pane));
     update_toolbar();
+    if (accessibility_ != nullptr) {
+        const std::wstring list_id =
+            pane == Pane::Primary ? L"pane.primary.list" : L"pane.secondary.list";
+        const std::optional<std::size_t> row = list_for(pane).focused_row();
+        const core::FileEntry* entry = row ? list_for(pane).row_entry(*row) : nullptr;
+        accessibility_->NotifyFocusChanged(
+            focus_ == FocusArea::Path
+                ? L"toolbar.path"
+                : entry != nullptr ? accessibility_entry_id(pane, *row, entry->name) : list_id);
+    }
     invalidate_all();
 }
 
 void MainWindow::layout() {
     if (window_ == nullptr) {
         return;
+    }
+    if (accessibility_ != nullptr) {
+        accessibility_->Invalidate();
     }
     const float width = renderer_.width();
     const float height = renderer_.height();
@@ -1027,6 +1660,13 @@ void MainWindow::paint_pane_header(Pane pane) {
 }
 
 void MainWindow::paint() {
+    if (accessibility_ != nullptr) {
+        accessibility_->Invalidate();
+        if (popup_.visible() != accessibility_menu_open_) {
+            accessibility_menu_open_ = popup_.visible();
+            accessibility_->NotifyStructureChanged(L"root");
+        }
+    }
     if (!renderer_.Begin(theme_.window)) {
         invalidate_all();
         return;
@@ -1132,6 +1772,11 @@ void MainWindow::update_toolbar() {
     if (initialized_) {
         toolbar_.RefreshLayout(renderer_);
     }
+    notify_accessibility_name(L"toolbar.path");
+    notify_accessibility_name(L"toolbar.filter");
+    if (accessibility_ != nullptr) {
+        accessibility_->NotifySelectionChanged(L"sidebar");
+    }
 }
 
 void MainWindow::update_window_title() {
@@ -1143,6 +1788,7 @@ void MainWindow::update_window_title() {
         }
     }
     SetWindowTextW(window_, title.c_str());
+    notify_accessibility_name(L"root");
 }
 
 bool MainWindow::use_light_theme() const {
@@ -1291,6 +1937,7 @@ void MainWindow::toggle_split() {
     }
     sidebar_.SetCurrentPath(path_for(focused_pane()));
     update_toolbar();
+    notify_accessibility_structure(L"root");
     invalidate_all();
 }
 
@@ -1537,6 +2184,11 @@ void MainWindow::on_directory_result() {
         }
     }
 
+    if (accessibility_ != nullptr) {
+        accessibility_->NotifyStructureChanged(L"pane.primary.list");
+        accessibility_->NotifyNameChanged(L"toolbar.path");
+        accessibility_->NotifyNameChanged(L"status");
+    }
     invalidate_all();
 }
 
@@ -1592,6 +2244,10 @@ void MainWindow::on_secondary_result() {
         secondary_list_.SetDropDestination(drop_destination_);
     }
     update_toolbar();
+    if (accessibility_ != nullptr) {
+        accessibility_->NotifyStructureChanged(L"pane.secondary.list");
+        accessibility_->NotifyNameChanged(L"status");
+    }
     invalidate_all();
 }
 
@@ -1768,6 +2424,10 @@ void MainWindow::update_tab_strip() {
         items.push_back({ tab_title(path), ui::Icon::Folder, index == active_tab_ });
     }
     tab_strip_.SetTabs(std::move(items), active_tab_);
+    notify_accessibility_structure(L"tabs");
+    if (accessibility_ != nullptr) {
+        accessibility_->NotifySelectionChanged(L"tabs");
+    }
 }
 
 void MainWindow::create_new_tab() {
@@ -4174,6 +4834,7 @@ void MainWindow::show_status_message(std::wstring message) {
         }
     }
     invalidate_status();
+    notify_accessibility_name(L"status");
 }
 
 void MainWindow::handle_mouse_move(float x, float y) {
@@ -5181,13 +5842,49 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
     case WM_SYSCHAR:
         return 0;
 
+    case WM_GETOBJECT:
+        if (static_cast<LONG>(lparam) == UiaRootObjectId) {
+            initialize_accessibility();
+            if (accessibility_ != nullptr) {
+                return UiaReturnRawElementProvider(window_, wparam, lparam,
+                                                   accessibility_->Root());
+            }
+        }
+        return DefWindowProcW(window_, message, wparam, lparam);
+
     case WM_SETFOCUS:
         if (toolbar_.IsEditing()) {
             caret_visible_ = true;
             toolbar_.SetCaretVisible(true);
             invalidate_all();
         }
+        if (accessibility_ != nullptr) {
+            if (focus_ == FocusArea::List) {
+                ui::FileListView& list = list_for(focused_pane());
+                const std::optional<std::size_t> row = list.focused_row();
+                const core::FileEntry* entry = row ? list.row_entry(*row) : nullptr;
+                if (entry != nullptr) {
+                    accessibility_->NotifyFocusChanged(
+                        accessibility_entry_id(focused_pane(), *row, entry->name));
+                } else {
+                    accessibility_->NotifyFocusChanged(
+                        focused_pane() == Pane::Primary ? L"pane.primary.list"
+                                                        : L"pane.secondary.list");
+                }
+            } else {
+                accessibility_->NotifyFocusChanged(L"toolbar.path");
+            }
+        }
         return 0;
+
+    case kAccessibilityMessage: {
+        std::unique_ptr<AccessibilityActionRequest> request(
+            reinterpret_cast<AccessibilityActionRequest*>(lparam));
+        if (request != nullptr) {
+            accessibility_action(request->id, request->action, request->value);
+        }
+        return 0;
+    }
 
     case WM_KILLFOCUS:
         toolbar_.SetCaretVisible(false);
@@ -5234,6 +5931,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         services::PreviewResult result;
         if (preview_loader_->TryTake(generation, result)) {
             quick_look_.SetPreview(std::move(result));
+            notify_accessibility_structure(L"root");
             invalidate_all();
         }
         return 0;
@@ -5301,6 +5999,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             }
         }
         tabs_.clear();
+        accessibility_.reset();
         initialized_ = false;
         renderer_.Shutdown();
         window_ = nullptr;

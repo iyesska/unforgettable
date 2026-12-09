@@ -127,6 +127,26 @@ const std::wstring& QuickLook::path() const noexcept {
     return path_;
 }
 
+const std::wstring& QuickLook::title() const noexcept {
+    return title_;
+}
+
+const std::wstring& QuickLook::detail() const noexcept {
+    return detail_;
+}
+
+const std::wstring& QuickLook::text() const noexcept {
+    return text_;
+}
+
+D2D1_RECT_F QuickLook::bounds() const noexcept {
+    return panel_;
+}
+
+D2D1_RECT_F QuickLook::close_rect() const noexcept {
+    return close_rect_;
+}
+
 void QuickLook::Layout(D2D1_RECT_F content) {
     content_ = content;
     const float available_width = std::max(240.0f, rect_width(content_) - 48.0f);

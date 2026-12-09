@@ -46,6 +46,8 @@ public:
 
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
     [[nodiscard]] std::wstring PathAt(float x, float y) const;
+    [[nodiscard]] const std::vector<SidebarItem>& items() const noexcept;
+    [[nodiscard]] D2D1_RECT_F item_rect(std::size_t index) const;
 
 private:
     struct Row {

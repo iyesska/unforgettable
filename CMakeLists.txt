@@ -51,6 +51,8 @@ add_library(unforgettable_core STATIC
     src/core/text/localization.h
     src/platform/windows/clipboard.cpp
     src/platform/windows/clipboard.h
+    src/platform/windows/accessibility.cpp
+    src/platform/windows/accessibility.h
     src/platform/windows/archive.cpp
     src/platform/windows/archive.h
     src/platform/windows/zip_archive.cpp
@@ -121,6 +123,7 @@ target_link_libraries(unforgettable_core PUBLIC
     psapi
     shell32
     shlwapi
+    uiautomationcore
     user32
     uuid
     windowscodecs

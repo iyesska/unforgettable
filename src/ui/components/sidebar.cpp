@@ -336,6 +336,19 @@ D2D1_RECT_F Sidebar::bounds() const noexcept {
     return bounds_;
 }
 
+const std::vector<SidebarItem>& Sidebar::items() const noexcept {
+    return items_;
+}
+
+D2D1_RECT_F Sidebar::item_rect(std::size_t index) const {
+    for (const Row& row : rows_) {
+        if (row.item_index == index) {
+            return row.rect;
+        }
+    }
+    return D2D1::RectF();
+}
+
 std::wstring Sidebar::PathAt(float x, float y) const {
     const int hit = HitTest(x, y);
     if (hit < 0 || static_cast<std::size_t>(hit) >= rows_.size()) {

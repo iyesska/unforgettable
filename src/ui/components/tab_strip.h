@@ -44,6 +44,9 @@ public:
 
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
     [[nodiscard]] int TabIndexAt(float x, float y) const;
+    [[nodiscard]] std::size_t tab_count() const noexcept;
+    [[nodiscard]] D2D1_RECT_F tab_rect(std::size_t index) const;
+    [[nodiscard]] D2D1_RECT_F new_tab_rect() const;
 
 private:
     enum class Part { None, Tab, Close, NewTab };

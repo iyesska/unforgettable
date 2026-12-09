@@ -30,6 +30,9 @@ public:
     void Paint(Renderer& renderer, const Theme& theme, const StatusInfo& info);
 
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
+    /// One line combining the item, selection, disk and process figures,
+    /// suitable for the UI Automation status element.
+    [[nodiscard]] static std::wstring Describe(const StatusInfo& info);
 
 private:
     D2D1_RECT_F bounds_{};

@@ -91,4 +91,17 @@ D2D1_RECT_F StatusBar::bounds() const noexcept {
     return bounds_;
 }
 
+std::wstring StatusBar::Describe(const StatusInfo& info) {
+    std::wstring text =
+        info.loading ? core::tr(L"Reading folder.") : build_left_text(info);
+    const std::wstring right = build_right_text(info);
+    if (!right.empty()) {
+        if (!text.empty()) {
+            text += L"  \u00B7  ";
+        }
+        text += right;
+    }
+    return text;
+}
+
 } // namespace uf::ui

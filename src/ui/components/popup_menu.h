@@ -42,6 +42,20 @@ public:
     [[nodiscard]] bool contains(float x, float y) const;
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
 
+    struct AccessibilityItem {
+        std::size_t row = 0;
+        std::wstring label;
+        std::wstring shortcut;
+        D2D1_RECT_F rect{};
+        bool enabled = true;
+        bool checked = false;
+        bool interactive = false;
+        bool heading = false;
+    };
+    [[nodiscard]] std::vector<AccessibilityItem> accessibility_items() const;
+    bool activate_item(std::size_t row);
+    [[nodiscard]] const std::wstring& heading() const noexcept;
+
     void Paint(Renderer& renderer, const Theme& theme);
     bool OnMouseMove(float x, float y);
     bool OnMouseDown(float x, float y);

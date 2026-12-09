@@ -115,6 +115,17 @@ public:
     [[nodiscard]] bool has_selection() const noexcept;
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
 
+    // Read-only view of the visible rows for UI Automation, plus the two
+    // operations accessibility clients can perform on them.
+    [[nodiscard]] std::size_t row_count() const noexcept;
+    [[nodiscard]] const core::FileEntry* row_entry(std::size_t row) const;
+    [[nodiscard]] D2D1_RECT_F row_rect(std::size_t row) const;
+    [[nodiscard]] bool row_selected(std::size_t row) const;
+    [[nodiscard]] bool row_focused(std::size_t row) const;
+    [[nodiscard]] std::optional<std::size_t> focused_row() const;
+    bool select_row(std::size_t row, bool add, bool remove);
+    void activate_row(std::size_t row);
+
 private:
     struct Column {
         core::SortKey key = core::SortKey::Name;
