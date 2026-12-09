@@ -936,6 +936,15 @@ bool FileListView::OnMouseDoubleClick(float x, float y) {
     if (renaming_entry_) {
         return true;
     }
+    const int divider = DividerAt(x, y);
+    if (divider >= 0) {
+        resizing_column_ = -1;
+        FitColumn(static_cast<std::size_t>(divider));
+        if (callbacks_.column_widths_changed) {
+            callbacks_.column_widths_changed(column_widths_);
+        }
+        return true;
+    }
     const int row = RowAt(x, y);
     if (row >= 0) {
         ActivateRow(row);
@@ -2017,6 +2026,67 @@ void FileListView::UpdateColumnResize(float x) {
     ColumnWidths widths = resize_origin_widths_;
     widths[column] = requested;
     widths[last_column] = last_width;
+    column_widths_ = widths;
+    RebuildColumns();
+}
+
+void FileListView::FitColumn(std::size_t index) {
+    if (renderer_ == nullptr || index >= columns_.size() || !columns_[index].visible) {
+        return;
+    }
+    // Measuring every row of a huge folder on a double-click would block the UI.
+    // The first few thousand rows give a stable width for normal folders and a
+    // good approximation for very large ones.
+    constexpr std::size_t kMaxFittedRows = 4000;
+    float widest =
+        renderer_->measure_text(core::tr(columns_[index].label), 10.5f,
+                                DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    if (listing_ && listing_->sort.key == columns_[index].key) {
+        widest += 17.0f;
+    }
+    if (listing_) {
+        std::size_t measured = 0;
+        for (const std::uint32_t entry_index : visible_entries_) {
+            if (measured >= kMaxFittedRows) {
+                break;
+            }
+            if (entry_index >= listing_->entries->size()) {
+                continue;
+            }
+            ++measured;
+            const core::FileEntry& entry = (*listing_->entries)[entry_index];
+            switch (index) {
+            case 0:
+                widest = std::max(
+                    widest, renderer_->measure_text(
+                                entry.name, 12.5f,
+                                entry.is_directory ? DWRITE_FONT_WEIGHT_SEMI_BOLD
+                                                   : DWRITE_FONT_WEIGHT_MEDIUM));
+                break;
+            case 1:
+                widest = std::max(
+                    widest, renderer_->measure_text(entry.type_label(), 11.5f,
+                                                    DWRITE_FONT_WEIGHT_REGULAR));
+                break;
+            case 2:
+                if (!entry.is_directory) {
+                    widest = std::max(
+                        widest, renderer_->measure_text(core::format_file_size(entry.size),
+                                                        11.5f, DWRITE_FONT_WEIGHT_REGULAR));
+                }
+                break;
+            default:
+                widest = std::max(
+                    widest, renderer_->measure_text(core::format_filetime(entry.last_write_ticks),
+                                                    11.5f, DWRITE_FONT_WEIGHT_REGULAR));
+                break;
+            }
+        }
+    }
+    const float padding = index == 0 ? 43.0f : index == 3 ? 20.0f : 18.0f;
+    ColumnWidths widths = ResolvedColumnWidths();
+    widths[index] =
+        std::clamp(widest + padding, minimum_column_width(index), 4096.0f);
     column_widths_ = widths;
     RebuildColumns();
 }

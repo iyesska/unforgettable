@@ -143,6 +143,7 @@ private:
     [[nodiscard]] int DividerAt(float x, float y) const;
     [[nodiscard]] int LastVisibleColumn() const;
     void UpdateColumnResize(float x);
+    void FitColumn(std::size_t index);
     void ClampScroll();
     void NotifySelectionChanged();
     void SelectSingle(std::uint32_t entry_index);
