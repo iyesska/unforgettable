@@ -1336,6 +1336,98 @@ int main(int argc, char** argv) {
                                 header_actions ? "PASS" : "FAIL");
                     check(header_actions,
                           "the header menu lists sorting, column visibility and reset");
+
+                    // Hiding the size column must remove its accessible header,
+                    // and showing it again must bring the button back.
+                    const auto find_size_toggle = [&](IUIAutomationElement* menu_element) {
+                        ComPtr<IUIAutomationElement> found;
+                        for (const ComPtr<IUIAutomationElement>& item :
+                             children(automation.Get(), menu_element)) {
+                            const std::wstring name =
+                                read_string(item.Get(), UIA_NamePropertyId);
+                            if (name.starts_with(L"Show size column") ||
+                                name.starts_with(L"Mostrar columna de tama\u00F1o")) {
+                                found = item;
+                                break;
+                            }
+                        }
+                        return found;
+                    };
+                    // 0 = headers not ready, 1 = ready without Size, 2 = ready
+                    // with Size.
+                    const auto header_state = [&]() -> int {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return 0;
+                        }
+                        ComPtr<IUIAutomationElement> group =
+                            find_by_id(automation.Get(), current.Get(), L"pane.primary.columns");
+                        if (group == nullptr) {
+                            return 0;
+                        }
+                        bool has_name = false;
+                        bool has_size = false;
+                        for (const ComPtr<IUIAutomationElement>& button :
+                             children(automation.Get(), group.Get())) {
+                            const std::wstring name =
+                                read_string(button.Get(), UIA_NamePropertyId);
+                            has_name = has_name || name == L"Name" || name == L"Nombre";
+                            has_size = has_size || name == L"Size" || name == L"Tama\u00F1o";
+                        }
+                        if (!has_name) {
+                            return 0;
+                        }
+                        return has_size ? 2 : 1;
+                    };
+                    const int initial_state = header_state();
+                    ComPtr<IUIAutomationElement> size_toggle =
+                        find_size_toggle(header_menu.Get());
+                    check(size_toggle != nullptr,
+                          "the size column has a visibility action");
+                    if (size_toggle != nullptr && initial_state != 0 &&
+                        invoke(size_toggle.Get())) {
+                        const int expected = initial_state == 2 ? 1 : 2;
+                        const bool toggled = wait_for_app(
+                            [&] { return header_state() == expected; },
+                            kActionTimeoutMs, process);
+                        std::printf("[ %s ] the size column toggle updates its header\n",
+                                    toggled ? "PASS" : "FAIL");
+                        check(toggled,
+                              "the accessible headers follow the visible columns");
+
+                        ComPtr<IUIAutomationElement> restored_list =
+                            find_by_id(automation.Get(), window.Get(), L"pane.primary.list");
+                        if (restored_list != nullptr) {
+                            const RECT list_bounds = read_rect(restored_list.Get());
+                            POINT second_point{ (list_bounds.left + list_bounds.right) / 2,
+                                                list_bounds.top + 10 };
+                            ScreenToClient(app_window, &second_point);
+                            const LPARAM second_position =
+                                MAKELPARAM(second_point.x, second_point.y);
+                            PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, second_position);
+                            PostMessageW(app_window, WM_RBUTTONUP, 0, second_position);
+                            ComPtr<IUIAutomationElement> second_menu;
+                            if (wait_for_app(
+                                    [&] {
+                                        second_menu = find_by_id(
+                                            automation.Get(), window.Get(), L"menu");
+                                        return second_menu != nullptr;
+                                    },
+                                    kActionTimeoutMs, process)) {
+                                ComPtr<IUIAutomationElement> second_toggle =
+                                    find_size_toggle(second_menu.Get());
+                                const bool restored =
+                                    second_toggle != nullptr && invoke(second_toggle.Get()) &&
+                                    wait_for_app(
+                                        [&] { return header_state() == initial_state; },
+                                        kActionTimeoutMs, process);
+                                std::printf("[ %s ] the size column returns to its previous state\n",
+                                            restored ? "PASS" : "FAIL");
+                                check(restored, "the size header returns after the second toggle");
+                            }
+                        }
+                    }
                     PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
                     PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
                     wait_for_app(
