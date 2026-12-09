@@ -31,6 +31,16 @@ UF_TEST(preview_kind_uses_extensions_and_directory_state) {
     UF_CHECK(preview_kind_for(L"C:\\LICENSE", false) == PreviewKind::Text);
     UF_CHECK(preview_kind_for(L"C:\\repo\\.gitignore", false) == PreviewKind::Text);
     UF_CHECK(preview_kind_for(L"C:\\weird\\file.xyz", false) == PreviewKind::None);
+    // Quick Look shares the content-search text list instead of keeping a
+    // second, narrower extension table that drifts from it.
+    UF_CHECK(preview_kind_for(L"C:\\site\\app.vue", false) == PreviewKind::Text);
+    UF_CHECK(preview_kind_for(L"C:\\site\\app.svelte", false) == PreviewKind::Text);
+    UF_CHECK(preview_kind_for(L"C:\\tools\\deploy.ps1", false) == PreviewKind::Text);
+    UF_CHECK(preview_kind_for(L"C:\\data\\query.sql", false) == PreviewKind::Text);
+    UF_CHECK(preview_kind_for(L"C:\\data\\settings.jsonc", false) == PreviewKind::Text);
+    UF_CHECK(preview_kind_for(L"C:\\data\\app.cfg", false) == PreviewKind::Text);
+    UF_CHECK(preview_kind_for(L"C:\\project.with.dot\\Gemfile", false) == PreviewKind::Text);
+    UF_CHECK(preview_kind_for(L"C:\\project.with.dot\\README", false) == PreviewKind::Text);
 }
 
 UF_TEST(preview_text_normalizes_line_endings_and_controls) {

@@ -20,20 +20,37 @@ namespace uf::core {
 namespace {
 
 constexpr std::wstring_view kTextExtensions[] = {
-    L".txt",     L".md",    L".markdown", L".mdx",    L".log",   L".csv",
-    L".tsv",     L".json",  L".jsonl",    L".xml",    L".html",  L".htm",
-    L".css",     L".scss",  L".js",       L".mjs",    L".cjs",   L".jsx",
-    L".ts",      L".tsx",   L".vue",      L".svelte", L".c",     L".h",
-    L".hpp",     L".cpp",   L".cc",       L".cxx",    L".cs",    L".java",
-    L".kt",      L".py",    L".rb",       L".php",    L".go",    L".rs",
-    L".swift",   L".sql",   L".ini",      L".toml",   L".yaml",  L".yml",
-    L".ps1",     L".bat",   L".cmd",      L".sh",     L".properties",
-    L".gradle",  L".cmake", L".conf",     L".config", L".env",   L".editorconfig",
-    L".gitignore", L".gitattributes", L".svg"
+    L".txt",       L".md",        L".markdown", L".mdx",       L".log",       L".csv",
+    L".tsv",       L".json",      L".jsonl",    L".jsonc",     L".xml",       L".html",      L".htm",
+    L".css",       L".scss",      L".sass",     L".less",      L".js",        L".mjs",
+    L".cjs",       L".jsx",       L".ts",       L".tsx",       L".vue",       L".svelte",
+    L".astro",     L".c",         L".h",        L".hpp",       L".cpp",       L".cc",
+    L".cxx",       L".hxx",       L".cs",       L".java",      L".kt",        L".kts",
+    L".py",        L".rb",        L".php",      L".go",        L".rs",        L".swift",
+    L".dart",      L".lua",       L".pl",       L".pm",        L".t",         L".ex",
+    L".exs",       L".erl",       L".hrl",      L".scala",     L".sc",        L".clj",
+    L".cljs",      L".cljc",      L".edn",      L".hs",        L".lhs",       L".ml",
+    L".mli",       L".fs",        L".fsx",      L".fsi",       L".vb",        L".asm",
+    L".s",         L".m",         L".mm",       L".r",         L".jl",        L".tex",
+    L".sty",       L".cls",       L".bib",      L".rst",       L".adoc",      L".asciidoc",
+    L".sql",       L".graphql",   L".gql",      L".proto",     L".thrift",    L".ini",
+    L".toml",      L".yaml",      L".yml",      L".ps1",       L".psm1",      L".psd1",
+    L".bat",       L".cmd",       L".sh",       L".bash",      L".zsh",       L".fish",
+    L".properties", L".gradle",   L".cmake",    L".mk",        L".conf",      L".config",
+    L".cfg",       L".env",      L".editorconfig", L".gitignore", L".gitattributes", L".gitmodules",
+    L".dockerignore", L".npmrc",  L".yarnrc",   L".prettierrc", L".eslintrc", L".babelrc",
+    L".xaml",      L".axaml",     L".resx",     L".resw",      L".plist",     L".strings",
+    L".po",        L".pot",       L".desktop",  L".service",   L".diff",      L".patch",
+    L".srt",       L".vtt",       L".ass",      L".ssa",       L".reg",       L".inf",
+    L".csproj",    L".vbproj",    L".fsproj",   L".vcxproj",   L".props",     L".targets",
+    L".sln",       L".slnx",      L".filters",  L".nuspec",    L".manifest",  L".svg"
 };
 
 constexpr std::wstring_view kTextNames[] = {
-    L"makefile", L"license", L"readme", L"changelog", L"dockerfile", L"copying"
+    L"makefile",  L"license",   L"licence",   L"readme",     L"changelog", L"dockerfile",
+    L"copying",   L"authors",   L"notice",    L"todo",       L"version",   L"install",
+    L"news",      L"contributing", L"security", L"gemfile",  L"rakefile",  L"procfile",
+    L"brewfile",  L"podfile",   L"vagrantfile", L"jenkinsfile"
 };
 
 constexpr std::size_t kReadChunkBytes = 1024U * 1024U;

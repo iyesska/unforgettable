@@ -240,6 +240,11 @@ UF_TEST(search_recognizes_text_file_names) {
     UF_CHECK(LooksLikeTextFileName(L"notes.TXT"));
     UF_CHECK(LooksLikeTextFileName(L"README"));
     UF_CHECK(LooksLikeTextFileName(L"src\\main.cpp"));
+    UF_CHECK(LooksLikeTextFileName(L"web\\App.vue"));
+    UF_CHECK(LooksLikeTextFileName(L"tools\\deploy.ps1"));
+    UF_CHECK(LooksLikeTextFileName(L"db\\schema.sql"));
+    UF_CHECK(LooksLikeTextFileName(L"repo\\.env"));
+    UF_CHECK(LooksLikeTextFileName(L"Gemfile"));
     UF_CHECK(!LooksLikeTextFileName(L"photo.png"));
     UF_CHECK(!LooksLikeTextFileName(L"archive.zip"));
 }

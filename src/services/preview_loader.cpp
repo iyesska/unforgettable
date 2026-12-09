@@ -1,4 +1,5 @@
 #include "services/preview_loader.h"
+#include "core/filesystem/search.h"
 #include "core/text/localization.h"
 
 #include "platform/windows/archive.h"
@@ -33,19 +34,6 @@ constexpr std::size_t kMaxArchiveImageBytes = 128 * 1024 * 1024;
 constexpr std::array<std::wstring_view, 16> kImageExtensions{
     L"png", L"jpg", L"jpeg", L"jpe", L"jfif", L"bmp", L"gif", L"tif",
     L"tiff", L"ico", L"webp", L"heic", L"heif", L"avif", L"dib", L"wdp",
-};
-
-constexpr std::array<std::wstring_view, 40> kTextExtensions{
-    L"txt",  L"md",   L"markdown", L"log",  L"json", L"jsonc", L"ini",  L"cfg",
-    L"conf", L"csv",  L"tsv",      L"xml",  L"yaml", L"yml",   L"toml", L"cpp",
-    L"cxx",  L"cc",   L"h",        L"hpp",  L"hxx",  L"c",     L"cs",   L"java",
-    L"kt",   L"kts",  L"swift",    L"go",   L"rs",   L"py",    L"rb",   L"php",
-    L"js",   L"mjs",  L"ts",       L"tsx",  L"jsx",  L"css",   L"scss", L"html",
-};
-
-constexpr std::array<std::wstring_view, 12> kPlainTextNames{
-    L"license", L"licence", L"readme", L"changelog", L"makefile", L"dockerfile",
-    L"authors", L"notice",  L"copying", L"todo",      L"version",  L"gitignore",
 };
 
 std::wstring extension_of(std::wstring_view path) {
@@ -403,18 +391,11 @@ PreviewKind preview_kind_for(std::wstring_view path, bool is_directory) {
     if (is_directory) {
         return PreviewKind::None;
     }
-    const std::wstring extension = extension_of(path);
-    if (extension.empty()) {
-        return contains(kPlainTextNames, name_of(path)) ? PreviewKind::Text
-                                                        : PreviewKind::None;
-    }
-    if (contains(kImageExtensions, extension)) {
+    if (contains(kImageExtensions, extension_of(path))) {
         return PreviewKind::Image;
     }
-    if (contains(kTextExtensions, extension) || contains(kPlainTextNames, extension)) {
-        return PreviewKind::Text;
-    }
-    return PreviewKind::None;
+    return core::LooksLikeTextFileName(name_of(path)) ? PreviewKind::Text
+                                                      : PreviewKind::None;
 }
 
 std::wstring make_text_snippet(std::string_view bytes, std::size_t max_chars) {
