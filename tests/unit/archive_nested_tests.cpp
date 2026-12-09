@@ -2,6 +2,7 @@
 #include "test_helpers.h"
 
 #include "platform/windows/archive.h"
+#include "platform/windows/zip_archive.h"
 
 #include <objbase.h>
 
@@ -337,4 +338,53 @@ UF_TEST(archive_pastes_into_nested_folder) {
     UF_REQUIRE(result == S_OK);
     UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\deep\\dropped.txt") == "dropped");
     UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\inside.txt") == "nested content");
+}
+
+UF_TEST(archive_creates_empty_zip) {
+    TempDirectory temp;
+    const std::wstring path = temp.child(L"empty.zip");
+    UF_REQUIRE(create_empty_zip(path) == S_OK);
+
+    std::vector<uf::core::FileEntry> entries;
+    std::wstring error;
+    UF_REQUIRE(enumerate_archive(path, entries, error));
+    UF_CHECK(entries.empty());
+}
+
+UF_TEST(archive_creates_zip_from_files_and_folders) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.write_file(L"one.txt", "one"));
+    UF_REQUIRE(temp.make_directory(L"folder"));
+    UF_REQUIRE(temp.write_file(L"folder\\two.txt", "two"));
+
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED |
+                                                    COINIT_DISABLE_OLE1DDE);
+    std::wstring error;
+    const HRESULT result =
+        create_zip_from_items(temp.child(L"created.zip"),
+                              { temp.child(L"one.txt"), temp.child(L"folder") }, error);
+    if (SUCCEEDED(com)) {
+        CoUninitialize();
+    }
+    UF_REQUIRE(result == S_OK);
+    UF_CHECK(read_entry(temp.child(L"created.zip") + L"\\one.txt") == "one");
+    UF_CHECK(read_entry(temp.child(L"created.zip") + L"\\folder\\two.txt") == "two");
+}
+
+UF_TEST(archive_create_rejects_existing_archive) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.write_file(L"existing.zip", "not a zip"));
+    UF_REQUIRE(temp.write_file(L"one.txt", "one"));
+
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED |
+                                                    COINIT_DISABLE_OLE1DDE);
+    std::wstring error;
+    const HRESULT result =
+        create_zip_from_items(temp.child(L"existing.zip"), { temp.child(L"one.txt") }, error);
+    if (SUCCEEDED(com)) {
+        CoUninitialize();
+    }
+    UF_CHECK(FAILED(result));
+    UF_CHECK(!error.empty());
+    UF_CHECK(read_file(temp.child(L"existing.zip")) == "not a zip");
 }

@@ -1024,6 +1024,68 @@ HRESULT archive_paste_items(const std::wstring& virtual_folder,
         error);
 }
 
+HRESULT create_zip_from_items(const std::wstring& archive_path,
+                              const std::vector<std::wstring>& paths, std::wstring& error) {
+    error.clear();
+    if (archive_path.empty() || paths.empty()) {
+        error = core::tr(L"There are no items to process.");
+        return E_INVALIDARG;
+    }
+
+    for (const std::wstring& path : paths) {
+        if (path.empty()) {
+            error = core::tr(L"The item could not be compressed.");
+            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        }
+        const ArchiveLocation location = locate_archive(path);
+        if (location.valid() && !location.internal.empty()) {
+            error = core::tr(L"Archive items can't be compressed directly.");
+            return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        }
+        if (GetFileAttributesW(core::to_extended_path(path).c_str()) ==
+            INVALID_FILE_ATTRIBUTES) {
+            error = core::tr(L"The item is no longer there.");
+            return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+        }
+    }
+
+    HRESULT result = create_empty_zip(archive_path);
+    if (FAILED(result)) {
+        if (result == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS)) {
+            error = core::tr(L"\"{}\" already exists.", { core::file_name(archive_path) });
+        } else {
+            error = format_hresult(result);
+        }
+        return result;
+    }
+
+    // The Windows shell only creates a ZIP structure inside a zero-byte file.
+    // Leaving the empty archive header in place makes CopyHere silently do
+    // nothing, so truncate the placeholder before handing it to the shell.
+    HANDLE stub = CreateFileW(core::to_extended_path(archive_path).c_str(), GENERIC_WRITE, 0,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (stub == INVALID_HANDLE_VALUE || SetEndOfFile(stub) == FALSE) {
+        const DWORD truncate_error = GetLastError();
+        if (stub != INVALID_HANDLE_VALUE) {
+            CloseHandle(stub);
+        }
+        DeleteFileW(core::to_extended_path(archive_path).c_str());
+        const DWORD reported = truncate_error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : truncate_error;
+        error = format_win32_error(reported);
+        return HRESULT_FROM_WIN32(reported);
+    }
+    CloseHandle(stub);
+
+    result = copy_into_archive(archive_path, paths);
+    if (FAILED(result)) {
+        DeleteFileW(core::to_extended_path(archive_path).c_str());
+        if (error.empty()) {
+            error = format_hresult(result);
+        }
+    }
+    return result;
+}
+
 ArchiveLocation locate_archive(const std::wstring& path) {
     if (path.empty()) {
         return {};
@@ -1395,11 +1457,22 @@ HRESULT copy_into_archive(const std::wstring& virtual_folder,
     options.vt = VT_I4;
     options.lVal = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI;
 
-    for (const std::wstring& path : paths) {
+    const auto entry_present = [](const std::vector<core::FileEntry>& current,
+                                  const ExpectedArchiveItem& item) {
+        for (const core::FileEntry& entry : current) {
+            if (!same_name(entry.name, item.name)) {
+                continue;
+            }
+            return item.is_directory || !item.size_known || entry.size == item.size;
+        }
+        return false;
+    };
+
+    for (std::size_t index = 0; index < paths.size(); ++index) {
         VARIANT item_argument;
         VariantInit(&item_argument);
         item_argument.vt = VT_BSTR;
-        item_argument.bstrVal = SysAllocString(path.c_str());
+        item_argument.bstrVal = SysAllocString(paths[index].c_str());
         if (item_argument.bstrVal == nullptr) {
             VariantClear(&item_argument);
             VariantClear(&options);
@@ -1410,6 +1483,28 @@ HRESULT copy_into_archive(const std::wstring& virtual_folder,
         if (FAILED(result)) {
             VariantClear(&options);
             return result;
+        }
+
+        // CopyHere is asynchronous. Adding a second item before the first one
+        // has initialized a fresh archive makes the shell drop it, so wait for
+        // each item before starting the next copy.
+        const auto item_deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        bool copied = false;
+        while (std::chrono::steady_clock::now() < item_deadline) {
+            pump_pending_messages();
+            std::vector<core::FileEntry> current;
+            std::wstring current_error;
+            if (enumerate_archive(virtual_folder, current, current_error) &&
+                entry_present(current, expected[index])) {
+                copied = true;
+                break;
+            }
+            Sleep(100);
+        }
+        if (!copied) {
+            VariantClear(&options);
+            return HRESULT_FROM_WIN32(WAIT_TIMEOUT);
         }
     }
     VariantClear(&options);
@@ -1427,18 +1522,7 @@ HRESULT copy_into_archive(const std::wstring& virtual_folder,
             complete = false;
         } else {
             for (const ExpectedArchiveItem& item : expected) {
-                bool found = false;
-                for (const core::FileEntry& entry : current) {
-                    if (!same_name(entry.name, item.name)) {
-                        continue;
-                    }
-                    found = true;
-                    if (!item.is_directory && item.size_known && entry.size != item.size) {
-                        found = false;
-                    }
-                    break;
-                }
-                if (!found) {
+                if (!entry_present(current, item)) {
                     complete = false;
                     break;
                 }

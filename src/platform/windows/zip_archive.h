@@ -28,4 +28,7 @@ HRESULT replace_zip_entry(const std::wstring& archive_path, const std::wstring& 
 HRESULT rename_zip_entry(const std::wstring& archive_path, const std::wstring& old_name,
                          const std::wstring& new_name);
 
+/// Creates an empty, valid ZIP archive. Fails if the file already exists.
+HRESULT create_empty_zip(const std::wstring& archive_path);
+
 } // namespace uf::platform

@@ -87,4 +87,10 @@ HRESULT archive_delete_items(const std::vector<std::wstring>& paths, std::wstrin
 HRESULT archive_paste_items(const std::wstring& virtual_folder,
                             const std::vector<std::wstring>& paths, std::wstring& error);
 
+/// Creates a new ZIP archive from real filesystem items and copies them into it.
+/// The archive must not exist yet. Blocking; call from a worker thread with COM
+/// initialized.
+HRESULT create_zip_from_items(const std::wstring& archive_path,
+                              const std::vector<std::wstring>& paths, std::wstring& error);
+
 } // namespace uf::platform

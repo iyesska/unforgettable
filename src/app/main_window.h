@@ -168,6 +168,7 @@ private:
     void begin_rename();
     void create_folder(Pane pane);
     void create_text_file(Pane pane);
+    void compress_selection(Pane pane);
     void create_shortcut_for_entry(Pane pane, const core::FileEntry& entry);
     void extract_zip_entry(Pane pane, const core::FileEntry& entry);
     void extract_archive_to_new_folder(const std::wstring& archive, Pane pane);

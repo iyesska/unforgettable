@@ -85,6 +85,7 @@ constexpr int kCommandContextOpenSplit = 2015;
 constexpr int kCommandContextQuickLook = 2016;
 constexpr int kCommandContextExtract = 2017;
 constexpr int kCommandContextExtractItems = 2018;
+constexpr int kCommandContextCompress = 2022;
 
 constexpr int kCommandBackgroundRefresh = 2101;
 constexpr int kCommandBackgroundReveal = 2102;
@@ -2349,6 +2350,75 @@ void MainWindow::create_text_file(Pane pane) {
     refresh_pane(pane);
 }
 
+void MainWindow::compress_selection(Pane pane) {
+    if (pane_in_archive(pane)) {
+        show_status_message(core::tr(L"Archive items can't be compressed directly."));
+        return;
+    }
+    if (search_active_for(pane)) {
+        show_status_message(core::tr(L"Exit search to compress items."));
+        return;
+    }
+
+    const std::vector<const core::FileEntry*> entries = list_for(pane).selected_entries();
+    if (entries.empty()) {
+        return;
+    }
+    const std::wstring folder = path_for(pane);
+    if (folder.empty()) {
+        return;
+    }
+
+    std::vector<std::wstring> paths;
+    paths.reserve(entries.size());
+    for (const core::FileEntry* entry : entries) {
+        if (entry != nullptr) {
+            paths.push_back(entry_full_path(folder, *entry));
+        }
+    }
+    if (paths.empty()) {
+        return;
+    }
+
+    std::wstring base = entries.size() == 1 ? entries.front()->name
+                                           : core::file_name(folder);
+    if (entries.size() == 1 && !entries.front()->is_directory) {
+        const std::size_t dot = base.find_last_of(L'.');
+        if (dot != std::wstring::npos && dot > 0) {
+            base.resize(dot);
+        }
+    }
+    if (base.empty()) {
+        base = core::tr(L"Archive");
+    }
+
+    std::wstring archive = core::join_path(folder, base + L".zip");
+    int suffix = 2;
+    while (GetFileAttributesW(core::to_extended_path(archive).c_str()) !=
+           INVALID_FILE_ATTRIBUTES) {
+        archive = core::join_path(folder, base + L" (" + std::to_wstring(suffix) + L").zip");
+        ++suffix;
+    }
+
+    const UINT_PTR operation_id = next_operation_id_++;
+    std::wstring error;
+    if (!platform::compress_items(window_, paths, archive, operation_id, error)) {
+        platform::show_operation_error(window_, core::tr(L"The items could not be compressed."),
+                                       error);
+        return;
+    }
+
+    const std::wstring name = core::file_name(archive);
+    if (pane == Pane::Secondary) {
+        secondary_pending_select_name_ = name;
+    } else {
+        pending_select_name_ = name;
+    }
+    active_operations_[operation_id] = core::tr(L"Created \"{}\".", { name });
+    show_status_message(core::count_message(paths.size(), L"Compressing 1 item…",
+                                            L"Compressing {} items…"));
+}
+
 void MainWindow::create_shortcut_for_entry(Pane pane, const core::FileEntry& entry) {
     if (pane_in_archive(pane)) {
         show_status_message(core::tr(L"Shortcuts can't be created inside an archive."));
@@ -3329,6 +3399,8 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
             items.push_back({ kCommandContextShortcut, core::tr(L"Create shortcut"), L"", Icon::External,
                               false, true, false, false, false });
+            items.push_back({ kCommandContextCompress, core::tr(L"Compress to ZIP"), L"",
+                              Icon::Folder, false, !searching, false, false, false });
             items.push_back({ kCommandContextCopyPath, core::tr(L"Copy path"), L"Ctrl+Shift+C", Icon::Copy,
                               false, true, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
@@ -3362,6 +3434,10 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
             items.push_back({ kCommandContextDeletePermanent, core::tr(L"Delete permanently"), L"Shift+Del",
                               Icon::None, false, true, false, false, true });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+        }
+        if (!in_archive) {
+            items.push_back({ kCommandContextCompress, core::tr(L"Compress to ZIP"), L"",
+                              Icon::Folder, false, !searching, false, false, false });
         }
         items.push_back({ kCommandContextCopyPath, core::tr(L"Copy paths"), L"Ctrl+Shift+C", Icon::Copy,
                           false, true, false, false, false });
@@ -3613,6 +3689,9 @@ void MainWindow::handle_command(int command) {
         break;
     case kCommandContextExtractItemsTo:
         extract_archive_selection_to_chosen_folder(context_pane_);
+        break;
+    case kCommandContextCompress:
+        compress_selection(context_pane_);
         break;
     case kCommandContextShortcut:
         if (context_entries_.size() == 1) {

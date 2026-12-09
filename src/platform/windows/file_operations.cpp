@@ -450,6 +450,27 @@ HRESULT run_archive_copy(ArchiveCopyRequest request) {
     return result;
 }
 
+struct CompressRequest {
+    HWND owner = nullptr;
+    std::wstring archive;
+    std::vector<std::wstring> paths;
+    UINT_PTR operation_id = 0;
+};
+
+HRESULT run_compress(CompressRequest request) {
+    HRESULT result =
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (SUCCEEDED(result)) {
+        std::wstring error;
+        result = create_zip_from_items(request.archive, request.paths, error);
+        CoUninitialize();
+    }
+
+    PostMessageW(request.owner, kFileOperationFinishedMessage,
+                 static_cast<WPARAM>(request.operation_id), static_cast<LPARAM>(result));
+    return result;
+}
+
 HRESULT rename_archive_sync(const std::wstring& virtual_path, const std::wstring& new_name,
                             std::wstring& error) {
     return archive_rename_item(virtual_path, new_name, error);
@@ -538,6 +559,30 @@ bool paste_into_archive(HWND owner, const std::wstring& virtual_folder,
     try {
         std::thread([request = std::move(request)]() mutable {
             run_archive_copy(std::move(request));
+        }).detach();
+    } catch (const std::system_error&) {
+        error = core::tr(L"The background operation could not be started.");
+        return false;
+    }
+    return true;
+}
+
+bool compress_items(HWND owner, const std::vector<std::wstring>& paths,
+                    const std::wstring& archive_path, UINT_PTR operation_id,
+                    std::wstring& error) {
+    if (archive_path.empty() || paths.empty()) {
+        error = core::tr(L"There are no items to process.");
+        return false;
+    }
+
+    CompressRequest request;
+    request.owner = owner;
+    request.archive = archive_path;
+    request.paths = paths;
+    request.operation_id = operation_id;
+    try {
+        std::thread([request = std::move(request)]() mutable {
+            run_compress(std::move(request));
         }).detach();
     } catch (const std::system_error&) {
         error = core::tr(L"The background operation could not be started.");

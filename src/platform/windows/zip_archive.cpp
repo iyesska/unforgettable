@@ -1185,4 +1185,33 @@ HRESULT rename_zip_entry(const std::wstring& archive_path, const std::wstring& o
                            source.comment);
 }
 
+HRESULT create_empty_zip(const std::wstring& archive_path) {
+    if (archive_path.empty()) {
+        return E_INVALIDARG;
+    }
+
+    ScopedHandle file(CreateFileW(core::to_extended_path(archive_path).c_str(), GENERIC_WRITE, 0,
+                                  nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!file.valid()) {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+
+    std::uint8_t eocd[kEndFixedSize]{};
+    write_u32(eocd, kEndOfCentralSignature);
+    HRESULT result = S_OK;
+    if (!write_exact(file.get(), eocd, sizeof(eocd))) {
+        const DWORD error = GetLastError();
+        result = HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : error);
+    }
+    if (SUCCEEDED(result) && FlushFileBuffers(file.get()) == FALSE) {
+        const DWORD error = GetLastError();
+        result = HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : error);
+    }
+    file.reset();
+    if (FAILED(result)) {
+        DeleteFileW(core::to_extended_path(archive_path).c_str());
+    }
+    return result;
+}
+
 } // namespace uf::platform
