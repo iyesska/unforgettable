@@ -1032,6 +1032,43 @@ int main(int argc, char** argv) {
         std::printf("[ %s ] setting the scroll percentage reaches the bottom\n",
                     bottom ? "PASS" : "FAIL");
         check(bottom, "a 100 percent request scrolls to the last row");
+
+        // A row in the same folder can bring itself into view through the
+        // ScrollItemPattern without the client scrolling the list blindly.
+        ComPtr<IUIAutomationElement> first_row;
+        for (const ComPtr<IUIAutomationElement>& row :
+             children(automation.Get(), scroll_list.Get())) {
+            if (same_text(read_string(row.Get(), UIA_NamePropertyId), L"row01.txt")) {
+                first_row = row;
+                break;
+            }
+        }
+        ComPtr<IUnknown> item_unknown;
+        ComPtr<IUIAutomationScrollItemPattern> item_pattern;
+        const bool item_available =
+            first_row != nullptr &&
+            SUCCEEDED(first_row->GetCurrentPattern(UIA_ScrollItemPatternId,
+                                                   &item_unknown)) &&
+            item_unknown != nullptr && SUCCEEDED(item_unknown.As(&item_pattern)) &&
+            item_pattern != nullptr;
+        std::printf("[ %s ] a row exposes the ScrollItemPattern\n",
+                    item_available ? "PASS" : "FAIL");
+        check(item_available, "the row publishes the scroll item provider");
+        if (item_available) {
+            check(SUCCEEDED(item_pattern->ScrollIntoView()),
+                  "ScrollIntoView accepts a request");
+            const bool item_scrolled = wait_for_app(
+                [&] {
+                    double percent = 100.0;
+                    return SUCCEEDED(
+                               scroll_pattern->get_CurrentVerticalScrollPercent(&percent)) &&
+                           percent < 1.0;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] ScrollIntoView returns to the first row\n",
+                        item_scrolled ? "PASS" : "FAIL");
+            check(item_scrolled, "the scroll percentage returns to the top");
+        }
     }
 
     address = find_by_id(automation.Get(), window.Get(), L"toolbar.path");

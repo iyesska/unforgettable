@@ -49,6 +49,8 @@ struct AccessibilityNode {
     bool vertically_scrollable = false;
     double vertical_scroll_percent = -1.0;
     double vertical_view_size = 100.0;
+    /// Items inside a scrolling container that can bring themselves into view.
+    bool scroll_item = false;
     std::vector<AccessibilityNode> children;
 };
 
@@ -61,6 +63,7 @@ enum class AccessibilityAction {
     SetValue,
     Scroll,
     SetScrollPercent,
+    ScrollIntoView,
 };
 
 /// Owns the UI Automation root provider for one window. The tree is built on

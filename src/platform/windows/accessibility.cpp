@@ -62,7 +62,8 @@ class Element final : public IRawElementProviderSimple,
                       public ISelectionProvider,
                       public ISelectionItemProvider,
                       public IValueProvider,
-                      public IScrollProvider {
+                      public IScrollProvider,
+                      public IScrollItemProvider {
 public:
     Element(std::shared_ptr<Host> host, std::vector<std::size_t> path, std::wstring id)
         : host_(std::move(host)), path_(std::move(path)), id_(std::move(id)) {}
@@ -138,6 +139,9 @@ public:
     HRESULT STDMETHODCALLTYPE get_VerticalScrollPercent(double* value) override;
     HRESULT STDMETHODCALLTYPE get_HorizontalViewSize(double* value) override;
     HRESULT STDMETHODCALLTYPE get_VerticalViewSize(double* value) override;
+
+    // IScrollItemProvider
+    HRESULT STDMETHODCALLTYPE ScrollIntoView() override;
 
 private:
     struct Resolved {
@@ -495,6 +499,8 @@ bool pattern_is_available(const AccessibilityNode& node, PATTERNID pattern) {
         return node.editable;
     case UIA_ScrollPatternId:
         return node.scrollable;
+    case UIA_ScrollItemPatternId:
+        return node.scroll_item;
     default:
         return false;
     }
@@ -601,6 +607,8 @@ HRESULT Element::QueryInterface(REFIID iid, void** object) {
         *object = static_cast<IValueProvider*>(this);
     } else if (iid == IID_IScrollProvider) {
         *object = static_cast<IScrollProvider*>(this);
+    } else if (iid == IID_IScrollItemProvider) {
+        *object = static_cast<IScrollItemProvider*>(this);
     } else {
         return E_NOINTERFACE;
     }
@@ -652,6 +660,9 @@ HRESULT Element::GetPatternProvider(PATTERNID pattern, IUnknown** provider) {
         break;
     case UIA_ScrollPatternId:
         *provider = static_cast<IScrollProvider*>(this);
+        break;
+    case UIA_ScrollItemPatternId:
+        *provider = static_cast<IScrollItemProvider*>(this);
         break;
     default:
         return S_OK;
@@ -760,6 +771,9 @@ HRESULT Element::GetPropertyValue(PROPERTYID property, VARIANT* value) {
         break;
     case UIA_IsScrollPatternAvailablePropertyId:
         set_bool(*value, pattern_is_available(*node, UIA_ScrollPatternId));
+        break;
+    case UIA_IsScrollItemPatternAvailablePropertyId:
+        set_bool(*value, pattern_is_available(*node, UIA_ScrollItemPatternId));
         break;
     case UIA_ScrollVerticallyScrollablePropertyId:
         set_bool(*value, node->vertically_scrollable);
@@ -1205,6 +1219,17 @@ HRESULT Element::get_VerticalViewSize(double* value) {
     }
     *value = resolved.node->vertically_scrollable ? resolved.node->vertical_view_size : 100.0;
     return S_OK;
+}
+
+HRESULT Element::ScrollIntoView() {
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!resolved.node->scroll_item) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    return run(AccessibilityAction::ScrollIntoView);
 }
 
 namespace {

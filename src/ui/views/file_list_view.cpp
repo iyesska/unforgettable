@@ -1775,6 +1775,15 @@ bool FileListView::ScrollToFraction(float fraction) {
     return scroll_ != before;
 }
 
+bool FileListView::ScrollRowIntoView(std::size_t row) {
+    if (row >= visible_entries_.size()) {
+        return false;
+    }
+    const float before = scroll_;
+    EnsureRowVisible(row);
+    return scroll_ != before;
+}
+
 bool FileListView::focus_row(std::size_t row) {
     if (!listing_ || row >= visible_entries_.size() || IsRenaming()) {
         return false;

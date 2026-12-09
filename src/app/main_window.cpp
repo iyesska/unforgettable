@@ -994,6 +994,7 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
             item.selectable = true;
             item.invokable = true;
             item.focusable = true;
+            item.scroll_item = true;
             item.selected = list.row_selected(row);
             item.focused = window_focused && focus_ == FocusArea::List &&
                            active_pane_ == pane && list.row_focused(row) &&
@@ -1462,6 +1463,16 @@ void MainWindow::accessibility_action(const std::wstring& id,
         ui::FileListView& list = list_for(pane);
         const core::FileEntry* entry = list.row_entry(row);
         if (entry == nullptr || stable_name_hash(entry->name) != hash) {
+            return true;
+        }
+
+        if (action == platform::AccessibilityAction::ScrollIntoView) {
+            if (list.ScrollRowIntoView(row)) {
+                if (accessibility_ != nullptr) {
+                    accessibility_->Invalidate();
+                }
+                invalidate_all();
+            }
             return true;
         }
 

@@ -153,6 +153,8 @@ public:
     bool ScrollByRows(int rows);
     bool ScrollByPages(float pages);
     bool ScrollToFraction(float fraction);
+    /// Brings one visible row into the viewport without selecting it.
+    bool ScrollRowIntoView(std::size_t row);
     /// Moves the keyboard focus to a row without changing the selection. Used
     /// by UI Automation, where focusing an item must not collapse a
     /// multi-selection that a following AddToSelection is extending.
