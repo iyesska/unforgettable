@@ -973,28 +973,6 @@ public:
                                                new_value);
     }
 
-    void NotifyMenuOpened() override {
-        host_->invalidate();
-        if (UiaClientsAreListening() == FALSE) {
-            return;
-        }
-        ComPtr<Element> menu = element_for_id(host_, L"menu");
-        if (menu != nullptr) {
-            UiaRaiseAutomationEvent(menu.Get(), UIA_MenuOpenedEventId);
-        }
-    }
-
-    void NotifyMenuClosed() override {
-        // The menu is already hidden in the interface, but keep it in the
-        // snapshot while the event is raised so every property it needs is
-        // still available. Publish the snapshot without it afterwards.
-        ComPtr<Element> menu = element_for_id(host_, L"menu");
-        if (menu != nullptr && UiaClientsAreListening() != FALSE) {
-            UiaRaiseAutomationEvent(menu.Get(), UIA_MenuClosedEventId);
-        }
-        host_->invalidate();
-    }
-
 private:
     std::shared_ptr<Host> host_;
     ComPtr<Element> root_;

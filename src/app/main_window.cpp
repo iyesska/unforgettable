@@ -4000,20 +4000,12 @@ void MainWindow::show_popup(std::vector<ui::MenuItem> items, D2D1_POINT_2F ancho
 
 void MainWindow::sync_popup_accessibility() {
     const bool visible = popup_.visible();
-    if (visible == accessibility_menu_open_) {
-        if (visible) {
-            invalidate_accessibility();
-        }
+    if (!visible && !accessibility_menu_open_) {
         return;
     }
     accessibility_menu_open_ = visible;
-    if (accessibility_ == nullptr) {
-        return;
-    }
-    if (visible) {
-        accessibility_->NotifyMenuOpened();
-    } else {
-        accessibility_->NotifyMenuClosed();
+    if (accessibility_ != nullptr) {
+        accessibility_->Invalidate();
     }
 }
 

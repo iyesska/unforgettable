@@ -212,8 +212,8 @@ private:
     void show_popup(std::vector<ui::MenuItem> items, D2D1_POINT_2F anchor,
                     bool align_right = false, std::wstring heading = {},
                     std::wstring footer = {});
-    /// Republishes the accessibility snapshot and raises the matching menu
-    /// event when the popup's visibility or contents changed.
+    /// Republishes the accessibility snapshot when a popup is shown, replaced
+    /// or closed, so clients see the menu without waiting for a repaint.
     void sync_popup_accessibility();
     void refresh_network_scan();
     bool drain_network_results();
