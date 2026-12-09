@@ -693,6 +693,36 @@ bool delete_archive_entries(HWND owner, const std::vector<std::wstring>& paths,
     return true;
 }
 
+bool parse_process_id(std::wstring_view text, DWORD& pid) {
+    if (text.empty() || text.size() > 10) {
+        return false;
+    }
+    unsigned long long value = 0;
+    for (const wchar_t character : text) {
+        if (character < L'0' || character > L'9') {
+            return false;
+        }
+        value = value * 10 + static_cast<unsigned long long>(character - L'0');
+        if (value > 0xFFFFFFFFULL) {
+            return false;
+        }
+    }
+    if (value == 0) {
+        return false;
+    }
+    pid = static_cast<DWORD>(value);
+    return true;
+}
+
+bool process_is_running(DWORD pid) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (process != nullptr) {
+        CloseHandle(process);
+        return true;
+    }
+    return GetLastError() != ERROR_INVALID_PARAMETER;
+}
+
 } // namespace
 
 bool paste_into_archive(HWND owner, const std::wstring& virtual_folder,
@@ -986,6 +1016,48 @@ bool rename_item(const std::wstring& path, const std::wstring& new_name, std::ws
         return false;
     }
     return true;
+}
+
+void cleanup_stale_temporary_folders(const std::wstring& temporary_root) {
+    if (temporary_root.empty()) {
+        return;
+    }
+
+    std::error_code code;
+    const std::filesystem::path root =
+        std::filesystem::path(temporary_root) / L"Unforgettable";
+    if (!std::filesystem::is_directory(root, code)) {
+        return;
+    }
+
+    for (std::filesystem::directory_iterator entry(root, code), end; !code && entry != end;
+         entry.increment(code)) {
+        std::error_code entry_error;
+        if (!entry->is_directory(entry_error) || entry_error) {
+            continue;
+        }
+
+        const std::wstring name = entry->path().filename().wstring();
+        if (name.rfind(L"edit-", 0) != 0 && name.rfind(L"drag-", 0) != 0) {
+            continue;
+        }
+        const std::wstring rest = name.substr(5);
+        const std::size_t separator = rest.find(L'-');
+        if (separator == std::wstring::npos) {
+            continue;
+        }
+
+        DWORD pid = 0;
+        if (!parse_process_id(rest.substr(0, separator), pid) || process_is_running(pid)) {
+            continue;
+        }
+        std::error_code remove_error;
+        std::filesystem::remove_all(entry->path(), remove_error);
+    }
+
+    // Only succeeds once no live process still owns a folder here.
+    std::error_code remove_error;
+    std::filesystem::remove(root, remove_error);
 }
 
 } // namespace uf::platform

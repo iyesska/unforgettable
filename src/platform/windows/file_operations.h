@@ -83,4 +83,8 @@ bool open_archive_entry_for_edit(HWND owner, const std::wstring& virtual_path,
 /// operation and completes before returning.
 bool rename_item(const std::wstring& path, const std::wstring& new_name, std::wstring& error);
 
+/// Deletes edit and drag folders under `<temporary_root>\\Unforgettable` whose
+/// owning Unforgettable process is no longer running. Call at startup.
+void cleanup_stale_temporary_folders(const std::wstring& temporary_root);
+
 } // namespace uf::platform

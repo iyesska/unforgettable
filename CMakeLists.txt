@@ -221,6 +221,7 @@ if(UNFORGETTABLE_BUILD_TESTS)
         tests/unit/localization_tests.cpp
         tests/unit/thumbnail_tests.cpp
         tests/unit/network_tests.cpp
+        tests/unit/temp_cleanup_tests.cpp
     )
     target_link_libraries(unforgettable_tests PRIVATE unforgettable_core)
     target_compile_definitions(unforgettable_tests PRIVATE UNICODE _UNICODE NOMINMAX)

@@ -1,5 +1,6 @@
 #include "app/main_window.h"
 #include "core/text/localization.h"
+#include "platform/windows/file_operations.h"
 
 #include <windows.h>
 
@@ -7,6 +8,7 @@
 #include <ole2.h>
 #include <shellapi.h>
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <utility>
@@ -18,6 +20,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
     // sets up the apartment-threaded COM model used by the shell APIs.
     const HRESULT ole_result = OleInitialize(nullptr);
     const bool ole_initialized = SUCCEEDED(ole_result);
+
+    std::error_code temp_error;
+    const std::filesystem::path temp_root = std::filesystem::temp_directory_path(temp_error);
+    if (!temp_error) {
+        uf::platform::cleanup_stale_temporary_folders(temp_root.wstring());
+    }
 
     std::wstring initial_path;
     bool child_window = false;
