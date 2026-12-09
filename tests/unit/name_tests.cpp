@@ -61,3 +61,10 @@ UF_TEST(file_name_errors_have_messages) {
         UF_CHECK(!uf::core::file_name_error_message(error).empty());
     }
 }
+
+UF_TEST(pasted_file_name_text_drops_control_characters) {
+    UF_CHECK(uf::core::sanitize_file_name_input(L"Report 2026.txt") == L"Report 2026.txt");
+    UF_CHECK(uf::core::sanitize_file_name_input(L"first\r\nsecond\tthird") == L"firstsecondthird");
+    UF_CHECK(uf::core::sanitize_file_name_input(std::wstring(L"a") + wchar_t(127) + L"b") ==
+             L"ab");
+}

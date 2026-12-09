@@ -536,6 +536,12 @@ void MainWindow::configure_list_callbacks(ui::FileListView& list, Pane pane) {
     list_callbacks.sort_requested = [this, pane](core::SortKey key) { sort_by(pane, key); };
     list_callbacks.retry = [this, pane] { refresh_pane(pane); };
     list_callbacks.selection_changed = [this, pane] { on_selection_changed(pane); };
+    list_callbacks.renaming_changed = [this, pane](bool) {
+        notify_accessibility_structure(pane == Pane::Primary ? L"pane.primary.list"
+                                                             : L"pane.secondary.list");
+        notify_accessibility_focus();
+        invalidate_all();
+    };
     list_callbacks.rename_committed =
         [this, pane](const core::FileEntry& entry, const std::wstring& new_name) {
             rename_entry(pane, entry, new_name);
@@ -915,7 +921,8 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         node.bounds = accessibility_bounds(list.bounds());
         node.multi_select = true;
         node.focusable = true;
-        node.focused = window_focused && focus_ == FocusArea::List && active_pane_ == pane;
+        node.focused = window_focused && focus_ == FocusArea::List && active_pane_ == pane &&
+                       !list.IsRenaming();
 
         const std::size_t row_count = list.row_count();
         for (std::size_t row = 0; row < row_count; ++row) {
@@ -942,10 +949,24 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
             item.focusable = true;
             item.selected = list.row_selected(row);
             item.focused = window_focused && focus_ == FocusArea::List &&
-                           active_pane_ == pane && list.row_focused(row);
+                           active_pane_ == pane && list.row_focused(row) &&
+                           !list.IsRenaming();
             item.position_in_set = static_cast<int>(row) + 1;
             item.size_of_set = static_cast<int>(row_count);
             node.children.push_back(std::move(item));
+        }
+        if (list.IsRenaming()) {
+            AccessibilityNode editor =
+                accessibility_item(L"rename.editor", core::tr(L"Rename"),
+                                   UIA_EditControlTypeId,
+                                   accessibility_bounds(list.rename_editor_bounds()));
+            editor.value = list.rename_text();
+            editor.help = core::tr(L"Rename");
+            editor.editable = true;
+            editor.focusable = true;
+            editor.focused = window_focused && focus_ == FocusArea::List &&
+                             active_pane_ == pane;
+            node.children.push_back(std::move(editor));
         }
         root.children.push_back(std::move(node));
     };
@@ -1201,6 +1222,18 @@ void MainWindow::accessibility_action(const std::wstring& id,
                 navigate_to(path, true);
                 notify_accessibility_focus();
             }
+        }
+        return;
+    }
+    if (id == L"rename.editor") {
+        ui::FileListView& list = list_for(focused_pane());
+        if (action == platform::AccessibilityAction::SetValue) {
+            list.SetRenameText(value);
+            notify_accessibility_value(L"rename.editor", list.rename_text());
+            invalidate_all();
+        } else if (action == platform::AccessibilityAction::Focus ||
+                   action == platform::AccessibilityAction::Invoke) {
+            set_focus_area(FocusArea::List);
         }
         return;
     }
@@ -5319,7 +5352,11 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         return;
     }
     if (list_for(focused_pane()).IsRenaming()) {
-        if (list_for(focused_pane()).OnKeyDown(key, modifiers)) {
+        ui::FileListView& list = list_for(focused_pane());
+        if (list.OnKeyDown(key, modifiers)) {
+            if (list.IsRenaming()) {
+                notify_accessibility_value(L"rename.editor", list.rename_text());
+            }
             invalidate_all();
         }
         return;
@@ -5752,6 +5789,9 @@ std::wstring MainWindow::focus_accessibility_id() const {
     default: {
         const Pane pane = focused_pane();
         const ui::FileListView& list = list_for(pane);
+        if (list.IsRenaming()) {
+            return L"rename.editor";
+        }
         if (const std::optional<std::size_t> row = list.focused_row()) {
             if (const core::FileEntry* entry = list.row_entry(*row)) {
                 return accessibility_entry_id(pane, *row, entry->name);
@@ -6306,7 +6346,11 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             toolbar_.OnChar(static_cast<wchar_t>(wparam));
             invalidate_all();
         } else if (initialized_ && focus_ == FocusArea::List && !popup_.visible()) {
-            if (list_for(focused_pane()).OnChar(static_cast<wchar_t>(wparam))) {
+            ui::FileListView& list = list_for(focused_pane());
+            if (list.OnChar(static_cast<wchar_t>(wparam))) {
+                if (list.IsRenaming()) {
+                    notify_accessibility_value(L"rename.editor", list.rename_text());
+                }
                 invalidate_all();
             }
         }

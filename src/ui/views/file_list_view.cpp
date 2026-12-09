@@ -5,6 +5,7 @@
 #include "core/filesystem/format_utils.h"
 #include "core/filesystem/path_utils.h"
 #include "core/text/localization.h"
+#include "platform/windows/clipboard.h"
 #include "ui/rendering/icons.h"
 
 #include <algorithm>
@@ -1043,6 +1044,35 @@ bool FileListView::OnKeyDown(UINT virtual_key, Modifiers modifiers) {
                 RenameEnsureCaretVisible();
             }
             return true;
+        case 'C': {
+            if (modifiers.ctrl && rename_caret_ != rename_anchor_) {
+                const std::size_t start = std::min(rename_caret_, rename_anchor_);
+                const std::size_t length =
+                    std::max(rename_caret_, rename_anchor_) - start;
+                platform::set_clipboard_text(nullptr,
+                                             rename_buffer_.substr(start, length));
+            }
+            return true;
+        }
+        case 'X': {
+            if (modifiers.ctrl && rename_caret_ != rename_anchor_) {
+                const std::size_t start = std::min(rename_caret_, rename_anchor_);
+                const std::size_t length =
+                    std::max(rename_caret_, rename_anchor_) - start;
+                platform::set_clipboard_text(nullptr,
+                                             rename_buffer_.substr(start, length));
+                RenameDeleteSelection();
+                RenameEnsureCaretVisible();
+            }
+            return true;
+        }
+        case 'V': {
+            if (modifiers.ctrl) {
+                RenameInsertText(core::sanitize_file_name_input(
+                    platform::get_clipboard_text(nullptr)));
+            }
+            return true;
+        }
         default:
             return true;
         }
@@ -1220,6 +1250,9 @@ bool FileListView::BeginBatchRename() {
     EnsureRowVisible(RowFromEntry(*anchor));
     RenameEnsureCaretVisible();
     NotifySelectionChanged();
+    if (callbacks_.renaming_changed) {
+        callbacks_.renaming_changed(true);
+    }
     return true;
 }
 
@@ -1247,6 +1280,9 @@ bool FileListView::BeginRenameEntry(std::uint32_t entry_index) {
     EnsureRowVisible(RowFromEntry(entry_index));
     RenameEnsureCaretVisible();
     NotifySelectionChanged();
+    if (callbacks_.renaming_changed) {
+        callbacks_.renaming_changed(true);
+    }
     return true;
 }
 
@@ -1308,6 +1344,25 @@ void FileListView::CancelRename() {
 
 bool FileListView::IsRenaming() const noexcept {
     return renaming_entry_.has_value();
+}
+
+std::wstring FileListView::rename_text() const {
+    return rename_buffer_;
+}
+
+D2D1_RECT_F FileListView::rename_editor_bounds() const {
+    return RenameEditorRect();
+}
+
+void FileListView::SetRenameText(std::wstring text) {
+    if (!renaming_entry_) {
+        return;
+    }
+    rename_buffer_ = core::sanitize_file_name_input(text);
+    rename_caret_ = rename_buffer_.size();
+    rename_anchor_ = rename_caret_;
+    caret_visible_ = true;
+    RenameEnsureCaretVisible();
 }
 
 bool FileListView::RenameContains(float x, float y) const {
@@ -1394,12 +1449,16 @@ void FileListView::SelectTypeAheadMatch(std::size_t start_row) {
 }
 
 void FileListView::ClearRenameState() {
+    const bool was_renaming = renaming_entry_.has_value();
     renaming_entry_.reset();
     batch_rename_ = false;
     rename_buffer_.clear();
     rename_caret_ = 0;
     rename_anchor_ = 0;
     rename_scroll_ = 0.0f;
+    if (was_renaming && callbacks_.renaming_changed) {
+        callbacks_.renaming_changed(false);
+    }
 }
 
 std::vector<const core::FileEntry*> FileListView::SelectedEntriesInRowOrder() const {

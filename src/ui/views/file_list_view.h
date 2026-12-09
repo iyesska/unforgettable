@@ -28,6 +28,9 @@ public:
         std::function<void(core::SortKey)> sort_requested;
         std::function<void()> retry;
         std::function<void()> selection_changed;
+        /// Fired when the inline rename editor opens or closes, so the
+        /// accessibility tree can add or remove its text field.
+        std::function<void(bool)> renaming_changed;
         std::function<void(const core::FileEntry&, const std::wstring&)> rename_committed;
         /// Fired when a multi-selection is renamed from one inline editor. The
         /// entries arrive in visible row order and the anchor is the row whose
@@ -101,6 +104,9 @@ public:
     void CommitRename();
     void CancelRename();
     [[nodiscard]] bool IsRenaming() const noexcept;
+    [[nodiscard]] std::wstring rename_text() const;
+    [[nodiscard]] D2D1_RECT_F rename_editor_bounds() const;
+    void SetRenameText(std::wstring text);
     [[nodiscard]] bool RenameContains(float x, float y) const;
     void SetCaretVisible(bool visible);
     [[nodiscard]] bool IsTypeAheadActive() const noexcept;

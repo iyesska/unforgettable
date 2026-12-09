@@ -109,4 +109,15 @@ std::wstring file_name_error_message(FileNameError error) {
     return {};
 }
 
+std::wstring sanitize_file_name_input(std::wstring_view text) {
+    std::wstring result;
+    result.reserve(text.size());
+    for (const wchar_t character : text) {
+        if (character >= 32 && character != 127) {
+            result.push_back(character);
+        }
+    }
+    return result;
+}
+
 } // namespace uf::core

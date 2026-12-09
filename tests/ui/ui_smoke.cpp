@@ -1192,6 +1192,78 @@ int main(int argc, char** argv) {
                     kActionTimeoutMs, process);
             }
         }
+
+        // The inline rename editor is exposed as an editable UI Automation
+        // node, so assistive technology can read and replace the name.
+        ComPtr<IUIAutomationElement> root_path =
+            find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+        check(set_value(root_path.Get(), folder),
+              "the address bar returns to the fixture root");
+        PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+        PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+
+        ComPtr<IUIAutomationElement> alpha_row;
+        const bool alpha_ready = wait_for_app(
+            [&] {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                if (current == nullptr) {
+                    return false;
+                }
+                ComPtr<IUIAutomationElement> list =
+                    find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                if (list == nullptr) {
+                    return false;
+                }
+                for (const ComPtr<IUIAutomationElement>& row :
+                     children(automation.Get(), list.Get())) {
+                    if (same_text(read_string(row.Get(), UIA_NamePropertyId), L"alpha.txt")) {
+                        alpha_row = row;
+                        return true;
+                    }
+                }
+                return false;
+            },
+            kActionTimeoutMs, process);
+        check(alpha_ready, "the fixture root exposes alpha.txt again");
+
+        if (alpha_ready) {
+            check(select(alpha_row.Get()), "the rename target accepts a selection request");
+            PostMessageW(app_window, WM_KEYDOWN, VK_F2, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_F2, 0);
+
+            ComPtr<IUIAutomationElement> rename_editor;
+            const bool editor_ready = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    rename_editor =
+                        find_by_id(automation.Get(), current.Get(), L"rename.editor");
+                    return rename_editor != nullptr;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] the inline rename editor is exposed\n",
+                        editor_ready ? "PASS" : "FAIL");
+            check(editor_ready, "F2 exposes an editable rename node");
+
+            if (editor_ready) {
+                check(set_value(rename_editor.Get(), L"renamed through automation.txt"),
+                      "the rename editor accepts a new name");
+                PostMessageW(app_window, WM_KEYDOWN, VK_RETURN, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_RETURN, 0);
+                const std::filesystem::path expected =
+                    std::filesystem::path(folder) / L"renamed through automation.txt";
+                const bool renamed = wait_for_app(
+                    [&] { return std::filesystem::exists(expected); }, kActionTimeoutMs,
+                    process);
+                std::printf("[ %s ] an accessible rename changes the file on disk\n",
+                            renamed ? "PASS" : "FAIL");
+                check(renamed, "committing the rename through UI Automation renames the file");
+            }
+        }
         SetWindowPos(app_window, nullptr, original_window.left, original_window.top,
                      original_window.right - original_window.left,
                      original_window.bottom - original_window.top, SWP_NOZORDER | SWP_NOACTIVATE);
