@@ -5353,6 +5353,9 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
                 notify_accessibility_focus();
             }
             return;
+        case VK_ESCAPE:
+            set_focus_area(FocusArea::List);
+            return;
         default:
             break;
         }
