@@ -597,13 +597,40 @@ int main(int argc, char** argv) {
             const HWND app_window = reinterpret_cast<HWND>(native_window);
             PostMessageW(app_window, WM_KEYDOWN, VK_APPS, 0);
             PostMessageW(app_window, WM_KEYUP, VK_APPS, 0);
+            ComPtr<IUIAutomationElement> row_menu;
             const bool menu_opened = wait_for_app(
-                [&] { return find_by_id(automation.Get(), window.Get(), L"menu") != nullptr; },
+                [&] {
+                    row_menu = find_by_id(automation.Get(), window.Get(), L"menu");
+                    return row_menu != nullptr;
+                },
                 kActionTimeoutMs, process);
             std::printf("[ %s ] the Menu key opens the context menu\n",
                         menu_opened ? "PASS" : "FAIL");
             check(menu_opened, "the Menu key opens the context menu for the focused row");
             if (menu_opened) {
+                const std::vector<ComPtr<IUIAutomationElement>> row_items =
+                    children(automation.Get(), row_menu.Get());
+                const auto row_has = [&](std::wstring_view english,
+                                         std::wstring_view spanish) {
+                    for (const ComPtr<IUIAutomationElement>& item : row_items) {
+                        const std::wstring name =
+                            read_string(item.Get(), UIA_NamePropertyId);
+                        if ((name == english || name == spanish) &&
+                            read_bool(item.Get(), UIA_IsEnabledPropertyId)) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                const bool folder_actions =
+                    row_has(L"Open in new tab", L"Abrir en una pesta\u00F1a nueva") &&
+                    row_has(L"Open in split view", L"Abrir en vista dividida") &&
+                    row_has(L"Open in new window", L"Abrir en una ventana nueva") &&
+                    row_has(L"Open in Terminal", L"Abrir en el Terminal");
+                std::printf("[ %s ] the folder menu offers window and terminal actions\n",
+                            folder_actions ? "PASS" : "FAIL");
+                check(folder_actions,
+                      "a folder row exposes open in window and Terminal");
                 PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
                 PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
                 const bool menu_closed = wait_for_app(
@@ -897,6 +924,21 @@ int main(int argc, char** argv) {
             std::printf("[ %s ] the folder menu offers a terminal in the folder\n",
                         terminal_listed ? "PASS" : "FAIL");
             check(terminal_listed, "the folder terminal action is exposed and enabled");
+
+            bool properties_listed = false;
+            if (background_menu != nullptr) {
+                for (const ComPtr<IUIAutomationElement>& item :
+                     children(automation.Get(), background_menu.Get())) {
+                    const std::wstring name = read_string(item.Get(), UIA_NamePropertyId);
+                    if (name == L"Properties" || name == L"Propiedades") {
+                        properties_listed = read_bool(item.Get(), UIA_IsEnabledPropertyId);
+                        break;
+                    }
+                }
+            }
+            std::printf("[ %s ] the folder menu offers the folder properties\n",
+                        properties_listed ? "PASS" : "FAIL");
+            check(properties_listed, "the current folder exposes its Windows Properties");
 
             bool search_invoked = false;
             if (background_menu != nullptr) {

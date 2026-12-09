@@ -100,6 +100,8 @@ constexpr int kCommandContextQuickLook = 2016;
 constexpr int kCommandContextExtract = 2017;
 constexpr int kCommandContextExtractItems = 2018;
 constexpr int kCommandContextCompress = 2022;
+constexpr int kCommandContextOpenWindow = 2023;
+constexpr int kCommandContextTerminal = 2024;
 
 constexpr int kCommandBackgroundRefresh = 2101;
 constexpr int kCommandBackgroundReveal = 2102;
@@ -118,6 +120,7 @@ constexpr int kCommandBackgroundSearchContents = 2115;
 constexpr int kCommandBackgroundExtractAllTo = 2116;
 constexpr int kCommandBackgroundExtractAll = 2112;
 constexpr int kCommandBackgroundTerminal = 2117;
+constexpr int kCommandBackgroundProperties = 2118;
 
 constexpr int kCommandHiddenCrumbBase = 2500;
 constexpr int kCommandEditAddress = 2600;
@@ -4470,6 +4473,14 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                               Icon::External, false, true, false, false, false });
             items.push_back({ kCommandContextOpenSplit, core::tr(L"Open in split view"), L"",
                               Icon::Split, false, true, false, false, false });
+            if (!in_archive) {
+                items.push_back({ kCommandContextOpenWindow, core::tr(L"Open in new window"), L"",
+                                  Icon::External, false, true, false, false, false });
+                if (entry.is_directory) {
+                    items.push_back({ kCommandContextTerminal, core::tr(L"Open in Terminal"), L"",
+                                      Icon::External, false, true, false, false, false });
+                }
+            }
         } else if (!in_archive) {
             items.push_back({ kCommandContextOpenWith, core::tr(L"Open with\u2026"), L"", Icon::External,
                               false, true, false, false, false });
@@ -4667,6 +4678,8 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     items.push_back({ kCommandBackgroundCopyPath, core::tr(L"Copy folder path"), L"", Icon::Copy, false,
                       true, false, false, false });
+    items.push_back({ kCommandBackgroundProperties, core::tr(L"Properties"), L"Alt+Enter",
+                      Icon::Info, false, true, false, false, false });
 
     show_popup(std::move(items), anchor, false,
                core::tr(searching ? L"SEARCH RESULTS" : L"FOLDER"), context_base_path_);
@@ -4875,6 +4888,18 @@ void MainWindow::handle_command(int command) {
                 entry_full_path(context_base_path_, *context_entries_.front()));
         }
         break;
+    case kCommandContextOpenWindow:
+        if (context_entries_.size() == 1) {
+            open_new_window(
+                entry_full_path(context_base_path_, *context_entries_.front()));
+        }
+        break;
+    case kCommandContextTerminal:
+        if (context_entries_.size() == 1) {
+            open_terminal(
+                entry_full_path(context_base_path_, *context_entries_.front()));
+        }
+        break;
     case kCommandContextOpenSplit:
         if (context_entries_.size() == 1) {
             const core::FileEntry& entry = *context_entries_.front();
@@ -5065,6 +5090,12 @@ void MainWindow::handle_command(int command) {
             show_status_message(core::tr(L"Folder path copied."));
         } else {
             show_status_message(core::tr(L"The path could not be copied."));
+        }
+        break;
+    case kCommandBackgroundProperties:
+        if (!context_base_path_.empty() &&
+            !platform::show_properties(window_, context_base_path_)) {
+            show_status_message(core::tr(L"Properties could not be opened."));
         }
         break;
     case kCommandBackgroundFavorite:
@@ -5922,11 +5953,16 @@ void MainWindow::handle_sys_key_down(UINT key, ui::Modifiers modifiers) {
         set_focus_area(FocusArea::Path);
         return;
     case VK_RETURN:
-        if (list_for(focused_pane()).selected_count() == 1) {
-            context_entries_ = list_for(focused_pane()).selected_entries();
-            context_pane_ = focused_pane();
-            context_base_path_ = path_for(focused_pane());
+        context_entries_ = list_for(focused_pane()).selected_entries();
+        context_pane_ = focused_pane();
+        context_base_path_ = path_for(focused_pane());
+        if (context_entries_.size() == 1) {
             handle_command(kCommandContextProperties);
+        } else if (context_entries_.empty() &&
+                   !platform::locate_archive(context_base_path_).valid()) {
+            // Explorer also shows the folder's own Properties from Alt+Enter
+            // when nothing is selected.
+            handle_command(kCommandBackgroundProperties);
         }
         return;
     default:
