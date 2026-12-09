@@ -31,6 +31,18 @@ jobs:
         shell: pwsh
         run: ./scripts/build.ps1 -Configuration Release -Architecture arm64 -Test
 
+      - name: Report application errors
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-WinEvent -LogName Application -MaxEvents 300 -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in @('Application Error', 'Windows Error Reporting') } |
+            Select-Object -First 10 |
+            ForEach-Object {
+              "--- $($_.TimeCreated) $($_.ProviderName)"
+              $_.Message
+            }
+
       - name: Package portable ARM64
         shell: pwsh
         run: ./scripts/package.ps1 -Configuration Release -Architecture arm64 -SkipBuild

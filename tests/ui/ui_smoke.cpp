@@ -174,6 +174,24 @@ private:
     DWORD id_ = 0;
 };
 
+/// Like wait_for, but stops as soon as the application exits so the test never
+/// sends UI Automation requests to a dead provider.
+template <typename Predicate>
+bool wait_for_app(Predicate predicate, DWORD timeout_ms, Process& process) {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(timeout_ms);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (process.exited()) {
+            return false;
+        }
+        if (predicate()) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return !process.exited() && predicate();
+}
+
 ComPtr<IUIAutomationElement> find_window(IUIAutomation* automation, DWORD process_id) {
     ComPtr<IUIAutomationElement> root;
     if (FAILED(automation->GetRootElement(&root)) || root == nullptr) {
@@ -275,11 +293,22 @@ bool contains_name(const std::vector<ComPtr<IUIAutomationElement>>& elements,
 bool invoke(IUIAutomationElement* element) {
     ComPtr<IUnknown> unknown;
     ComPtr<IUIAutomationInvokePattern> pattern;
-    if (element == nullptr || FAILED(element->GetCurrentPattern(UIA_InvokePatternId, &unknown)) ||
-        unknown == nullptr || FAILED(unknown.As(&pattern)) || pattern == nullptr) {
+    if (element == nullptr) {
+        std::printf("  invoke: no element\n");
         return false;
     }
-    return SUCCEEDED(pattern->Invoke());
+    HRESULT result = element->GetCurrentPattern(UIA_InvokePatternId, &unknown);
+    if (FAILED(result) || unknown == nullptr || FAILED(unknown.As(&pattern)) ||
+        pattern == nullptr) {
+        std::printf("  invoke: no pattern (0x%08lX)\n", static_cast<unsigned long>(result));
+        return false;
+    }
+    result = pattern->Invoke();
+    if (FAILED(result)) {
+        std::printf("  invoke: call failed (0x%08lX)\n", static_cast<unsigned long>(result));
+        return false;
+    }
+    return true;
 }
 
 bool select(IUIAutomationElement* element) {
@@ -454,13 +483,13 @@ int main(int argc, char** argv) {
               "the file list has real screen bounds");
 
         std::vector<ComPtr<IUIAutomationElement>> rows;
-        const bool rows_appeared = wait_for(
+        const bool rows_appeared = wait_for_app(
             [&] {
                 rows = children(automation.Get(), list.Get());
                 return contains_name(rows, L"alpha.txt") &&
                        contains_name(rows, L"beta.txt") && contains_name(rows, L"Folder");
             },
-            kActionTimeoutMs);
+            kActionTimeoutMs, process);
         std::printf("[ %s ] rows are exposed\n", rows_appeared ? "PASS" : "FAIL");
         check(contains_name(rows, L"alpha.txt"), "alpha.txt is exposed as a row");
         check(contains_name(rows, L"beta.txt"), "beta.txt is exposed as a row");
@@ -474,7 +503,8 @@ int main(int argc, char** argv) {
             }
         }
         check(select(beta.Get()), "beta.txt accepts a selection request");
-        const bool beta_selected = wait_for([&] { return selected(beta.Get()); }, kActionTimeoutMs);
+        const bool beta_selected =
+            wait_for_app([&] { return selected(beta.Get()); }, kActionTimeoutMs, process);
         std::printf("[ %s ] selection through UI Automation\n", beta_selected ? "PASS" : "FAIL");
         check(beta_selected, "beta.txt reports itself as selected");
 
@@ -507,7 +537,7 @@ int main(int argc, char** argv) {
         }
     }
     check(invoke(folder_row.Get()), "the Folder row accepts an invoke request");
-    const bool opened = wait_for(
+    const bool opened = wait_for_app(
         [&] {
             ComPtr<IUIAutomationElement> current =
                 find_by_id(automation.Get(), window.Get(), L"pane.primary.list");
@@ -517,21 +547,21 @@ int main(int argc, char** argv) {
             return same_text(read_string(current.Get(), UIA_NamePropertyId),
                              folder + L"\\Folder");
         },
-        kActionTimeoutMs);
+        kActionTimeoutMs, process);
     std::printf("[ %s ] activating a folder navigates\n", opened ? "PASS" : "FAIL");
     check(opened, "invoking Folder changes the file list to the subfolder");
 
     ComPtr<IUIAutomationElement> back =
         find_by_id(automation.Get(), window.Get(), L"toolbar.back");
     check(invoke(back.Get()), "the back button accepts an invoke request");
-    const bool returned = wait_for(
+    const bool returned = wait_for_app(
         [&] {
             ComPtr<IUIAutomationElement> current =
                 find_by_id(automation.Get(), window.Get(), L"pane.primary.list");
             return current != nullptr &&
                    same_text(read_string(current.Get(), UIA_NamePropertyId), folder);
         },
-        kActionTimeoutMs);
+        kActionTimeoutMs, process);
     std::printf("[ %s ] the back button returns to the folder\n", returned ? "PASS" : "FAIL");
     check(returned, "invoking back restores the previous folder");
 
@@ -539,7 +569,7 @@ int main(int argc, char** argv) {
         find_by_id(automation.Get(), window.Get(), L"toolbar.settings");
     check(invoke(settings.Get()), "the settings button accepts an invoke request");
     ComPtr<IUIAutomationElement> menu;
-    const bool menu_opened = wait_for(
+    const bool menu_opened = wait_for_app(
         [&] {
             ComPtr<IUIAutomationElement> current =
                 find_window(automation.Get(), process.id());
@@ -549,7 +579,7 @@ int main(int argc, char** argv) {
             menu = find_by_id(automation.Get(), current.Get(), L"menu", TreeScope_Descendants);
             return menu != nullptr;
         },
-        kActionTimeoutMs);
+        kActionTimeoutMs, process);
     std::printf("[ %s ] the settings menu is exposed\n", menu_opened ? "PASS" : "FAIL");
     check(menu_opened, "invoking settings opens an exposed menu");
     if (!menu_opened) {
@@ -583,7 +613,18 @@ int main(int argc, char** argv) {
             }
         }
         check(invoked, "a menu item accepts an invoke request");
-        const bool menu_closed = wait_for(
+        if (process.exited()) {
+            std::printf("  application exit code: 0x%08lX\n",
+                        static_cast<unsigned long>(process.exit_code()));
+            std::error_code cleanup;
+            std::filesystem::remove_all(folder, cleanup);
+            std::printf("\nUI smoke test failed.\n");
+            if (uninitialize) {
+                CoUninitialize();
+            }
+            return 1;
+        }
+        const bool menu_closed = wait_for_app(
             [&] {
                 ComPtr<IUIAutomationElement> current =
                     find_window(automation.Get(), process.id());
@@ -591,10 +632,22 @@ int main(int argc, char** argv) {
                        find_by_id(automation.Get(), current.Get(), L"menu",
                                   TreeScope_Descendants) == nullptr;
             },
-            kActionTimeoutMs);
+            kActionTimeoutMs, process);
         std::printf("[ %s ] invoking a menu item closes the menu\n",
                     menu_closed ? "PASS" : "FAIL");
         check(menu_closed, "the menu disappears after an item runs");
+    }
+
+    if (process.exited()) {
+        std::printf("  application exit code: 0x%08lX\n",
+                    static_cast<unsigned long>(process.exit_code()));
+        std::error_code cleanup;
+        std::filesystem::remove_all(folder, cleanup);
+        std::printf("\nUI smoke test failed.\n");
+        if (uninitialize) {
+            CoUninitialize();
+        }
+        return 1;
     }
 
     ComPtr<IUIAutomationElement> close_window =
