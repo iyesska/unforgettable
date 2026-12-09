@@ -495,6 +495,21 @@ int main(int argc, char** argv) {
         check(contains_name(rows, L"beta.txt"), "beta.txt is exposed as a row");
         check(contains_name(rows, L"Folder"), "Folder is exposed as a row");
 
+        {
+            std::ofstream watched(std::filesystem::path(folder) / L"gamma.txt",
+                                  std::ios::binary);
+            watched << "gamma\n";
+        }
+        const bool watch_refreshed = wait_for_app(
+            [&] {
+                rows = children(automation.Get(), list.Get());
+                return contains_name(rows, L"gamma.txt");
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] an external change appears without a manual refresh\n",
+                    watch_refreshed ? "PASS" : "FAIL");
+        check(watch_refreshed, "a file created outside the app appears in the list");
+
         ComPtr<IUIAutomationElement> beta;
         for (const ComPtr<IUIAutomationElement>& row : rows) {
             if (same_text(read_string(row.Get(), UIA_NamePropertyId), L"beta.txt")) {

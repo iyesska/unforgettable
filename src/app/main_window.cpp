@@ -42,8 +42,11 @@ constexpr UINT kDropRefreshTimerId = 4;
 constexpr UINT kDrivesRefreshTimerId = 5;
 constexpr UINT kSpringOpenTimerId = 6;
 constexpr UINT kSearchTimerId = 7;
-constexpr UINT kWatchTimerId = 5;
-constexpr UINT kSecondaryWatchTimerId = 6;
+// Timer ids are per window, so each purpose needs its own. Sharing one with the
+// drive-refresh or spring-open timers made a directory notification run the
+// wrong handler and the list never refreshed.
+constexpr UINT kWatchTimerId = 8;
+constexpr UINT kSecondaryWatchTimerId = 9;
 constexpr UINT kCaretIntervalMs = 530;
 constexpr UINT kMetricsIntervalMs = 2000;
 constexpr UINT kStatusMessageMs = 3200;
