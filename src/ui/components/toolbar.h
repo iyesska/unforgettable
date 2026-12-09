@@ -30,10 +30,16 @@ public:
         std::function<void()> up;
         std::function<void()> refresh;
         std::function<void(const std::wstring&)> navigate;
+        std::function<void(D2D1_RECT_F)> hidden_crumbs;
         std::function<void()> settings;
         std::function<void()> toggle_split;
         std::function<void(bool)> editing_changed;
         std::function<void(const std::wstring&)> filter_changed;
+    };
+
+    struct PathSegment {
+        std::wstring label;
+        std::wstring path;
     };
 
     void SetCallbacks(Callbacks callbacks);
@@ -82,6 +88,9 @@ public:
     [[nodiscard]] D2D1_RECT_F clear_filter_rect() const noexcept;
     [[nodiscard]] std::wstring path_text() const;
     [[nodiscard]] std::wstring filter_text() const;
+    /// Path segments collapsed behind the ellipsis, outermost first.
+    [[nodiscard]] const std::vector<PathSegment>& overflow_crumbs() const noexcept;
+    [[nodiscard]] D2D1_RECT_F overflow_rect() const noexcept;
 
 private:
     enum class TargetType {
@@ -143,6 +152,8 @@ private:
     D2D1_RECT_F split_rect_{};
     D2D1_RECT_F gear_rect_{};
     std::vector<Crumb> crumbs_;
+    std::vector<PathSegment> overflow_crumbs_;
+    D2D1_RECT_F overflow_rect_{};
 
     Target hovered_{};
     Target pressed_{};

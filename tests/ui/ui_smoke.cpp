@@ -311,6 +311,23 @@ bool invoke(IUIAutomationElement* element) {
     return true;
 }
 
+bool set_value(IUIAutomationElement* element, const std::wstring& value) {
+    ComPtr<IUnknown> unknown;
+    ComPtr<IUIAutomationValuePattern> pattern;
+    if (element == nullptr ||
+        FAILED(element->GetCurrentPattern(UIA_ValuePatternId, &unknown)) ||
+        unknown == nullptr || FAILED(unknown.As(&pattern)) || pattern == nullptr) {
+        return false;
+    }
+    BSTR text = SysAllocString(value.c_str());
+    if (text == nullptr) {
+        return false;
+    }
+    const HRESULT result = pattern->SetValue(text);
+    SysFreeString(text);
+    return SUCCEEDED(result);
+}
+
 bool select(IUIAutomationElement* element) {
     ComPtr<IUnknown> unknown;
     ComPtr<IUIAutomationSelectionItemPattern> pattern;
@@ -374,6 +391,11 @@ bool create_fixture(const std::wstring& folder, std::wstring& error) {
     std::filesystem::create_directories(root / L"Folder", code);
     if (code) {
         error = L"could not create the fixture subfolder";
+        return false;
+    }
+    std::filesystem::create_directories(root / L"Folder" / L"Level one" / L"Level two", code);
+    if (code) {
+        error = L"could not create the fixture deep folder";
         return false;
     }
     {
@@ -1059,6 +1081,120 @@ int main(int argc, char** argv) {
                         split_closed ? "PASS" : "FAIL");
             check(split_closed, "the secondary pane disappears when split view closes");
         }
+
+        // Long paths collapse the middle breadcrumbs behind an ellipsis. Its
+        // accessible button lists those segments and navigates to any of them.
+        RECT original_window{};
+        GetWindowRect(app_window, &original_window);
+        const UINT window_dpi = GetDpiForWindow(app_window);
+        const int minimum_width = MulDiv(960, static_cast<int>(window_dpi == 0 ? 96 : window_dpi), 96);
+        const int minimum_height = MulDiv(620, static_cast<int>(window_dpi == 0 ? 96 : window_dpi), 96);
+        SetWindowPos(app_window, nullptr, 0, 0, minimum_width, minimum_height,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        const std::wstring deep_folder = folder + L"\\Folder\\Level one\\Level two";
+        ComPtr<IUIAutomationElement> path_node =
+            find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+        check(set_value(path_node.Get(), deep_folder),
+              "the address bar accepts a deep path through UI Automation");
+        PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+        PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+
+        ComPtr<IUIAutomationElement> overflow;
+        const bool overflow_ready = wait_for_app(
+            [&] {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                if (current == nullptr) {
+                    return false;
+                }
+                overflow = find_by_id(automation.Get(), current.Get(), L"toolbar.crumbs");
+                return overflow != nullptr;
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] a long path exposes its hidden segments\n",
+                    overflow_ready ? "PASS" : "FAIL");
+        check(overflow_ready, "the collapsed breadcrumbs expose an accessible button");
+
+        if (overflow_ready) {
+            check(invoke(overflow.Get()), "the hidden segments button opens a menu");
+            ComPtr<IUIAutomationElement> crumb_menu;
+            const bool crumb_menu_ready = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    crumb_menu = find_by_id(automation.Get(), current.Get(), L"menu");
+                    return crumb_menu != nullptr;
+                },
+                kActionTimeoutMs, process);
+            check(crumb_menu_ready, "the collapsed segments open a menu");
+
+            ComPtr<IUIAutomationElement> segment;
+            std::wstring segment_path;
+            if (crumb_menu != nullptr) {
+                std::vector<std::filesystem::path> ancestors;
+                for (std::filesystem::path candidate(deep_folder); !candidate.empty();
+                     candidate = candidate.parent_path()) {
+                    ancestors.push_back(candidate);
+                    if (candidate == candidate.root_path()) {
+                        break;
+                    }
+                }
+                for (const ComPtr<IUIAutomationElement>& item :
+                     children(automation.Get(), crumb_menu.Get())) {
+                    const std::wstring name = read_string(item.Get(), UIA_NamePropertyId);
+                    for (const std::filesystem::path& ancestor : ancestors) {
+                        if (same_text(ancestor.filename().wstring(), name)) {
+                            segment = item;
+                            segment_path = ancestor.wstring();
+                        }
+                    }
+                }
+            }
+            check(segment != nullptr, "the menu lists a collapsed segment");
+            if (segment != nullptr) {
+                check(invoke(segment.Get()), "a collapsed segment can be invoked");
+                const bool crumb_navigated = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> list =
+                            find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                        return list != nullptr &&
+                               same_text(read_string(list.Get(), UIA_NamePropertyId),
+                                         segment_path);
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] a collapsed segment navigates to that folder\n",
+                            crumb_navigated ? "PASS" : "FAIL");
+                check(crumb_navigated, "choosing a hidden segment changes the folder");
+
+                ComPtr<IUIAutomationElement> crumb_back =
+                    find_by_id(automation.Get(), window.Get(), L"toolbar.back");
+                invoke(crumb_back.Get());
+                wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> list =
+                            find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                        return list != nullptr &&
+                               same_text(read_string(list.Get(), UIA_NamePropertyId), deep_folder);
+                    },
+                    kActionTimeoutMs, process);
+            }
+        }
+        SetWindowPos(app_window, nullptr, original_window.left, original_window.top,
+                     original_window.right - original_window.left,
+                     original_window.bottom - original_window.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     ComPtr<IUIAutomationElement> settings =

@@ -72,6 +72,8 @@ void Toolbar::RebuildLayout(Renderer& renderer) {
                              pill_rect_.bottom);
 
     crumbs_.clear();
+    overflow_crumbs_.clear();
+    overflow_rect_ = {};
     if (filter_display || editing_ || state_.path.empty()) {
         return;
     }
@@ -112,6 +114,7 @@ void Toolbar::RebuildLayout(Renderer& renderer) {
     if (specs.size() > 2 && specs_width(specs) > available) {
         Spec ellipsis_spec{ L"\u2026", L"", true };
         std::vector<Spec> best;
+        int best_start = static_cast<int>(specs.size()) - 1;
         best.push_back(specs.front());
         best.push_back(ellipsis_spec);
         best.push_back(specs.back());
@@ -125,9 +128,14 @@ void Toolbar::RebuildLayout(Renderer& renderer) {
             }
             if (specs_width(candidate) <= available) {
                 best = std::move(candidate);
+                best_start = start;
             } else {
                 break;
             }
+        }
+        for (int index = 1; index < best_start; ++index) {
+            const Spec& hidden = specs[static_cast<std::size_t>(index)];
+            overflow_crumbs_.push_back({ hidden.label, hidden.path });
         }
         specs = std::move(best);
     }
@@ -143,6 +151,9 @@ void Toolbar::RebuildLayout(Renderer& renderer) {
         crumb.ellipsis = specs[index].ellipsis;
         crumb.rect = D2D1::RectF(crumb_x, pill_rect_.top + 4.0f, crumb_x + width,
                                  pill_rect_.bottom - 4.0f);
+        if (crumb.ellipsis) {
+            overflow_rect_ = crumb.rect;
+        }
         crumbs_.push_back(std::move(crumb));
         crumb_x += width + 12.0f;
     }
@@ -468,7 +479,11 @@ bool Toolbar::OnMouseUp(float x, float y) {
         if (pressed.index >= 0 && static_cast<std::size_t>(pressed.index) < crumbs_.size()) {
             const Crumb& crumb = crumbs_[static_cast<std::size_t>(pressed.index)];
             if (crumb.ellipsis) {
-                BeginEditing(true);
+                if (callbacks_.hidden_crumbs) {
+                    callbacks_.hidden_crumbs(crumb.rect);
+                } else {
+                    BeginEditing(true);
+                }
             } else if (callbacks_.navigate) {
                 callbacks_.navigate(crumb.path);
             }
@@ -797,6 +812,14 @@ std::wstring Toolbar::path_text() const {
 
 std::wstring Toolbar::filter_text() const {
     return filtering_ ? edit_buffer_ : state_.filter;
+}
+
+const std::vector<Toolbar::PathSegment>& Toolbar::overflow_crumbs() const noexcept {
+    return overflow_crumbs_;
+}
+
+D2D1_RECT_F Toolbar::overflow_rect() const noexcept {
+    return overflow_rect_;
 }
 
 std::vector<Toolbar::AccessibilityButton> Toolbar::accessibility_buttons() const {

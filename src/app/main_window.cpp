@@ -116,6 +116,9 @@ constexpr int kCommandBackgroundExtractAllTo = 2116;
 constexpr int kCommandBackgroundExtractAll = 2112;
 constexpr int kCommandBackgroundTerminal = 2117;
 
+constexpr int kCommandHiddenCrumbBase = 2500;
+constexpr int kCommandEditAddress = 2600;
+
 constexpr int kCommandSidebarOpenTab = 2201;
 constexpr int kCommandSidebarFavorite = 2202;
 constexpr int kCommandSidebarUnfavorite = 2203;
@@ -469,6 +472,9 @@ void MainWindow::initialize_callbacks() {
     toolbar_callbacks.up = [this] { go_up(); };
     toolbar_callbacks.refresh = [this] { refresh(); };
     toolbar_callbacks.navigate = [this](const std::wstring& path) { navigate_to(path, true); };
+    toolbar_callbacks.hidden_crumbs = [this](D2D1_RECT_F rect) {
+        show_hidden_crumbs_menu(rect);
+    };
     toolbar_callbacks.settings = [this] { show_settings_menu(); };
     toolbar_callbacks.toggle_split = [this] { toggle_split(); };
     toolbar_callbacks.editing_changed = [this](bool editing) { handle_editing_changed(editing); };
@@ -808,6 +814,16 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         path.focusable = true;
         path.focused = window_focused && focus_ == FocusArea::Path && toolbar_.IsEditing();
         toolbar.children.push_back(std::move(path));
+
+        if (!toolbar_.overflow_crumbs().empty()) {
+            AccessibilityNode crumbs =
+                accessibility_item(L"toolbar.crumbs", core::tr(L"Show hidden path segments"),
+                                   UIA_ButtonControlTypeId,
+                                   accessibility_bounds(toolbar_.overflow_rect()));
+            crumbs.invokable = true;
+            crumbs.focusable = true;
+            toolbar.children.push_back(std::move(crumbs));
+        }
 
         if (toolbar_.HasActiveFilter() || toolbar_.IsFiltering()) {
             AccessibilityNode filter =
@@ -1149,6 +1165,8 @@ void MainWindow::accessibility_action(const std::wstring& id,
             refresh();
         } else if (command == L"split") {
             toggle_split();
+        } else if (command == L"crumbs") {
+            show_hidden_crumbs_menu(toolbar_.overflow_rect());
         } else if (command == L"settings") {
             show_settings_menu();
         }
@@ -1823,8 +1841,11 @@ void MainWindow::update_toolbar() {
         toolbar_.RefreshLayout(renderer_);
     }
     const bool filter_visible = toolbar_.HasActiveFilter() || toolbar_.IsFiltering();
-    if (filter_visible != accessibility_filter_visible_) {
+    const bool overflow_visible = !toolbar_.overflow_crumbs().empty();
+    if (filter_visible != accessibility_filter_visible_ ||
+        overflow_visible != accessibility_overflow_visible_) {
         accessibility_filter_visible_ = filter_visible;
+        accessibility_overflow_visible_ = overflow_visible;
         notify_accessibility_structure(L"toolbar");
     }
     if (accessibility_ != nullptr) {
@@ -4544,6 +4565,31 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     invalidate_all();
 }
 
+void MainWindow::show_hidden_crumbs_menu(D2D1_RECT_F crumb_rect) {
+    using ui::Icon;
+    using ui::MenuItem;
+
+    const std::vector<ui::Toolbar::PathSegment>& crumbs = toolbar_.overflow_crumbs();
+    if (crumbs.empty()) {
+        return;
+    }
+    hidden_crumb_paths_.clear();
+    std::vector<MenuItem> items;
+    int command = kCommandHiddenCrumbBase;
+    for (const ui::Toolbar::PathSegment& crumb : crumbs) {
+        items.push_back({ command, crumb.label, L"", Icon::Folder, false, true, false, false,
+                          false });
+        hidden_crumb_paths_.push_back(crumb.path);
+        ++command;
+    }
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ kCommandEditAddress, core::tr(L"Edit address"), L"Ctrl+L", Icon::Pencil,
+                      false, true, false, false, false });
+    show_popup(std::move(items), D2D1::Point2F(crumb_rect.left, crumb_rect.bottom + 6.0f),
+               false, core::tr(L"Go to"), {});
+    invalidate_all();
+}
+
 void MainWindow::open_terminal(const std::wstring& path) {
     if (path.empty()) {
         return;
@@ -4579,6 +4625,21 @@ void MainWindow::open_terminal(const std::wstring& path) {
 
 void MainWindow::handle_command(int command) {
     sync_popup_accessibility();
+    if (command >= kCommandHiddenCrumbBase && command < kCommandEditAddress) {
+        const std::size_t index = static_cast<std::size_t>(command - kCommandHiddenCrumbBase);
+        if (index < hidden_crumb_paths_.size()) {
+            const std::wstring path = hidden_crumb_paths_[index];
+            hidden_crumb_paths_.clear();
+            navigate_to(path, true);
+        }
+        return;
+    }
+    if (command == kCommandEditAddress) {
+        hidden_crumb_paths_.clear();
+        toolbar_.FocusPathForEditing();
+        set_focus_area(FocusArea::Path);
+        return;
+    }
     if (command >= kCommandNetworkServerBase &&
         command < kCommandNetworkServerBase + static_cast<int>(network_menu_paths_.size())) {
         const std::size_t index = static_cast<std::size_t>(command - kCommandNetworkServerBase);
@@ -5603,6 +5664,9 @@ void MainWindow::handle_editing_changed(bool editing) {
     sidebar_.SetKeyboardFocus(false);
     caret_visible_ = true;
     toolbar_.SetCaretVisible(true);
+    // Entering or leaving an editor changes which toolbar children exist (the
+    // filter box and the collapsed-path button), so refresh and republish.
+    update_toolbar();
     notify_accessibility_focus();
     invalidate_all();
 }
