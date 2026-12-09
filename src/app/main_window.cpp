@@ -5311,6 +5311,24 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         return;
     }
 
+    if (!modifiers.ctrl && !modifiers.alt &&
+        (key == VK_APPS || (key == VK_F10 && modifiers.shift))) {
+        if (focus_ == FocusArea::Sidebar) {
+            const int item = sidebar_.focused_item();
+            if (item >= 0 && static_cast<std::size_t>(item) < sidebar_.items().size()) {
+                const D2D1_RECT_F row = sidebar_.item_rect(static_cast<std::size_t>(item));
+                show_sidebar_menu(sidebar_.items()[static_cast<std::size_t>(item)].path,
+                                  D2D1::Point2F(row.left + 16.0f, row.bottom - 6.0f));
+            }
+            return;
+        }
+        if (focus_ == FocusArea::Tabs && !tabs_.empty()) {
+            const D2D1_RECT_F tab = tab_strip_.tab_rect(active_tab_);
+            show_tab_menu(active_tab_, D2D1::Point2F(tab.left + 24.0f, tab.bottom - 6.0f));
+            return;
+        }
+    }
+
     if (focus_ == FocusArea::Tabs && !modifiers.ctrl && !modifiers.alt) {
         switch (key) {
         case VK_LEFT:

@@ -718,6 +718,35 @@ int main(int argc, char** argv) {
                     sidebar_focused_ready ? "PASS" : "FAIL");
         check(sidebar_focused_ready, "a sidebar place reports keyboard focus after Tab");
 
+        if (sidebar_focused_ready) {
+            PostMessageW(app_window, WM_KEYDOWN, VK_APPS, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_APPS, 0);
+            const bool sidebar_menu_opened = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    return current != nullptr &&
+                           find_by_id(automation.Get(), current.Get(), L"menu") != nullptr;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] the Menu key opens the sidebar place menu\n",
+                        sidebar_menu_opened ? "PASS" : "FAIL");
+            check(sidebar_menu_opened, "the Menu key opens a menu for the focused place");
+            if (sidebar_menu_opened) {
+                PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                const bool sidebar_menu_closed = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        return current != nullptr &&
+                               find_by_id(automation.Get(), current.Get(), L"menu") == nullptr;
+                    },
+                    kActionTimeoutMs, process);
+                check(sidebar_menu_closed, "Escape closes the sidebar menu");
+            }
+        }
+
         tap_tab();
         bool list_focused = false;
         const bool list_focused_ready = wait_for_app(
@@ -756,6 +785,35 @@ int main(int argc, char** argv) {
         std::printf("[ %s ] Tab wraps from the file list to the tabs\n",
                     tabs_focused_ready ? "PASS" : "FAIL");
         check(tabs_focused_ready, "the active tab reports keyboard focus after Tab");
+
+        if (tabs_focused_ready) {
+            PostMessageW(app_window, WM_KEYDOWN, VK_APPS, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_APPS, 0);
+            const bool tab_menu_opened = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    return current != nullptr &&
+                           find_by_id(automation.Get(), current.Get(), L"menu") != nullptr;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] the Menu key opens the tab menu\n",
+                        tab_menu_opened ? "PASS" : "FAIL");
+            check(tab_menu_opened, "the Menu key opens a menu for the focused tab");
+            if (tab_menu_opened) {
+                PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                const bool tab_menu_closed = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        return current != nullptr &&
+                               find_by_id(automation.Get(), current.Get(), L"menu") == nullptr;
+                    },
+                    kActionTimeoutMs, process);
+                check(tab_menu_closed, "Escape closes the tab menu");
+            }
+        }
     }
 
     ComPtr<IUIAutomationElement> settings =
