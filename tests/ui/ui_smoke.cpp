@@ -814,6 +814,121 @@ int main(int argc, char** argv) {
                 check(tab_menu_closed, "Escape closes the tab menu");
             }
         }
+
+        // Search runs on the tab worker and updates the list in place. This
+        // covers the folder menu entry and the relative names in the results.
+        ComPtr<IUIAutomationElement> search_list =
+            find_by_id(automation.Get(), window.Get(), L"pane.primary.list");
+        if (search_list != nullptr) {
+            const RECT bounds = read_rect(search_list.Get());
+            POINT point{ (bounds.left + bounds.right) / 2, bounds.bottom - 24 };
+            ScreenToClient(app_window, &point);
+            const LPARAM position = MAKELPARAM(point.x, point.y);
+            PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, position);
+            PostMessageW(app_window, WM_RBUTTONUP, 0, position);
+            ComPtr<IUIAutomationElement> background_menu;
+            const bool background_menu_opened = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    background_menu =
+                        find_by_id(automation.Get(), current.Get(), L"menu");
+                    return background_menu != nullptr;
+                },
+                kActionTimeoutMs, process);
+            std::printf(
+                "[ %s ] right-clicking empty list space opens the folder menu\n",
+                background_menu_opened ? "PASS" : "FAIL");
+            check(background_menu_opened, "the folder menu opens from empty list space");
+
+            bool search_invoked = false;
+            if (background_menu != nullptr) {
+                for (const ComPtr<IUIAutomationElement>& item :
+                     children(automation.Get(), background_menu.Get())) {
+                    const std::wstring name = read_string(item.Get(), UIA_NamePropertyId);
+                    if (name.find(L"Search subfolders") != std::wstring::npos ||
+                        name.find(L"Buscar en las subcarpetas") != std::wstring::npos) {
+                        search_invoked = invoke(item.Get());
+                        break;
+                    }
+                }
+            }
+            std::printf("[ %s ] the folder menu exposes the subfolder search\n",
+                        search_invoked ? "PASS" : "FAIL");
+            check(search_invoked, "the subfolder search action can be invoked");
+
+            if (search_invoked) {
+                Sleep(800);
+                for (const wchar_t character : std::wstring(L"inside")) {
+                    PostMessageW(app_window, WM_CHAR, character, 0);
+                    Sleep(40);
+                }
+                bool nested_result = false;
+                const bool search_found = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> results =
+                            find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                        if (results == nullptr) {
+                            return false;
+                        }
+                        for (const ComPtr<IUIAutomationElement>& row :
+                             children(automation.Get(), results.Get())) {
+                            if (same_text(read_string(row.Get(), UIA_NamePropertyId),
+                                          L"Folder\\inside.txt")) {
+                                nested_result = true;
+                                return true;
+                            }
+                        }
+                        return false;
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] search returns a nested file by relative path\n",
+                            search_found ? "PASS" : "FAIL");
+                check(nested_result,
+                      "a match below the current folder appears with its path");
+
+                PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                const bool search_closed = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> results =
+                            find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                        if (results == nullptr) {
+                            return false;
+                        }
+                        bool folder_row_back = false;
+                        for (const ComPtr<IUIAutomationElement>& row :
+                             children(automation.Get(), results.Get())) {
+                            const std::wstring name =
+                                read_string(row.Get(), UIA_NamePropertyId);
+                            if (same_text(name, L"Folder\\inside.txt")) {
+                                return false;
+                            }
+                            if (same_text(name, L"alpha.txt")) {
+                                folder_row_back = true;
+                            }
+                        }
+                        return folder_row_back;
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] Escape leaves the search results\n",
+                            search_closed ? "PASS" : "FAIL");
+                check(search_closed, "Escape restores the folder after a search");
+            }
+        }
     }
 
     ComPtr<IUIAutomationElement> settings =
