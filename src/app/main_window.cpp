@@ -4960,6 +4960,7 @@ void MainWindow::handle_command(int command) {
                                        settings_.show_date_column);
         secondary_list_.SetColumnVisibility(settings_.show_type_column,
                                             settings_.show_date_column);
+        notify_accessibility_structure(L"root");
         invalidate_all();
         break;
     }
@@ -4984,6 +4985,7 @@ void MainWindow::handle_command(int command) {
             secondary_list_.RefreshColumnHeaders();
             places_ = platform::load_user_places();
             initialize_sidebar();
+            notify_accessibility_structure(L"root");
             invalidate_all();
             show_status_message(core::tr(L"Language changed."));
         }
@@ -5865,8 +5867,14 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
             const int item = sidebar_.focused_item();
             if (item >= 0 && static_cast<std::size_t>(item) < sidebar_.items().size()) {
                 const D2D1_RECT_F row = sidebar_.item_rect(static_cast<std::size_t>(item));
-                show_sidebar_menu(sidebar_.items()[static_cast<std::size_t>(item)].path,
-                                  D2D1::Point2F(row.left + 16.0f, row.bottom - 6.0f));
+                const std::wstring& path =
+                    sidebar_.items()[static_cast<std::size_t>(item)].path;
+                if (path == kNetworkRootPath) {
+                    show_network_menu(D2D1::Point2F(row.left + 16.0f, row.bottom - 6.0f));
+                } else {
+                    show_sidebar_menu(path,
+                                      D2D1::Point2F(row.left + 16.0f, row.bottom - 6.0f));
+                }
             }
             return;
         }
