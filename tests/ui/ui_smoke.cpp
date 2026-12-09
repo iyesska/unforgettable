@@ -1094,10 +1094,47 @@ int main(int argc, char** argv) {
         const std::wstring deep_folder = folder + L"\\Folder\\Level one\\Level two";
         ComPtr<IUIAutomationElement> path_node =
             find_by_id(automation.Get(), window.Get(), L"toolbar.path");
-        check(set_value(path_node.Get(), deep_folder),
+        check(path_node != nullptr && SUCCEEDED(path_node->SetFocus()),
+              "the address bar accepts focus through UI Automation");
+        const bool path_editing = wait_for_app(
+            [&] {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                if (current == nullptr) {
+                    return false;
+                }
+                ComPtr<IUIAutomationElement> path =
+                    find_by_id(automation.Get(), current.Get(), L"toolbar.path");
+                return path != nullptr && keyboard_focused(path.Get());
+            },
+            kActionTimeoutMs, process);
+        check(path_editing, "focus opens the address editor");
+
+        ComPtr<IUIAutomationElement> focused_path =
+            find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+        check(set_value(focused_path.Get(), deep_folder),
               "the address bar accepts a deep path through UI Automation");
-        PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
-        PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+        const bool editor_dismissed = wait_for_app(
+            [&] {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                if (current == nullptr) {
+                    return false;
+                }
+                ComPtr<IUIAutomationElement> path =
+                    find_by_id(automation.Get(), current.Get(), L"toolbar.path");
+                ComPtr<IUIAutomationElement> list =
+                    find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                return path != nullptr && !keyboard_focused(path.Get()) &&
+                       list != nullptr &&
+                       (keyboard_focused(list.Get()) ||
+                        any_child_focused(automation.Get(), list.Get()));
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] setting the address returns focus to the list\n",
+                    editor_dismissed ? "PASS" : "FAIL");
+        check(editor_dismissed,
+              "a navigated address closes the editor and focuses the list");
 
         ComPtr<IUIAutomationElement> overflow;
         const bool overflow_ready = wait_for_app(
@@ -1199,8 +1236,6 @@ int main(int argc, char** argv) {
             find_by_id(automation.Get(), window.Get(), L"toolbar.path");
         check(set_value(root_path.Get(), folder),
               "the address bar returns to the fixture root");
-        PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
-        PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
 
         ComPtr<IUIAutomationElement> alpha_row;
         const bool alpha_ready = wait_for_app(

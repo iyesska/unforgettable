@@ -1142,7 +1142,17 @@ void MainWindow::accessibility_action(const std::wstring& id,
                 CompareStringOrdinal(value.c_str(), static_cast<int>(value.size()),
                                      current.c_str(), static_cast<int>(current.size()),
                                      TRUE) != CSTR_EQUAL) {
+                const std::wstring previous = current;
                 navigate_to(value, true);
+                if (!core::paths_equal(path_for(focused_pane()), previous)) {
+                    // The value has navigated, so a live inline editor would
+                    // only hold the old text. Close it and leave focus on the
+                    // list instead of a field that is no longer editable.
+                    toolbar_.CancelEditing();
+                    if (focus_ == FocusArea::Path) {
+                        set_focus_area(FocusArea::List);
+                    }
+                }
             }
         } else if (action == platform::AccessibilityAction::Focus ||
                    action == platform::AccessibilityAction::Invoke) {
