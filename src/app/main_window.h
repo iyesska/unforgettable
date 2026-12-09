@@ -209,6 +209,12 @@ private:
     void show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F anchor);
     void show_tab_menu(std::size_t index, D2D1_POINT_2F anchor);
     void show_network_menu(D2D1_POINT_2F anchor);
+    void show_popup(std::vector<ui::MenuItem> items, D2D1_POINT_2F anchor,
+                    bool align_right = false, std::wstring heading = {},
+                    std::wstring footer = {});
+    /// Republishes the accessibility snapshot and raises the matching menu
+    /// event when the popup's visibility or contents changed.
+    void sync_popup_accessibility();
     void refresh_network_scan();
     bool drain_network_results();
     void add_favorite(const std::wstring& path);

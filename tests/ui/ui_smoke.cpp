@@ -174,6 +174,26 @@ private:
     DWORD id_ = 0;
 };
 
+ComPtr<IUIAutomationElement> find_window(IUIAutomation* automation, DWORD process_id) {
+    ComPtr<IUIAutomationElement> root;
+    if (FAILED(automation->GetRootElement(&root)) || root == nullptr) {
+        return nullptr;
+    }
+    VARIANT value;
+    VariantInit(&value);
+    value.vt = VT_I4;
+    value.lVal = static_cast<LONG>(process_id);
+    ComPtr<IUIAutomationCondition> condition;
+    if (FAILED(automation->CreatePropertyCondition(UIA_ProcessIdPropertyId, value, &condition))) {
+        return nullptr;
+    }
+    ComPtr<IUIAutomationElement> window;
+    if (FAILED(root->FindFirst(TreeScope_Children, condition.Get(), &window))) {
+        return nullptr;
+    }
+    return window;
+}
+
 ComPtr<IUIAutomationElement> find_by_id(IUIAutomation* automation, IUIAutomationElement* root,
                                         const wchar_t* id, TreeScope scope = TreeScope_Descendants) {
     VARIANT value;
@@ -391,21 +411,8 @@ int main(int argc, char** argv) {
             if (process.exited()) {
                 return true;
             }
-            ComPtr<IUIAutomationElement> root;
-            if (FAILED(automation->GetRootElement(&root)) || root == nullptr) {
-                return false;
-            }
-            VARIANT value;
-            VariantInit(&value);
-            value.vt = VT_I4;
-            value.lVal = static_cast<LONG>(process.id());
-            ComPtr<IUIAutomationCondition> condition;
-            if (FAILED(automation->CreatePropertyCondition(UIA_ProcessIdPropertyId, value,
-                                                           &condition))) {
-                return false;
-            }
-            return SUCCEEDED(root->FindFirst(TreeScope_Children, condition.Get(), &window)) &&
-                   window != nullptr;
+            window = find_window(automation.Get(), process.id());
+            return window != nullptr;
         },
         kStartTimeoutMs);
     std::printf("[ %s ] window appears\n", appeared && window != nullptr ? "PASS" : "FAIL");
@@ -417,6 +424,15 @@ int main(int argc, char** argv) {
             CoUninitialize();
         }
         return 1;
+    }
+
+    // UI Automation actions do not activate the window. Put it in front so a
+    // background window cannot deactivate it and dismiss a menu mid-test.
+    UIA_HWND native_window = nullptr;
+    if (SUCCEEDED(window->get_CurrentNativeWindowHandle(&native_window)) &&
+        native_window != nullptr) {
+        SetForegroundWindow(reinterpret_cast<HWND>(native_window));
+        SetFocus(reinterpret_cast<HWND>(native_window));
     }
 
     const std::wstring title = read_string(window.Get(), UIA_NamePropertyId);
@@ -525,23 +541,40 @@ int main(int argc, char** argv) {
     ComPtr<IUIAutomationElement> menu;
     const bool menu_opened = wait_for(
         [&] {
-            menu = find_by_id(automation.Get(), window.Get(), L"menu", TreeScope_Descendants);
+            ComPtr<IUIAutomationElement> current =
+                find_window(automation.Get(), process.id());
+            if (current == nullptr) {
+                return false;
+            }
+            menu = find_by_id(automation.Get(), current.Get(), L"menu", TreeScope_Descendants);
             return menu != nullptr;
         },
         kActionTimeoutMs);
     std::printf("[ %s ] the settings menu is exposed\n", menu_opened ? "PASS" : "FAIL");
     check(menu_opened, "invoking settings opens an exposed menu");
+    if (!menu_opened) {
+        std::printf("  process exited: %s\n", process.exited() ? "yes" : "no");
+    }
     if (menu != nullptr) {
         const std::vector<ComPtr<IUIAutomationElement>> menu_children =
             children(automation.Get(), menu.Get());
+        const RECT menu_rect = read_rect(menu.Get());
         int menu_items = 0;
+        bool items_inside = true;
         for (const ComPtr<IUIAutomationElement>& child : menu_children) {
+            const RECT item_rect = read_rect(child.Get());
+            if (item_rect.right <= item_rect.left || item_rect.bottom <= item_rect.top ||
+                item_rect.left < menu_rect.left || item_rect.right > menu_rect.right ||
+                item_rect.top < menu_rect.top || item_rect.bottom > menu_rect.bottom) {
+                items_inside = false;
+            }
             if (read_int(child.Get(), UIA_ControlTypePropertyId) == UIA_MenuItemControlTypeId) {
                 ++menu_items;
             }
         }
         std::printf("  menu items: %d\n", menu_items);
         check(menu_items >= 3, "the menu exposes its items");
+        check(items_inside, "menu item bounds sit inside the menu");
         bool invoked = false;
         for (const ComPtr<IUIAutomationElement>& child : menu_children) {
             if (read_int(child.Get(), UIA_ControlTypePropertyId) == UIA_MenuItemControlTypeId) {
@@ -552,7 +585,10 @@ int main(int argc, char** argv) {
         check(invoked, "a menu item accepts an invoke request");
         const bool menu_closed = wait_for(
             [&] {
-                return find_by_id(automation.Get(), window.Get(), L"menu",
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                return current != nullptr &&
+                       find_by_id(automation.Get(), current.Get(), L"menu",
                                   TreeScope_Descendants) == nullptr;
             },
             kActionTimeoutMs);
@@ -561,8 +597,10 @@ int main(int argc, char** argv) {
         check(menu_closed, "the menu disappears after an item runs");
     }
 
+    ComPtr<IUIAutomationElement> close_window =
+        find_window(automation.Get(), process.id());
     ComPtr<IUIAutomationElement> close =
-        find_by_id(automation.Get(), window.Get(), L"title.close");
+        find_by_id(automation.Get(), close_window.Get(), L"title.close");
     const bool close_invoked = invoke(close.Get());
     const bool exited = close_invoked && process.wait_for_exit(kActionTimeoutMs);
     std::printf("[ %s ] the close button ends the process\n", exited ? "PASS" : "FAIL");
@@ -571,6 +609,8 @@ int main(int argc, char** argv) {
     if (exited) {
         std::printf("  exit code: %lu\n", process.exit_code());
         check(process.exit_code() == 0, "the application exits cleanly");
+    } else {
+        std::printf("  process exited: %s\n", process.exited() ? "yes" : "no");
     }
 
     std::error_code cleanup;

@@ -65,6 +65,9 @@ public:
     virtual void NotifySelectionChanged(std::wstring_view node_id) = 0;
     virtual void NotifyFocusChanged(std::wstring_view node_id) = 0;
     virtual void NotifyNameChanged(std::wstring_view node_id) = 0;
+    /// Raises the menu opened/closed events after the popup snapshots change.
+    virtual void NotifyMenuOpened() = 0;
+    virtual void NotifyMenuClosed() = 0;
 };
 
 std::shared_ptr<AccessibilityProvider> CreateAccessibilityProvider(

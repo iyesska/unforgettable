@@ -125,7 +125,11 @@ std::vector<PopupMenu::AccessibilityItem> PopupMenu::accessibility_items() const
         item.row = index;
         item.label = row.item.label;
         item.shortcut = row.item.shortcut;
-        item.rect = row.rect;
+        // Rows keep their vertical offset relative to the popup, so translate
+        // them into client coordinates with the same padding that Paint and
+        // HitTest apply.
+        item.rect = D2D1::RectF(bounds_.left + kPadding, row.rect.top + bounds_.top,
+                               bounds_.right - kPadding, row.rect.bottom + bounds_.top);
         item.enabled = row.item.enabled;
         item.checked = row.item.checked;
         item.interactive = row.interactive;

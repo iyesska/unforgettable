@@ -973,6 +973,29 @@ public:
                                                new_value);
     }
 
+    void NotifyMenuOpened() override {
+        host_->invalidate();
+        if (UiaClientsAreListening() == FALSE) {
+            return;
+        }
+        ComPtr<Element> menu = element_for_id(host_, L"menu");
+        if (menu != nullptr) {
+            UiaRaiseAutomationEvent(menu.Get(), UIA_MenuOpenedEventId);
+        }
+    }
+
+    void NotifyMenuClosed() override {
+        // Resolve the menu against the snapshot that still contains it, then
+        // publish the snapshot without it. Raising ChildrenInvalidated on the
+        // root for every popup makes some UI Automation clients drop the
+        // element they are using, so menus use their own events.
+        ComPtr<Element> menu = element_for_id(host_, L"menu");
+        host_->invalidate();
+        if (menu != nullptr && UiaClientsAreListening() != FALSE) {
+            UiaRaiseAutomationEvent(menu.Get(), UIA_MenuClosedEventId);
+        }
+    }
+
 private:
     std::shared_ptr<Host> host_;
     ComPtr<Element> root_;

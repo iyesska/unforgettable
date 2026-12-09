@@ -499,6 +499,7 @@ void MainWindow::initialize_callbacks() {
     popup_callbacks.dismissed = [this] {
         context_entries_.clear();
         context_base_path_.clear();
+        sync_popup_accessibility();
         invalidate_all();
     };
     popup_.SetCallbacks(std::move(popup_callbacks));
@@ -1086,7 +1087,7 @@ void MainWindow::accessibility_action(const std::wstring& id,
             return;
         }
         if (popup_.activate_item(row)) {
-            notify_accessibility_structure(L"root");
+            sync_popup_accessibility();
         }
         return;
     }
@@ -1609,6 +1610,7 @@ void MainWindow::layout() {
 
     if (popup_.visible()) {
         popup_.Hide();
+        sync_popup_accessibility();
     }
     notify_accessibility_structure(L"root");
 }
@@ -1667,12 +1669,6 @@ void MainWindow::paint_pane_header(Pane pane) {
 }
 
 void MainWindow::paint() {
-    if (accessibility_ != nullptr) {
-        if (popup_.visible() != accessibility_menu_open_) {
-            accessibility_menu_open_ = popup_.visible();
-            accessibility_->NotifyStructureChanged(L"root");
-        }
-    }
     if (!renderer_.Begin(theme_.window)) {
         invalidate_all();
         return;
@@ -3995,6 +3991,32 @@ void MainWindow::start_search(std::wstring query) {
     invalidate_all();
 }
 
+void MainWindow::show_popup(std::vector<ui::MenuItem> items, D2D1_POINT_2F anchor,
+                            bool align_right, std::wstring heading, std::wstring footer) {
+    popup_.Show(renderer_, std::move(items), anchor, align_right, std::move(heading),
+                std::move(footer));
+    sync_popup_accessibility();
+}
+
+void MainWindow::sync_popup_accessibility() {
+    const bool visible = popup_.visible();
+    if (visible == accessibility_menu_open_) {
+        if (visible) {
+            invalidate_accessibility();
+        }
+        return;
+    }
+    accessibility_menu_open_ = visible;
+    if (accessibility_ == nullptr) {
+        return;
+    }
+    if (visible) {
+        accessibility_->NotifyMenuOpened();
+    } else {
+        accessibility_->NotifyMenuClosed();
+    }
+}
+
 void MainWindow::show_settings_menu() {
     using ui::Icon;
     using ui::MenuItem;
@@ -4033,8 +4055,8 @@ void MainWindow::show_settings_menu() {
     const D2D1_RECT_F toolbar_bounds = toolbar_.bounds();
     const D2D1_POINT_2F anchor =
         D2D1::Point2F(toolbar_bounds.right - 16.0f, toolbar_bounds.bottom + 6.0f);
-    popup_.Show(renderer_, std::move(items), anchor, true, core::tr(L"APPEARANCE"),
-                core::tr(L"Unforgettable 0.2.0  \u00B7  native Windows"));
+    show_popup(std::move(items), anchor, true, core::tr(L"APPEARANCE"),
+               core::tr(L"Unforgettable 0.2.0  \u00B7  native Windows"));
     context_entries_.clear();
     invalidate_all();
 }
@@ -4093,7 +4115,7 @@ void MainWindow::show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F ancho
                       favorite ? core::tr(L"Remove from favorites")
                                : core::tr(L"Add to favorites"),
                       L"", Icon::Star, false, true, false, false, false });
-    popup_.Show(renderer_, std::move(items), anchor, false, tab_title(path), L"");
+    show_popup(std::move(items), anchor, false, tab_title(path), L"");
     invalidate_all();
 }
 
@@ -4119,7 +4141,7 @@ void MainWindow::show_tab_menu(std::size_t index, D2D1_POINT_2F anchor) {
                       true, false, false, false });
     items.push_back({ kCommandTabNewWindow, core::tr(L"Open in new window"), L"", Icon::External,
                       false, true, false, false, false });
-    popup_.Show(renderer_, std::move(items), anchor, false, tab_title(tabs_[index].path), L"");
+    show_popup(std::move(items), anchor, false, tab_title(tabs_[index].path), L"");
     invalidate_all();
 }
 
@@ -4144,7 +4166,7 @@ void MainWindow::show_network_menu(D2D1_POINT_2F anchor) {
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     items.push_back({ kCommandNetworkRefresh, core::tr(L"Refresh"), L"", Icon::Refresh, false, true,
                       false, false, false });
-    popup_.Show(renderer_, std::move(items), anchor, false, core::tr(L"NETWORK"), L"");
+    show_popup(std::move(items), anchor, false, core::tr(L"NETWORK"), L"");
     invalidate_all();
 }
 
@@ -4325,7 +4347,7 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                           false, true, false, false, false });
     }
 
-    popup_.Show(renderer_, std::move(items), anchor, false, heading, L"");
+    show_popup(std::move(items), anchor, false, heading, L"");
     invalidate_all();
 }
 
@@ -4376,7 +4398,7 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
         items.push_back({ kCommandBackgroundSplit,
                           split_visible_ ? core::tr(L"Close split view") : core::tr(L"Split view"), L"Ctrl+Shift+E",
                           Icon::Split, split_visible_, true, false, false, false });
-        popup_.Show(renderer_, std::move(items), anchor, false, core::tr(L"ARCHIVE"), context_base_path_);
+        show_popup(std::move(items), anchor, false, core::tr(L"ARCHIVE"), context_base_path_);
         invalidate_all();
         return;
     }
@@ -4420,12 +4442,13 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     items.push_back({ kCommandBackgroundCopyPath, core::tr(L"Copy folder path"), L"", Icon::Copy, false,
                       true, false, false, false });
 
-    popup_.Show(renderer_, std::move(items), anchor, false,
-                core::tr(searching ? L"SEARCH RESULTS" : L"FOLDER"), context_base_path_);
+    show_popup(std::move(items), anchor, false,
+               core::tr(searching ? L"SEARCH RESULTS" : L"FOLDER"), context_base_path_);
     invalidate_all();
 }
 
 void MainWindow::handle_command(int command) {
+    sync_popup_accessibility();
     if (command >= kCommandNetworkServerBase &&
         command < kCommandNetworkServerBase + static_cast<int>(network_menu_paths_.size())) {
         const std::size_t index = static_cast<std::size_t>(command - kCommandNetworkServerBase);
