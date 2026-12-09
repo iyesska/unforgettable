@@ -127,9 +127,13 @@ std::wstring ascii_lower(std::wstring_view value) {
 
 bool looks_like_text(std::wstring_view name) {
     const std::wstring lowered = ascii_lower(name);
-    const std::size_t dot = lowered.find_last_of(L'.');
-    if (dot != std::wstring::npos && dot + 1 < lowered.size()) {
-        const std::wstring_view extension(lowered.data() + dot, lowered.size() - dot);
+    const std::size_t slash = lowered.find_last_of(L"\\/");
+    const std::wstring_view file_name =
+        slash == std::wstring::npos ? std::wstring_view(lowered)
+                                    : std::wstring_view(lowered).substr(slash + 1);
+    const std::size_t dot = file_name.find_last_of(L'.');
+    if (dot != std::wstring_view::npos && dot + 1 < file_name.size()) {
+        const std::wstring_view extension = file_name.substr(dot);
         for (const std::wstring_view candidate : kTextExtensions) {
             if (extension == candidate) {
                 return true;
@@ -137,7 +141,7 @@ bool looks_like_text(std::wstring_view name) {
         }
     }
     for (const std::wstring_view candidate : kTextNames) {
-        if (lowered == candidate) {
+        if (file_name == candidate) {
             return true;
         }
     }
