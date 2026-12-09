@@ -53,6 +53,9 @@ public:
     /// Commits the address or filter editor. Empty address input cancels the
     /// edit instead of beeping, so Tab can always leave the toolbar.
     void CommitActiveEditing();
+    /// Leaves the editor without losing work: a live filter stays applied in
+    /// display mode while a half-typed path is discarded.
+    void DismissActiveEditing();
     void FocusPathForEditing();
     void FocusFilter();
     void CommitFilterEditing();

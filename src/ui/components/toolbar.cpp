@@ -488,13 +488,13 @@ bool Toolbar::OnMouseUp(float x, float y) {
         ClearFilter();
         break;
     case TargetType::Gear:
-        CancelEditing();
+        DismissActiveEditing();
         if (callbacks_.settings) {
             callbacks_.settings();
         }
         break;
     case TargetType::SplitView:
-        CancelEditing();
+        DismissActiveEditing();
         if (callbacks_.toggle_split) {
             callbacks_.toggle_split();
         }
@@ -548,6 +548,14 @@ void Toolbar::CommitActiveEditing() {
     CommitEditing();
 }
 
+void Toolbar::DismissActiveEditing() {
+    if (filtering_) {
+        CommitFilterEditing();
+        return;
+    }
+    CancelEditing();
+}
+
 void Toolbar::FocusPathForEditing() {
     if (filtering_) {
         CommitFilterEditing();
@@ -598,7 +606,9 @@ bool Toolbar::HasActiveFilter() const noexcept {
 }
 
 bool Toolbar::FilterDisplay() const noexcept {
-    return filtering_ || state_.search_scope || !state_.filter.empty();
+    // An address edit temporarily takes over the pill even while a filter or
+    // search is active, otherwise typing a path would be invisible.
+    return !editing_ && (filtering_ || state_.search_scope || !state_.filter.empty());
 }
 
 void Toolbar::BeginFilter() {

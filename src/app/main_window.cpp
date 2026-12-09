@@ -2581,11 +2581,8 @@ void MainWindow::activate_tab(std::size_t index, bool save_current) {
     if (index >= tabs_.size()) {
         return;
     }
-    if (toolbar_.IsFiltering()) {
-        toolbar_.CommitFilterEditing();
-        toolbar_.SetCaretVisible(false);
-    } else if (toolbar_.IsEditing()) {
-        toolbar_.CancelEditing();
+    if (toolbar_.IsEditing()) {
+        toolbar_.DismissActiveEditing();
         toolbar_.SetCaretVisible(false);
     }
     if (save_current && index == active_tab_) {
@@ -5040,11 +5037,7 @@ void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
 
     if (toolbar_.IsEditing() &&
         !ui::contains(toolbar_.editor_rect(), D2D1::Point2F(x, y))) {
-        if (toolbar_.IsFiltering()) {
-            toolbar_.CommitFilterEditing();
-        } else {
-            toolbar_.CancelEditing();
-        }
+        toolbar_.DismissActiveEditing();
         toolbar_.SetCaretVisible(false);
     }
     ui::FileListView& focused_list = list_for(focused_pane());
@@ -5237,7 +5230,7 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
     }
     if (modifiers.ctrl && !modifiers.alt && key == VK_OEM_COMMA) {
         if (toolbar_.IsEditing()) {
-            toolbar_.CancelEditing();
+            toolbar_.DismissActiveEditing();
         }
         show_settings_menu();
         return;
