@@ -7,7 +7,13 @@
 namespace uf::core {
 namespace {
 
-bool contains_ordinal_ignore_case(std::wstring_view text, std::wstring_view term) {
+bool is_space(wchar_t character) {
+    return character == L' ' || character == L'\t' || character == L'\r' || character == L'\n';
+}
+
+} // namespace
+
+bool contains_filter_term(std::wstring_view text, std::wstring_view term) {
     if (term.empty()) {
         return true;
     }
@@ -26,12 +32,6 @@ bool contains_ordinal_ignore_case(std::wstring_view text, std::wstring_view term
     return false;
 }
 
-bool is_space(wchar_t character) {
-    return character == L' ' || character == L'\t' || character == L'\r' || character == L'\n';
-}
-
-} // namespace
-
 bool matches_filter(std::wstring_view name, std::wstring_view query) {
     std::size_t position = 0;
     while (position < query.size()) {
@@ -45,7 +45,7 @@ bool matches_filter(std::wstring_view name, std::wstring_view query) {
         if (start == position) {
             continue;
         }
-        if (!contains_ordinal_ignore_case(name, query.substr(start, position - start))) {
+        if (!contains_filter_term(name, query.substr(start, position - start))) {
             return false;
         }
     }

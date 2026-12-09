@@ -16,6 +16,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <chrono>
@@ -622,17 +623,6 @@ bool read_archive_stream(const std::wstring& virtual_path, std::size_t max_bytes
     return !bytes.empty();
 }
 
-bool read_archive_text(const std::wstring& virtual_path, std::vector<char>& bytes) {
-    std::vector<std::uint8_t> data;
-    if (!read_archive_bytes(virtual_path, core::kMaxContentBytes, data)) {
-        bytes.clear();
-        return false;
-    }
-    const char* start = reinterpret_cast<const char*>(data.data());
-    bytes.assign(start, start + data.size());
-    return true;
-}
-
 void pump_pending_messages() {
     MSG message{};
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE) {
@@ -679,6 +669,75 @@ bool read_archive_bytes(const std::wstring& virtual_path, std::size_t max_bytes,
     }
     return read_archive_stream(virtual_path, max_bytes, bytes);
 }
+
+namespace {
+
+bool stream_archive_text(const std::wstring& virtual_path, std::wstring_view query,
+                         const std::function<bool()>& is_canceled, bool& matched) {
+    matched = false;
+    ComPtr<IShellItem> item;
+    if (FAILED(SHCreateItemFromParsingName(virtual_path.c_str(), nullptr,
+                                           IID_PPV_ARGS(item.GetAddressOf()))) ||
+        item == nullptr) {
+        return false;
+    }
+
+    ComPtr<IStream> stream;
+    if (FAILED(item->BindToHandler(nullptr, BHID_Stream,
+                                   IID_PPV_ARGS(stream.GetAddressOf()))) ||
+        stream == nullptr) {
+        return false;
+    }
+
+    core::TextContentScanner scanner(query);
+    std::array<char, 64U * 1024U> buffer{};
+    bool read_any = false;
+    while (!scanner.binary()) {
+        if (is_canceled && is_canceled()) {
+            return false;
+        }
+        ULONG read = 0;
+        if (FAILED(stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read)) ||
+            read == 0) {
+            break;
+        }
+        read_any = true;
+        if (scanner.Feed(buffer.data(), read)) {
+            matched = true;
+            return true;
+        }
+    }
+    if (!read_any) {
+        return false;
+    }
+    matched = scanner.Finish();
+    return true;
+}
+
+bool archive_text_matches(const std::wstring& virtual_path, std::wstring_view query,
+                          const std::function<bool()>& is_canceled) {
+    bool matched = false;
+    if (stream_archive_text(virtual_path, query, is_canceled, matched)) {
+        return matched;
+    }
+    if (is_canceled && is_canceled()) {
+        return false;
+    }
+
+    // Nested archives can be opaque to the shell namespace. The in-process
+    // reader decompresses deflated entries into memory, so keep this fallback
+    // bounded; top-level entries normally stream through the shell.
+    constexpr std::size_t kMaxFallbackTextBytes = 16U * 1024U * 1024U;
+    std::vector<std::uint8_t> data;
+    if (!read_archive_bytes(virtual_path, kMaxFallbackTextBytes, data) || data.empty()) {
+        return false;
+    }
+    core::TextContentScanner scanner(query);
+    scanner.Feed(reinterpret_cast<const char*>(data.data()), data.size());
+    return scanner.Finish();
+}
+
+} // namespace
 
 bool is_nested_archive_path(const std::wstring& path) {
     const ArchiveLocation location = locate_archive(path);
@@ -1513,13 +1572,10 @@ core::SearchResult SearchArchiveTree(const std::wstring& virtual_root, const std
             const bool is_directory = entry.is_directory;
             const std::wstring relative = child_relative_path(directory.relative_path, name);
             bool matched = core::MatchesSearchQuery(name, relative, query);
-            if (!matched && search_contents && !is_directory &&
-                (entry.size == 0 || entry.size <= core::kMaxContentBytes) &&
+            if (!matched && search_contents && !is_directory && entry.size > 0 &&
                 core::LooksLikeTextFileName(name)) {
-                std::vector<char> bytes;
-                if (read_archive_text(core::join_path(directory.virtual_path, name), bytes)) {
-                    matched = core::TextContentMatches(bytes, query);
-                }
+                matched = archive_text_matches(core::join_path(directory.virtual_path, name),
+                                               query, is_canceled);
                 if (is_canceled && is_canceled()) {
                     result.canceled = true;
                     break;

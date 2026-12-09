@@ -4670,7 +4670,7 @@ void MainWindow::handle_command(int command) {
         save_settings();
         show_status_message(
             settings_.search_contents
-                ? core::tr(L"Content search is on. Text files up to 16 MB are scanned.")
+                ? core::tr(L"Content search is on. Text files are scanned in full.")
                 : core::tr(L"Content search is off. Names and paths are matched."));
         if (!tabs_.empty() && tabs_[active_tab_].search_active &&
             !tabs_[active_tab_].search_query.empty()) {

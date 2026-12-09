@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <string_view>
@@ -34,6 +35,8 @@ constexpr std::wstring_view kTextExtensions[] = {
 constexpr std::wstring_view kTextNames[] = {
     L"makefile", L"license", L"readme", L"changelog", L"dockerfile", L"copying"
 };
+
+constexpr std::size_t kReadChunkBytes = 1024U * 1024U;
 
 struct FindHandle {
     HANDLE value = INVALID_HANDLE_VALUE;
@@ -63,6 +66,10 @@ struct PendingDirectory {
     std::wstring full_path;
     std::wstring relative_path;
 };
+
+bool is_space(wchar_t character) {
+    return character == L' ' || character == L'\t' || character == L'\r' || character == L'\n';
+}
 
 std::uint64_t filetime_to_ticks(const FILETIME& value) {
     ULARGE_INTEGER ticks{};
@@ -120,64 +127,154 @@ bool looks_like_text(std::wstring_view name) {
     return false;
 }
 
-bool decode_text(const std::vector<char>& bytes, std::wstring& text) {
-    if (bytes.empty()) {
-        return false;
+/// Simple lowercase mapping used by the content matcher. Both the query terms
+/// and every decoded chunk are mapped the same way, so an exact wide-string
+/// search is equivalent to a case-insensitive comparison.
+std::wstring lowercase_text(std::wstring_view text) {
+    if (text.empty()) {
+        return {};
     }
-    const unsigned char* data = reinterpret_cast<const unsigned char*>(bytes.data());
-    const std::size_t size = bytes.size();
-
-    const auto decode_utf16 = [&](bool big_endian, std::size_t offset) {
-        if (size <= offset || ((size - offset) % 2U) != 0U) {
-            return false;
-        }
-        const std::size_t count = (size - offset) / 2U;
-        text.resize(count);
-        for (std::size_t index = 0; index < count; ++index) {
-            const unsigned char first = data[offset + index * 2U];
-            const unsigned char second = data[offset + index * 2U + 1U];
-            const std::uint16_t unit = big_endian
-                                           ? static_cast<std::uint16_t>((first << 8U) | second)
-                                           : static_cast<std::uint16_t>((second << 8U) | first);
-            text[index] = static_cast<wchar_t>(unit);
-        }
-        return true;
-    };
-
-    if (size >= 2U && data[0] == 0xFFU && data[1] == 0xFEU) {
-        return decode_utf16(false, 2U);
+    const int length = static_cast<int>(text.size());
+    const int mapped = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, text.data(), length,
+                                     nullptr, 0, nullptr, nullptr, 0);
+    if (mapped <= 0) {
+        return std::wstring(text);
     }
-    if (size >= 2U && data[0] == 0xFEU && data[1] == 0xFFU) {
-        return decode_utf16(true, 2U);
+    std::wstring result(static_cast<std::size_t>(mapped), L'\0');
+    const int written = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, text.data(), length,
+                                      result.data(), mapped, nullptr, nullptr, 0);
+    if (written != mapped) {
+        return std::wstring(text);
     }
-
-    std::size_t offset = 0;
-    if (size >= 3U && data[0] == 0xEFU && data[1] == 0xBBU && data[2] == 0xBFU) {
-        offset = 3U;
-    }
-    if (offset >= size || std::memchr(data + offset, 0, size - offset) != nullptr) {
-        return false;
-    }
-
-    const int byte_count = static_cast<int>(size - offset);
-    int wide_count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-                                         reinterpret_cast<LPCCH>(data + offset), byte_count, nullptr,
-                                         0);
-    UINT code_page = CP_UTF8;
-    if (wide_count <= 0) {
-        code_page = CP_ACP;
-        wide_count = MultiByteToWideChar(code_page, 0, reinterpret_cast<LPCCH>(data + offset),
-                                         byte_count, nullptr, 0);
-    }
-    if (wide_count <= 0) {
-        return false;
-    }
-    text.resize(static_cast<std::size_t>(wide_count));
-    return MultiByteToWideChar(code_page, 0, reinterpret_cast<LPCCH>(data + offset), byte_count,
-                               text.data(), wide_count) == wide_count;
+    return result;
 }
 
-bool content_matches(const std::wstring& path, std::wstring_view query) {
+/// True when `bytes` is valid UTF-8, allowing an incomplete sequence at the
+/// end because the next chunk may finish it.
+bool valid_utf8_prefix(std::string_view bytes) {
+    std::size_t index = 0;
+    while (index < bytes.size()) {
+        const auto lead = static_cast<unsigned char>(bytes[index]);
+        if (lead < 0x80U) {
+            ++index;
+            continue;
+        }
+        std::size_t length = 0;
+        if ((lead & 0xE0U) == 0xC0U) {
+            if (lead < 0xC2U) {
+                return false;
+            }
+            length = 2;
+        } else if ((lead & 0xF0U) == 0xE0U) {
+            length = 3;
+        } else if ((lead & 0xF8U) == 0xF0U) {
+            if (lead > 0xF4U) {
+                return false;
+            }
+            length = 4;
+        } else {
+            return false;
+        }
+        if (index + length > bytes.size()) {
+            return true;
+        }
+        const auto second = static_cast<unsigned char>(bytes[index + 1]);
+        for (std::size_t step = 1; step < length; ++step) {
+            if ((static_cast<unsigned char>(bytes[index + step]) & 0xC0U) != 0x80U) {
+                return false;
+            }
+        }
+        if (length == 3 && lead == 0xE0U && second < 0xA0U) {
+            return false;
+        }
+        if (length == 3 && lead == 0xEDU && second >= 0xA0U) {
+            return false;
+        }
+        if (length == 4 && lead == 0xF0U && second < 0x90U) {
+            return false;
+        }
+        if (length == 4 && lead == 0xF4U && second >= 0x90U) {
+            return false;
+        }
+        index += length;
+    }
+    return true;
+}
+
+/// Number of leading bytes that form complete UTF-8 sequences. A malformed
+/// lead byte is treated as one byte so MultiByteToWideChar can replace it.
+std::size_t complete_utf8_prefix(std::string_view bytes) {
+    std::size_t index = 0;
+    while (index < bytes.size()) {
+        const auto lead = static_cast<unsigned char>(bytes[index]);
+        if (lead < 0x80U) {
+            ++index;
+            continue;
+        }
+        std::size_t length = 0;
+        if ((lead & 0xE0U) == 0xC0U) {
+            length = 2;
+        } else if ((lead & 0xF0U) == 0xE0U) {
+            length = 3;
+        } else if ((lead & 0xF8U) == 0xF0U) {
+            length = 4;
+        } else {
+            ++index;
+            continue;
+        }
+        if (index + length > bytes.size()) {
+            return index;
+        }
+        bool valid = true;
+        for (std::size_t step = 1; step < length; ++step) {
+            if ((static_cast<unsigned char>(bytes[index + step]) & 0xC0U) != 0x80U) {
+                valid = false;
+                break;
+            }
+        }
+        if (!valid) {
+            ++index;
+            continue;
+        }
+        index += length;
+    }
+    return index;
+}
+
+std::wstring decode_bytes(const char* data, std::size_t size, UINT code_page) {
+    if (size == 0) {
+        return {};
+    }
+    const int byte_count = static_cast<int>(size);
+    int count = MultiByteToWideChar(code_page, 0, data, byte_count, nullptr, 0);
+    if (count <= 0) {
+        return {};
+    }
+    std::wstring text(static_cast<std::size_t>(count), L'\0');
+    count = MultiByteToWideChar(code_page, 0, data, byte_count, text.data(), count);
+    if (count <= 0) {
+        return {};
+    }
+    text.resize(static_cast<std::size_t>(count));
+    return text;
+}
+
+std::wstring decode_utf16(std::string_view bytes, bool big_endian) {
+    const std::size_t count = bytes.size() / 2;
+    std::wstring text(count, L'\0');
+    for (std::size_t index = 0; index < count; ++index) {
+        const auto first = static_cast<unsigned char>(bytes[index * 2]);
+        const auto second = static_cast<unsigned char>(bytes[index * 2 + 1]);
+        const std::uint16_t unit =
+            big_endian ? static_cast<std::uint16_t>((first << 8U) | second)
+                       : static_cast<std::uint16_t>((second << 8U) | first);
+        text[index] = static_cast<wchar_t>(unit);
+    }
+    return text;
+}
+
+bool content_matches(const std::wstring& path, std::wstring_view query,
+                     const std::function<bool()>& is_canceled) {
     FileHandle file;
     file.value = CreateFileW(to_extended_path(path).c_str(), GENERIC_READ,
                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
@@ -187,41 +284,30 @@ bool content_matches(const std::wstring& path, std::wstring_view query) {
         return false;
     }
 
-    LARGE_INTEGER size{};
-    if (GetFileSizeEx(file.value, &size) == FALSE || size.QuadPart <= 0 ||
-        static_cast<std::uint64_t>(size.QuadPart) > kMaxContentBytes) {
-        return false;
-    }
-
-    std::vector<char> bytes(static_cast<std::size_t>(size.QuadPart));
-    std::size_t total = 0;
-    while (total < bytes.size()) {
-        const DWORD request =
-            static_cast<DWORD>(std::min<std::size_t>(bytes.size() - total, 1024U * 1024U));
+    TextContentScanner scanner(query);
+    std::vector<char> buffer(kReadChunkBytes);
+    while (!scanner.binary()) {
+        if (is_canceled && is_canceled()) {
+            return false;
+        }
         DWORD read = 0;
-        if (ReadFile(file.value, bytes.data() + total, request, &read, nullptr) == FALSE ||
+        if (ReadFile(file.value, buffer.data(), static_cast<DWORD>(buffer.size()), &read,
+                     nullptr) == FALSE ||
             read == 0) {
             break;
         }
-        total += read;
+        if (scanner.Feed(buffer.data(), read)) {
+            return true;
+        }
     }
-    if (total < bytes.size()) {
-        bytes.resize(total);
-    }
-    if (bytes.empty()) {
-        return false;
-    }
-
-    return TextContentMatches(bytes, query);
+    return scanner.Finish();
 }
 
 bool has_multiple_terms(std::wstring_view query) {
     bool seen_term = false;
     bool in_term = false;
     for (const wchar_t character : query) {
-        const bool space = character == L' ' || character == L'\t' || character == L'\r' ||
-                           character == L'\n';
-        if (space) {
+        if (is_space(character)) {
             in_term = false;
         } else {
             if (!in_term && seen_term) {
@@ -262,9 +348,209 @@ bool LooksLikeTextFileName(std::wstring_view name) {
     return looks_like_text(name);
 }
 
+TextContentScanner::TextContentScanner(std::wstring_view query) {
+    std::size_t position = 0;
+    while (position < query.size()) {
+        while (position < query.size() && is_space(query[position])) {
+            ++position;
+        }
+        const std::size_t start = position;
+        while (position < query.size() && !is_space(query[position])) {
+            ++position;
+        }
+        if (start == position) {
+            continue;
+        }
+        std::wstring term = lowercase_text(query.substr(start, position - start));
+        if (term.size() > 1) {
+            overlap_ = std::max(overlap_, term.size() - 1);
+        }
+        terms_.push_back(std::move(term));
+        found_.push_back(false);
+    }
+}
+
+bool TextContentScanner::all_found() const noexcept {
+    return std::all_of(found_.begin(), found_.end(), [](bool value) { return value; });
+}
+
+bool TextContentScanner::Feed(const char* data, std::size_t size) {
+    if (binary_) {
+        return false;
+    }
+    if (all_found()) {
+        return true;
+    }
+    if (data != nullptr && size > 0) {
+        pending_.append(data, size);
+    }
+    process_pending(false);
+    return !binary_ && all_found();
+}
+
+bool TextContentScanner::Finish() {
+    if (finished_) {
+        return !binary_ && saw_text_ && all_found();
+    }
+    finished_ = true;
+    if (binary_) {
+        return false;
+    }
+    if (encoding_ == Encoding::Unknown) {
+        detect_encoding(true);
+    }
+    if ((encoding_ == Encoding::Utf16Le || encoding_ == Encoding::Utf16Be) &&
+        pending_.size() % 2 != 0) {
+        binary_ = true;
+        return false;
+    }
+    process_pending(true);
+    return !binary_ && saw_text_ && all_found();
+}
+
+void TextContentScanner::detect_encoding(bool finish) {
+    if (pending_.size() >= 2) {
+        const auto first = static_cast<unsigned char>(pending_[0]);
+        const auto second = static_cast<unsigned char>(pending_[1]);
+        if (first == 0xFFU && second == 0xFEU) {
+            encoding_ = Encoding::Utf16Le;
+            pending_.erase(0, 2);
+            return;
+        }
+        if (first == 0xFEU && second == 0xFFU) {
+            encoding_ = Encoding::Utf16Be;
+            pending_.erase(0, 2);
+            return;
+        }
+        if (pending_.size() >= 3) {
+            if (first == 0xEFU && second == 0xBBU &&
+                static_cast<unsigned char>(pending_[2]) == 0xBFU) {
+                encoding_ = Encoding::Utf8;
+                pending_.erase(0, 3);
+                return;
+            }
+        } else if (!finish && first == 0xEFU && second == 0xBBU) {
+            return;
+        }
+    } else if (!finish && pending_.size() == 1) {
+        const auto first = static_cast<unsigned char>(pending_[0]);
+        if (first == 0xFFU || first == 0xFEU || first == 0xEFU) {
+            return;
+        }
+    }
+
+    if (pending_.empty()) {
+        return;
+    }
+    if (std::memchr(pending_.data(), 0, pending_.size()) != nullptr) {
+        binary_ = true;
+        pending_.clear();
+        return;
+    }
+    encoding_ = valid_utf8_prefix(pending_) ? Encoding::Utf8 : Encoding::Ansi;
+}
+
+void TextContentScanner::process_pending(bool finish) {
+    if (binary_) {
+        return;
+    }
+    if (encoding_ == Encoding::Unknown) {
+        detect_encoding(finish);
+        if (binary_ || encoding_ == Encoding::Unknown) {
+            return;
+        }
+    }
+    if (pending_.empty()) {
+        return;
+    }
+    if ((encoding_ == Encoding::Utf8 || encoding_ == Encoding::Ansi) &&
+        std::memchr(pending_.data(), 0, pending_.size()) != nullptr) {
+        binary_ = true;
+        pending_.clear();
+        return;
+    }
+
+    if (encoding_ == Encoding::Utf8) {
+        const std::size_t usable = finish ? pending_.size() : complete_utf8_prefix(pending_);
+        if (usable == 0) {
+            return;
+        }
+        std::wstring text = decode_bytes(pending_.data(), usable, CP_UTF8);
+        pending_.erase(0, usable);
+        consume(std::move(text));
+        return;
+    }
+    if (encoding_ == Encoding::Ansi) {
+        std::size_t usable = pending_.size();
+        if (!finish && usable > 0 &&
+            IsDBCSLeadByteEx(CP_ACP, static_cast<BYTE>(pending_.back())) != FALSE) {
+            --usable;
+        }
+        if (usable == 0) {
+            return;
+        }
+        std::wstring text = decode_bytes(pending_.data(), usable, CP_ACP);
+        pending_.erase(0, usable);
+        consume(std::move(text));
+        return;
+    }
+
+    const std::size_t usable = pending_.size() - (finish ? 0 : pending_.size() % 2);
+    if (usable == 0) {
+        return;
+    }
+    std::wstring text = decode_utf16(
+        std::string_view(pending_.data(), usable), encoding_ == Encoding::Utf16Be);
+    pending_.erase(0, usable);
+    consume(std::move(text));
+}
+
+void TextContentScanner::consume(std::wstring text) {
+    if (binary_ || text.empty()) {
+        return;
+    }
+    saw_text_ = true;
+    std::wstring lowered = lowercase_text(text);
+    if (lowered.empty()) {
+        lowered = std::move(text);
+    }
+
+    std::wstring combined;
+    std::wstring_view haystack = lowered;
+    if (!tail_.empty()) {
+        combined.reserve(tail_.size() + lowered.size());
+        combined.append(tail_);
+        combined.append(lowered);
+        haystack = combined;
+    }
+    for (std::size_t index = 0; index < terms_.size(); ++index) {
+        if (!found_[index] && haystack.find(terms_[index]) != std::wstring_view::npos) {
+            found_[index] = true;
+        }
+    }
+    if (all_found()) {
+        pending_.clear();
+        tail_.clear();
+        return;
+    }
+    if (overlap_ > 0) {
+        if (lowered.size() >= overlap_) {
+            tail_.assign(lowered.data() + lowered.size() - overlap_, overlap_);
+        } else {
+            tail_.append(lowered);
+            if (tail_.size() > overlap_) {
+                tail_.erase(0, tail_.size() - overlap_);
+            }
+        }
+    }
+}
+
 bool TextContentMatches(const std::vector<char>& bytes, std::wstring_view query) {
-    std::wstring text;
-    return decode_text(bytes, text) && matches_filter(text, query);
+    TextContentScanner scanner(query);
+    if (!bytes.empty()) {
+        scanner.Feed(bytes.data(), bytes.size());
+    }
+    return scanner.Finish();
 }
 
 SearchResult SearchDirectoryTree(const std::wstring& root, const std::wstring& query,
@@ -340,7 +626,11 @@ SearchResult SearchDirectoryTree(const std::wstring& root, const std::wstring& q
             bool matched = matches_query(name, relative, query, match_relative);
             if (!matched && search_contents && !is_directory && !is_reparse &&
                 looks_like_text(name)) {
-                matched = content_matches(full_path, query);
+                matched = content_matches(full_path, query, is_canceled);
+                if (is_canceled && is_canceled()) {
+                    result.canceled = true;
+                    break;
+                }
             }
             if (matched) {
                 FileEntry entry;

@@ -175,16 +175,54 @@ UF_TEST(search_content_reads_utf16_and_skips_binary) {
     UF_CHECK(SearchDirectoryTree(temp.path(), L"hidden", options).entries.empty());
 }
 
-UF_TEST(search_content_skips_files_over_the_limit) {
+UF_TEST(search_content_streams_large_files) {
     TempDirectory temp;
-    UF_REQUIRE(temp.write_file(L"small.txt", "pineapple"));
-    UF_REQUIRE(temp.write_file(L"large.txt", std::string(kMaxContentBytes + 1, 'x')));
+    // The old implementation stopped at 16 MB. Content after that point must
+    // still be found because files are now scanned in bounded chunks.
+    std::string large(16U * 1024U * 1024U, 'x');
+    large.append("pineapple");
+    UF_REQUIRE(temp.write_file(L"large.txt", large));
 
     SearchOptions options;
     options.search_contents = true;
     const SearchResult result = SearchDirectoryTree(temp.path(), L"pineapple", options);
     UF_REQUIRE(result.entries.size() == 1);
-    UF_CHECK(result.entries.front().name == L"small.txt");
+    UF_CHECK(result.entries.front().name == L"large.txt");
+}
+
+UF_TEST(search_content_scanner_handles_chunk_boundaries) {
+    const std::string payload = "prefix pineapple";
+    const std::vector<char> bytes(payload.begin(), payload.end());
+
+    TextContentScanner scanner(L"pineapple");
+    for (std::size_t index = 0; index + 1 < bytes.size(); ++index) {
+        UF_CHECK(!scanner.Feed(&bytes[index], 1));
+    }
+    UF_CHECK(scanner.Feed(&bytes.back(), 1));
+    UF_CHECK(scanner.Finish());
+}
+
+UF_TEST(search_content_scanner_handles_utf8_and_utf16_splits) {
+    const std::string utf8 = "pe\xC3\xB1" "a";
+    TextContentScanner utf8_scanner(L"PE\xD1" "A");
+    for (const char byte : utf8) {
+        utf8_scanner.Feed(&byte, 1);
+    }
+    UF_CHECK(utf8_scanner.Finish());
+
+    std::string utf16;
+    utf16.push_back(static_cast<char>(0xFF));
+    utf16.push_back(static_cast<char>(0xFE));
+    for (const wchar_t character : std::wstring(L"hello pineapple")) {
+        const auto unit = static_cast<std::uint16_t>(character);
+        utf16.push_back(static_cast<char>(unit & 0xFFU));
+        utf16.push_back(static_cast<char>((unit >> 8U) & 0xFFU));
+    }
+    TextContentScanner utf16_scanner(L"pineapple");
+    for (const char byte : utf16) {
+        utf16_scanner.Feed(&byte, 1);
+    }
+    UF_CHECK(utf16_scanner.Finish());
 }
 
 UF_TEST(search_content_helper_decodes_text_and_rejects_binary) {
