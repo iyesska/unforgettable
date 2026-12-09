@@ -61,7 +61,8 @@ class Element final : public IRawElementProviderSimple,
                       public IInvokeProvider,
                       public ISelectionProvider,
                       public ISelectionItemProvider,
-                      public IValueProvider {
+                      public IValueProvider,
+                      public IScrollProvider {
 public:
     Element(std::shared_ptr<Host> host, std::vector<std::size_t> path, std::wstring id)
         : host_(std::move(host)), path_(std::move(path)), id_(std::move(id)) {}
@@ -125,6 +126,18 @@ public:
     HRESULT STDMETHODCALLTYPE SetValue(LPCWSTR value) override;
     HRESULT STDMETHODCALLTYPE get_Value(BSTR* value) override;
     HRESULT STDMETHODCALLTYPE get_IsReadOnly(BOOL* value) override;
+
+    // IScrollProvider
+    HRESULT STDMETHODCALLTYPE Scroll(ScrollAmount horizontal_amount,
+                                     ScrollAmount vertical_amount) override;
+    HRESULT STDMETHODCALLTYPE SetScrollPercent(double horizontal_percent,
+                                               double vertical_percent) override;
+    HRESULT STDMETHODCALLTYPE get_HorizontallyScrollable(BOOL* value) override;
+    HRESULT STDMETHODCALLTYPE get_VerticallyScrollable(BOOL* value) override;
+    HRESULT STDMETHODCALLTYPE get_HorizontalScrollPercent(double* value) override;
+    HRESULT STDMETHODCALLTYPE get_VerticalScrollPercent(double* value) override;
+    HRESULT STDMETHODCALLTYPE get_HorizontalViewSize(double* value) override;
+    HRESULT STDMETHODCALLTYPE get_VerticalViewSize(double* value) override;
 
 private:
     struct Resolved {
@@ -480,6 +493,8 @@ bool pattern_is_available(const AccessibilityNode& node, PATTERNID pattern) {
         return node.selectable;
     case UIA_ValuePatternId:
         return node.editable;
+    case UIA_ScrollPatternId:
+        return node.scrollable;
     default:
         return false;
     }
@@ -584,6 +599,8 @@ HRESULT Element::QueryInterface(REFIID iid, void** object) {
         *object = static_cast<ISelectionItemProvider*>(this);
     } else if (iid == IID_IValueProvider) {
         *object = static_cast<IValueProvider*>(this);
+    } else if (iid == IID_IScrollProvider) {
+        *object = static_cast<IScrollProvider*>(this);
     } else {
         return E_NOINTERFACE;
     }
@@ -632,6 +649,9 @@ HRESULT Element::GetPatternProvider(PATTERNID pattern, IUnknown** provider) {
         break;
     case UIA_ValuePatternId:
         *provider = static_cast<IValueProvider*>(this);
+        break;
+    case UIA_ScrollPatternId:
+        *provider = static_cast<IScrollProvider*>(this);
         break;
     default:
         return S_OK;
@@ -737,6 +757,21 @@ HRESULT Element::GetPropertyValue(PROPERTYID property, VARIANT* value) {
         break;
     case UIA_IsValuePatternAvailablePropertyId:
         set_bool(*value, pattern_is_available(*node, UIA_ValuePatternId));
+        break;
+    case UIA_IsScrollPatternAvailablePropertyId:
+        set_bool(*value, pattern_is_available(*node, UIA_ScrollPatternId));
+        break;
+    case UIA_ScrollVerticallyScrollablePropertyId:
+        set_bool(*value, node->vertically_scrollable);
+        break;
+    case UIA_ScrollVerticalScrollPercentPropertyId:
+        value->vt = VT_R8;
+        value->dblVal = node->vertically_scrollable ? node->vertical_scroll_percent
+                                                   : UIA_ScrollPatternNoScroll;
+        break;
+    case UIA_ScrollVerticalViewSizePropertyId:
+        value->vt = VT_R8;
+        value->dblVal = node->vertically_scrollable ? node->vertical_view_size : 100.0;
         break;
     case UIA_ValueValuePropertyId:
         if (std::optional<std::wstring> text = host_->value_for(id_)) {
@@ -1059,6 +1094,116 @@ HRESULT Element::get_IsReadOnly(BOOL* value) {
     }
     const Resolved resolved = resolve();
     *value = resolved.node != nullptr && !resolved.node->editable ? TRUE : FALSE;
+    return S_OK;
+}
+
+HRESULT Element::Scroll(ScrollAmount horizontal_amount, ScrollAmount vertical_amount) {
+    if (horizontal_amount != ScrollAmount_NoAmount) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    if (vertical_amount == ScrollAmount_NoAmount) {
+        return S_OK;
+    }
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!resolved.node->vertically_scrollable) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    switch (vertical_amount) {
+    case ScrollAmount_SmallIncrement:
+        return run(AccessibilityAction::Scroll, L"small-increment");
+    case ScrollAmount_SmallDecrement:
+        return run(AccessibilityAction::Scroll, L"small-decrement");
+    case ScrollAmount_LargeIncrement:
+        return run(AccessibilityAction::Scroll, L"large-increment");
+    case ScrollAmount_LargeDecrement:
+        return run(AccessibilityAction::Scroll, L"large-decrement");
+    default:
+        return E_INVALIDARG;
+    }
+}
+
+HRESULT Element::SetScrollPercent(double horizontal_percent, double vertical_percent) {
+    if (horizontal_percent != UIA_ScrollPatternNoScroll) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    if (vertical_percent == UIA_ScrollPatternNoScroll) {
+        return S_OK;
+    }
+    if (vertical_percent < 0.0 || vertical_percent > 100.0) {
+        return E_INVALIDARG;
+    }
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!resolved.node->vertically_scrollable) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    const long hundredths = static_cast<long>(vertical_percent * 100.0 + 0.5);
+    return run(AccessibilityAction::SetScrollPercent, std::to_wstring(hundredths));
+}
+
+HRESULT Element::get_HorizontallyScrollable(BOOL* value) {
+    if (value == nullptr) {
+        return E_INVALIDARG;
+    }
+    *value = FALSE;
+    return S_OK;
+}
+
+HRESULT Element::get_VerticallyScrollable(BOOL* value) {
+    if (value == nullptr) {
+        return E_INVALIDARG;
+    }
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    *value = resolved.node->vertically_scrollable ? TRUE : FALSE;
+    return S_OK;
+}
+
+HRESULT Element::get_HorizontalScrollPercent(double* value) {
+    if (value == nullptr) {
+        return E_INVALIDARG;
+    }
+    *value = UIA_ScrollPatternNoScroll;
+    return S_OK;
+}
+
+HRESULT Element::get_VerticalScrollPercent(double* value) {
+    if (value == nullptr) {
+        return E_INVALIDARG;
+    }
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    *value = resolved.node->vertically_scrollable ? resolved.node->vertical_scroll_percent
+                                                  : UIA_ScrollPatternNoScroll;
+    return S_OK;
+}
+
+HRESULT Element::get_HorizontalViewSize(double* value) {
+    if (value == nullptr) {
+        return E_INVALIDARG;
+    }
+    *value = 100.0;
+    return S_OK;
+}
+
+HRESULT Element::get_VerticalViewSize(double* value) {
+    if (value == nullptr) {
+        return E_INVALIDARG;
+    }
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    *value = resolved.node->vertically_scrollable ? resolved.node->vertical_view_size : 100.0;
     return S_OK;
 }
 

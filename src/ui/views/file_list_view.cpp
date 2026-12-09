@@ -1727,6 +1727,44 @@ float FileListView::scroll_offset() const noexcept {
     return scroll_;
 }
 
+bool FileListView::can_scroll() const noexcept {
+    return MaxScroll() > 0.0f;
+}
+
+float FileListView::scroll_percent() const noexcept {
+    const float maximum = MaxScroll();
+    if (maximum <= 0.0f) {
+        return 0.0f;
+    }
+    return std::clamp(scroll_ / maximum * 100.0f, 0.0f, 100.0f);
+}
+
+float FileListView::view_percent() const noexcept {
+    const float content = static_cast<float>(visible_entries_.size()) * kRowHeight;
+    if (content <= 0.0f) {
+        return 100.0f;
+    }
+    return std::clamp(rect_height(list_rect_) / content * 100.0f, 0.0f, 100.0f);
+}
+
+bool FileListView::ScrollByRows(int rows) {
+    return ScrollBy(static_cast<float>(rows) * kRowHeight);
+}
+
+bool FileListView::ScrollByPages(float pages) {
+    return ScrollBy(pages * rect_height(list_rect_));
+}
+
+bool FileListView::ScrollToFraction(float fraction) {
+    const float maximum = MaxScroll();
+    if (maximum <= 0.0f) {
+        return false;
+    }
+    const float before = scroll_;
+    scroll_ = std::clamp(fraction, 0.0f, 1.0f) * maximum;
+    return scroll_ != before;
+}
+
 bool FileListView::focus_row(std::size_t row) {
     if (!listing_ || row >= visible_entries_.size() || IsRenaming()) {
         return false;
@@ -1960,6 +1998,16 @@ void FileListView::RebuildVisibleRows() {
 
 void FileListView::ClampScroll() {
     scroll_ = std::clamp(scroll_, 0.0f, MaxScroll());
+}
+
+bool FileListView::ScrollBy(float delta) {
+    if (MaxScroll() <= 0.0f) {
+        return false;
+    }
+    const float before = scroll_;
+    scroll_ += delta;
+    ClampScroll();
+    return scroll_ != before;
 }
 
 void FileListView::NotifySelectionChanged() {

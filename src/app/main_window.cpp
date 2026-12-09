@@ -961,6 +961,10 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         node.bounds = accessibility_bounds(list.bounds());
         node.multi_select = true;
         node.focusable = true;
+        node.scrollable = true;
+        node.vertically_scrollable = list.can_scroll();
+        node.vertical_scroll_percent = list.scroll_percent();
+        node.vertical_view_size = list.view_percent();
         node.focused = window_focused && focus_ == FocusArea::List && active_pane_ == pane &&
                        !list.IsRenaming();
 
@@ -1363,10 +1367,41 @@ void MainWindow::accessibility_action(const std::wstring& id,
     if (id == L"pane.primary.list" || id == L"pane.secondary.list") {
         const Pane pane =
             id == L"pane.primary.list" ? Pane::Primary : Pane::Secondary;
+        ui::FileListView& list = list_for(pane);
+        if (action == platform::AccessibilityAction::Scroll) {
+            bool changed = false;
+            if (value == L"small-increment") {
+                changed = list.ScrollByRows(1);
+            } else if (value == L"small-decrement") {
+                changed = list.ScrollByRows(-1);
+            } else if (value == L"large-increment") {
+                changed = list.ScrollByPages(1.0f);
+            } else if (value == L"large-decrement") {
+                changed = list.ScrollByPages(-1.0f);
+            }
+            if (changed) {
+                if (accessibility_ != nullptr) {
+                    accessibility_->Invalidate();
+                }
+                invalidate_all();
+            }
+            return;
+        }
+        if (action == platform::AccessibilityAction::SetScrollPercent) {
+            std::size_t hundredths = 0;
+            std::size_t consumed = 0;
+            if (parse_number(value, hundredths, consumed) && consumed == value.size() &&
+                list.ScrollToFraction(static_cast<float>(hundredths) / 10000.0f)) {
+                if (accessibility_ != nullptr) {
+                    accessibility_->Invalidate();
+                }
+                invalidate_all();
+            }
+            return;
+        }
         if (action == platform::AccessibilityAction::Focus ||
             action == platform::AccessibilityAction::Invoke) {
             set_focused_pane(pane);
-            ui::FileListView& list = list_for(pane);
             if (!list.has_selection() && list.row_count() > 0) {
                 std::size_t row = list.focused_row().value_or(0);
                 if (row >= list.row_count()) {

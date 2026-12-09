@@ -454,6 +454,18 @@ bool create_fixture(const std::wstring& folder, std::wstring& error) {
         std::ofstream file(root / L"Folder" / L"inside.txt", std::ios::binary);
         file << "inside\n";
     }
+    // Enough rows to exercise the UI Automation ScrollPattern.
+    std::filesystem::create_directories(root / L"Folder" / L"Many", code);
+    if (code) {
+        error = L"could not create the scroll fixture folder";
+        return false;
+    }
+    for (int index = 1; index <= 40; ++index) {
+        wchar_t name[32]{};
+        swprintf_s(name, L"row%02d.txt", index);
+        std::ofstream file(root / L"Folder" / L"Many" / name, std::ios::binary);
+        file << "row\n";
+    }
     return true;
 }
 
@@ -953,6 +965,87 @@ int main(int argc, char** argv) {
         kActionTimeoutMs, process);
     std::printf("[ %s ] the back button returns to the folder\n", returned ? "PASS" : "FAIL");
     check(returned, "invoking back restores the previous folder");
+
+    // The file list publishes the ScrollPattern. Opening a folder with more
+    // rows than fit and asking for a page scroll must move it.
+    const std::wstring many_folder = folder + L"\\Folder\\Many";
+    ComPtr<IUIAutomationElement> address =
+        find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+    check(set_value(address.Get(), many_folder),
+          "the address field accepts the scroll fixture folder");
+    const bool many_opened = wait_for_app(
+        [&] {
+            ComPtr<IUIAutomationElement> current =
+                find_by_id(automation.Get(), window.Get(), L"pane.primary.list");
+            return current != nullptr &&
+                   same_text(read_string(current.Get(), UIA_NamePropertyId), many_folder);
+        },
+        kActionTimeoutMs, process);
+    std::printf("[ %s ] a folder with many rows opens\n", many_opened ? "PASS" : "FAIL");
+    check(many_opened, "the scroll fixture folder is listed");
+
+    ComPtr<IUIAutomationElement> scroll_list =
+        find_by_id(automation.Get(), window.Get(), L"pane.primary.list");
+    ComPtr<IUnknown> scroll_unknown;
+    ComPtr<IUIAutomationScrollPattern> scroll_pattern;
+    const bool scroll_available =
+        scroll_list != nullptr &&
+        SUCCEEDED(scroll_list->GetCurrentPattern(UIA_ScrollPatternId, &scroll_unknown)) &&
+        scroll_unknown != nullptr && SUCCEEDED(scroll_unknown.As(&scroll_pattern)) &&
+        scroll_pattern != nullptr;
+    std::printf("[ %s ] the file list exposes the ScrollPattern\n",
+                scroll_available ? "PASS" : "FAIL");
+    check(scroll_available, "the list publishes the scroll provider");
+    if (scroll_available) {
+        BOOL vertical = FALSE;
+        const bool scrollable =
+            SUCCEEDED(scroll_pattern->get_CurrentVerticallyScrollable(&vertical)) &&
+            vertical != FALSE;
+        check(scrollable, "a long listing reports vertical scrolling");
+        double before = -1.0;
+        check(SUCCEEDED(scroll_pattern->get_CurrentVerticalScrollPercent(&before)) &&
+                  before >= 0.0 && before < 1.0,
+              "the listing starts at the top");
+        check(SUCCEEDED(scroll_pattern->Scroll(ScrollAmount_NoAmount,
+                                               ScrollAmount_LargeIncrement)),
+              "the ScrollPattern accepts a page increment");
+        const bool paged = wait_for_app(
+            [&] {
+                double percent = 0.0;
+                return SUCCEEDED(scroll_pattern->get_CurrentVerticalScrollPercent(&percent)) &&
+                       percent > 0.0;
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] a ScrollPattern page increment moves the list\n",
+                    paged ? "PASS" : "FAIL");
+        check(paged, "the list scroll percent grows after a page increment");
+
+        check(SUCCEEDED(scroll_pattern->SetScrollPercent(UIA_ScrollPatternNoScroll, 100.0)),
+              "the ScrollPattern accepts a scroll percentage");
+        const bool bottom = wait_for_app(
+            [&] {
+                double percent = 0.0;
+                return SUCCEEDED(scroll_pattern->get_CurrentVerticalScrollPercent(&percent)) &&
+                       percent >= 99.5;
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] setting the scroll percentage reaches the bottom\n",
+                    bottom ? "PASS" : "FAIL");
+        check(bottom, "a 100 percent request scrolls to the last row");
+    }
+
+    address = find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+    check(set_value(address.Get(), folder),
+          "the address field returns to the fixture root");
+    const bool root_restored = wait_for_app(
+        [&] {
+            ComPtr<IUIAutomationElement> current =
+                find_by_id(automation.Get(), window.Get(), L"pane.primary.list");
+            return current != nullptr &&
+                   same_text(read_string(current.Get(), UIA_NamePropertyId), folder);
+        },
+        kActionTimeoutMs, process);
+    check(root_restored, "the fixture root is listed again after scrolling");
 
     ComPtr<IUIAutomationElement> new_tab =
         find_by_id(automation.Get(), window.Get(), L"tab.new");

@@ -143,6 +143,16 @@ public:
     [[nodiscard]] bool row_focused(std::size_t row) const;
     [[nodiscard]] std::optional<std::size_t> focused_row() const;
     [[nodiscard]] float scroll_offset() const noexcept;
+    /// Vertical scrolling state for the UI Automation ScrollPattern. The
+    /// percent is 0-100 and the view percent is the share of the full content
+    /// that fits in the viewport.
+    [[nodiscard]] bool can_scroll() const noexcept;
+    [[nodiscard]] float scroll_percent() const noexcept;
+    [[nodiscard]] float view_percent() const noexcept;
+    /// Scrolls by whole rows or viewports and returns whether the offset moved.
+    bool ScrollByRows(int rows);
+    bool ScrollByPages(float pages);
+    bool ScrollToFraction(float fraction);
     /// Moves the keyboard focus to a row without changing the selection. Used
     /// by UI Automation, where focusing an item must not collapse a
     /// multi-selection that a following AddToSelection is extending.
@@ -167,6 +177,7 @@ private:
     void UpdateColumnResize(float x);
     void FitColumn(std::size_t index);
     void ClampScroll();
+    bool ScrollBy(float delta);
     void NotifySelectionChanged();
     void SelectSingle(std::uint32_t entry_index);
     void Toggle(std::uint32_t entry_index);

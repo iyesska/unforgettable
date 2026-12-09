@@ -43,6 +43,12 @@ struct AccessibilityNode {
     bool editable = false;
     bool multi_select = false;
     bool selection_required = false;
+    /// Containers that publish the ScrollPattern set this even when their
+    /// content currently fits, so clients can query the axis state.
+    bool scrollable = false;
+    bool vertically_scrollable = false;
+    double vertical_scroll_percent = -1.0;
+    double vertical_view_size = 100.0;
     std::vector<AccessibilityNode> children;
 };
 
@@ -53,6 +59,8 @@ enum class AccessibilityAction {
     RemoveFromSelection,
     Focus,
     SetValue,
+    Scroll,
+    SetScrollPercent,
 };
 
 /// Owns the UI Automation root provider for one window. The tree is built on
