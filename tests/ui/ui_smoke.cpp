@@ -945,6 +945,120 @@ int main(int argc, char** argv) {
                 check(search_closed, "Escape restores the folder after a search");
             }
         }
+
+        // Split view: the toolbar button exposes both panes, F6 moves the
+        // keyboard focus between them, and the same button closes the second
+        // pane again. None of this changes the open folders.
+        ComPtr<IUIAutomationElement> split_button =
+            find_by_id(automation.Get(), window.Get(), L"toolbar.split");
+        check(invoke(split_button.Get()), "the split view button accepts an invoke request");
+
+        ComPtr<IUIAutomationElement> primary_list;
+        ComPtr<IUIAutomationElement> secondary_list;
+        RECT primary_rect{};
+        RECT secondary_rect{};
+        const bool split_opened = wait_for_app(
+            [&] {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                if (current == nullptr) {
+                    return false;
+                }
+                primary_list =
+                    find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                secondary_list =
+                    find_by_id(automation.Get(), current.Get(), L"pane.secondary.list");
+                if (primary_list == nullptr || secondary_list == nullptr) {
+                    return false;
+                }
+                primary_rect = read_rect(primary_list.Get());
+                secondary_rect = read_rect(secondary_list.Get());
+                return primary_rect.right > primary_rect.left &&
+                       secondary_rect.right > secondary_rect.left &&
+                       secondary_rect.left >= primary_rect.right - 4;
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] split view exposes two side-by-side lists\n",
+                    split_opened ? "PASS" : "FAIL");
+        check(split_opened, "both panes are exposed side by side after enabling split view");
+
+        if (split_opened) {
+            invoke(primary_list.Get());
+            bool primary_focused = false;
+            const bool primary_focus_ready = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> list =
+                        find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                    primary_focused = keyboard_focused(list.Get()) ||
+                                      any_child_focused(automation.Get(), list.Get());
+                    return primary_focused;
+                },
+                kActionTimeoutMs, process);
+            check(primary_focus_ready, "the primary list reports focus before F6");
+
+            PostMessageW(app_window, WM_KEYDOWN, VK_F6, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_F6, 0);
+            bool secondary_focused = false;
+            const bool secondary_focus_ready = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> list =
+                        find_by_id(automation.Get(), current.Get(), L"pane.secondary.list");
+                    secondary_focused = keyboard_focused(list.Get()) ||
+                                        any_child_focused(automation.Get(), list.Get());
+                    return secondary_focused;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] F6 moves focus to the secondary pane\n",
+                        secondary_focus_ready ? "PASS" : "FAIL");
+            check(secondary_focus_ready, "the secondary pane receives keyboard focus");
+
+            PostMessageW(app_window, WM_KEYDOWN, VK_F6, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_F6, 0);
+            bool primary_back = false;
+            const bool primary_back_ready = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> list =
+                        find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                    primary_back = keyboard_focused(list.Get()) ||
+                                   any_child_focused(automation.Get(), list.Get());
+                    return primary_back;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] F6 returns focus to the primary pane\n",
+                        primary_back_ready ? "PASS" : "FAIL");
+            check(primary_back_ready, "the primary pane receives focus again");
+
+            split_button = find_by_id(automation.Get(), window.Get(), L"toolbar.split");
+            check(invoke(split_button.Get()),
+                  "the split view button closes the secondary pane");
+            const bool split_closed = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    return current != nullptr &&
+                           find_by_id(automation.Get(), current.Get(),
+                                      L"pane.secondary.list") == nullptr;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] split view closes from the toolbar button\n",
+                        split_closed ? "PASS" : "FAIL");
+            check(split_closed, "the secondary pane disappears when split view closes");
+        }
     }
 
     ComPtr<IUIAutomationElement> settings =
