@@ -5235,6 +5235,13 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         cycle_focus(modifiers.shift);
         return;
     }
+    if (modifiers.ctrl && !modifiers.alt && key == VK_OEM_COMMA) {
+        if (toolbar_.IsEditing()) {
+            toolbar_.CancelEditing();
+        }
+        show_settings_menu();
+        return;
+    }
     if (toolbar_.IsFiltering() && key == VK_RETURN && !modifiers.ctrl && !modifiers.alt) {
         toolbar_.CommitFilterEditing();
         set_focus_area(FocusArea::List);
@@ -5554,6 +5561,9 @@ void MainWindow::set_focus_area(FocusArea area) {
     focus_ = area;
     tab_strip_.SetKeyboardFocus(area == FocusArea::Tabs);
     sidebar_.SetKeyboardFocus(area == FocusArea::Sidebar);
+    if (area == FocusArea::Sidebar) {
+        sidebar_.FocusCurrent();
+    }
     if (area == FocusArea::Path) {
         if (!toolbar_.IsEditing()) {
             toolbar_.FocusPathForEditing();

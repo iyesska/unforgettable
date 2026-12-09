@@ -49,6 +49,7 @@ The interface ships in English and Spanish, follows the Windows display language
 | `Alt`+`Up` or `Backspace` | Go to parent folder |
 | `Alt`+`D` or `Ctrl`+`L` | Edit the current path |
 | `Ctrl`+`F` | Filter the current folder |
+| `Ctrl`+`,` | Open the appearance, sorting and language menu |
 | `Ctrl`+`Shift`+`F` | Search the current folder or archive and its subfolders |
 | `Enter` | In the path editor: navigate. In the list: open the focused item. In the search field: focus the results. While renaming: commit |
 | `Esc` | Exit search, cancel path editing or inline rename, close a menu or Quick Look, or clear the list selection |
