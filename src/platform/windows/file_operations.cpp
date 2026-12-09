@@ -1095,14 +1095,19 @@ void cleanup_stale_temporary_folders(const std::wstring& temporary_root) {
     for (std::filesystem::directory_iterator entry(root, code), end; !code && entry != end;
          entry.increment(code)) {
         std::error_code entry_error;
-        if (!entry->is_directory(entry_error) || entry_error) {
+        const bool is_directory = entry->is_directory(entry_error);
+        if (entry_error) {
             continue;
         }
-
         const std::wstring name = entry->path().filename().wstring();
-        const bool known = name.rfind(L"edit-", 0) == 0 || name.rfind(L"drag-", 0) == 0 ||
-                           name.rfind(L"mutation-", 0) == 0;
-        if (!known) {
+        const bool directory_owned =
+            is_directory && (name.rfind(L"edit-", 0) == 0 || name.rfind(L"drag-", 0) == 0 ||
+                             name.rfind(L"mutation-", 0) == 0);
+        const bool is_file =
+            !is_directory && entry->is_regular_file(entry_error) && !entry_error;
+        const bool file_owned =
+            is_file && name.rfind(L"nested-", 0) == 0 && name.ends_with(L".zip");
+        if (!directory_owned && !file_owned) {
             continue;
         }
         const std::wstring rest = name.substr(name.find(L'-') + 1);
@@ -1116,7 +1121,11 @@ void cleanup_stale_temporary_folders(const std::wstring& temporary_root) {
             continue;
         }
         std::error_code remove_error;
-        std::filesystem::remove_all(entry->path(), remove_error);
+        if (is_directory) {
+            std::filesystem::remove_all(entry->path(), remove_error);
+        } else {
+            std::filesystem::remove(entry->path(), remove_error);
+        }
     }
 
     // Only succeeds once no live process still owns a folder here.

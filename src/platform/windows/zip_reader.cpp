@@ -127,10 +127,14 @@ namespace {
 
 class FileSource final : public ZipReader::Source {
 public:
-    FileSource(HANDLE handle, std::uint64_t size) : handle_(handle), size_(size) {}
+    FileSource(HANDLE handle, std::uint64_t size, std::wstring delete_path = {})
+        : handle_(handle), size_(size), delete_path_(std::move(delete_path)) {}
     ~FileSource() override {
         if (handle_ != INVALID_HANDLE_VALUE) {
             CloseHandle(handle_);
+        }
+        if (!delete_path_.empty()) {
+            DeleteFileW(core::to_extended_path(delete_path_).c_str());
         }
     }
     FileSource(const FileSource&) = delete;
@@ -166,6 +170,7 @@ public:
 private:
     HANDLE handle_;
     std::uint64_t size_;
+    std::wstring delete_path_;
     mutable std::mutex mutex_;
 };
 
@@ -482,7 +487,8 @@ ZipReader::ZipReader(std::shared_ptr<Source> source, std::vector<ZipReaderEntry>
     : source_(std::move(source)), entries_(std::move(entries)) {}
 
 std::shared_ptr<const ZipReader> ZipReader::open_file(const std::wstring& path,
-                                                      std::wstring& error) {
+                                                      std::wstring& error,
+                                                      bool delete_when_closed) {
     error.clear();
     if (path.empty()) {
         error = core::tr(L"The archive path is empty.");
@@ -504,7 +510,9 @@ std::shared_ptr<const ZipReader> ZipReader::open_file(const std::wstring& path,
 
     std::shared_ptr<FileSource> source;
     try {
-        source = std::make_shared<FileSource>(handle, static_cast<std::uint64_t>(size.QuadPart));
+        source = std::make_shared<FileSource>(
+            handle, static_cast<std::uint64_t>(size.QuadPart),
+            delete_when_closed ? path : std::wstring());
     } catch (const std::bad_alloc&) {
         CloseHandle(handle);
         error = core::tr(L"There is not enough memory");

@@ -265,6 +265,22 @@ UF_TEST(zip_reader_opens_file_on_disk) {
     UF_CHECK(read_entry_bytes(*reader, L"disk.txt") == "on disk");
 }
 
+UF_TEST(zip_reader_deletes_a_temporary_file_when_it_closes) {
+    TempDirectory temp;
+    const std::string bytes = make_zip({ { "temp.txt", "temporary", {}, 0, 0, false } });
+    UF_REQUIRE(temp.write_file(L"temporary.zip", bytes));
+    const std::wstring path = temp.child(L"temporary.zip");
+
+    std::wstring error;
+    {
+        const auto reader = uf::platform::ZipReader::open_file(path, error, true);
+        UF_REQUIRE(reader != nullptr);
+        UF_CHECK(read_entry_bytes(*reader, L"temp.txt") == "temporary");
+        UF_CHECK(std::filesystem::exists(path));
+    }
+    UF_CHECK(!std::filesystem::exists(path));
+}
+
 UF_TEST(zip_reader_rejects_missing_entry) {
     const std::string bytes = make_zip({ { "a.txt", "alpha", {}, 0, 0, false } });
     std::wstring error;

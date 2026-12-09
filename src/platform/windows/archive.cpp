@@ -33,7 +33,6 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr std::size_t kZipExtensionLength = 4;
-constexpr std::uint64_t kMaxNestedArchiveBytes = 512ULL * 1024ULL * 1024ULL;
 
 bool has_zip_extension(std::wstring_view name) {
     if (name.size() <= kZipExtensionLength) {
@@ -155,6 +154,66 @@ struct CaseInsensitiveLess {
     }
 };
 
+std::wstring make_nested_archive_temp_path() {
+    static std::atomic<unsigned long> counter{ 0 };
+    std::error_code code;
+    std::filesystem::path directory = std::filesystem::temp_directory_path(code);
+    if (code) {
+        return {};
+    }
+    directory /= L"Unforgettable";
+    std::filesystem::create_directories(directory, code);
+    if (code) {
+        return {};
+    }
+    directory /= L"nested-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                 std::to_wstring(GetTickCount64()) + L"-" +
+                 std::to_wstring(counter.fetch_add(1)) + L".zip";
+    return directory.wstring();
+}
+
+bool stream_entry_to_file(const ZipReader& parent, const ZipReaderEntry& entry,
+                          const std::wstring& path, std::wstring& error) {
+    HANDLE file = CreateFileW(core::to_extended_path(path).c_str(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_SEQUENTIAL_SCAN,
+                              nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        error = core::tr(L"The temporary file could not be created.");
+        return false;
+    }
+
+    DWORD write_error = ERROR_SUCCESS;
+    const auto write = [&](const std::uint8_t* data, std::size_t size) {
+        std::size_t written = 0;
+        while (written < size) {
+            const DWORD chunk = static_cast<DWORD>(
+                std::min<std::size_t>(size - written, 1024U * 1024U));
+            DWORD count = 0;
+            if (WriteFile(file, data + written, chunk, &count, nullptr) == FALSE ||
+                count == 0) {
+                write_error = GetLastError();
+                if (write_error == ERROR_SUCCESS) {
+                    write_error = ERROR_WRITE_FAULT;
+                }
+                return false;
+            }
+            written += count;
+        }
+        return true;
+    };
+
+    std::wstring read_error;
+    const bool streamed = parent.stream_entry(entry, write, read_error);
+    CloseHandle(file);
+    if (!streamed) {
+        error = write_error != ERROR_SUCCESS ? format_win32_error(write_error)
+                                             : std::move(read_error);
+        DeleteFileW(core::to_extended_path(path).c_str());
+        return false;
+    }
+    return true;
+}
+
 enum class ZipChainMode { Folder, File };
 
 bool open_nested_archive(const ZipReader& parent, const ZipReaderEntry& entry,
@@ -166,17 +225,24 @@ bool open_nested_archive(const ZipReader& parent, const ZipReaderEntry& entry,
         }
         error.clear();
     }
-    if (entry.size > kMaxNestedArchiveBytes) {
-        error = core::tr(L"This archive is too large to open from inside another archive.");
+
+    // Deflated archives are decompressed to a temporary file. This keeps the
+    // memory cost independent of the archive size, and the reader deletes the
+    // file when the last reference to it goes away.
+    const std::wstring temp_path = make_nested_archive_temp_path();
+    if (temp_path.empty()) {
+        error = core::tr(L"The temporary file could not be created.");
         return false;
     }
-    std::vector<std::uint8_t> bytes;
-    if (!parent.read_entry(entry, bytes, static_cast<std::size_t>(kMaxNestedArchiveBytes),
-                           error)) {
+    if (!stream_entry_to_file(parent, entry, temp_path, error)) {
         return false;
     }
-    reader = ZipReader::open_memory(std::move(bytes), error);
-    return reader != nullptr;
+    reader = ZipReader::open_file(temp_path, error, true);
+    if (reader == nullptr) {
+        DeleteFileW(core::to_extended_path(temp_path).c_str());
+        return false;
+    }
+    return true;
 }
 
 /// Walks an archive path segment by segment, opening archives nested inside

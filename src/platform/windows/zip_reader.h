@@ -36,7 +36,8 @@ public:
     class Source;
 
     static std::shared_ptr<const ZipReader> open_file(const std::wstring& path,
-                                                      std::wstring& error);
+                                                      std::wstring& error,
+                                                      bool delete_when_closed = false);
     static std::shared_ptr<const ZipReader> open_memory(std::vector<std::uint8_t> bytes,
                                                         std::wstring& error);
 

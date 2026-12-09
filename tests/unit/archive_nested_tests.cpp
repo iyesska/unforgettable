@@ -35,6 +35,18 @@ void append_u32(std::string& out, std::uint32_t value) {
     out.push_back(static_cast<char>((value >> 24) & 0xFF));
 }
 
+/// Wraps bytes in a single final stored DEFLATE block, producing a valid raw
+/// DEFLATE stream without needing a compressor in the test.
+std::string deflate_stored(const std::string& data) {
+    std::string out;
+    out.push_back(static_cast<char>(0x01));
+    const std::uint16_t length = static_cast<std::uint16_t>(data.size());
+    append_u16(out, length);
+    append_u16(out, static_cast<std::uint16_t>(~length));
+    out += data;
+    return out;
+}
+
 /// Builds a stored-only ZIP archive; the reader doesn't verify CRCs.
 std::string make_zip(const std::vector<TestEntry>& entries) {
     struct CentralRecord {
@@ -174,7 +186,9 @@ struct NestedArchive {
                                                    { "folder/b.txt", "beta" },
                                                    { "folder.zip/", {}, true },
                                                    { "folder.zip/note.txt", "note" },
-                                                   { "inner.zip", inner } });
+                                                   { "inner.zip", inner },
+                                                   { "packed.zip", inner, false, 8,
+                                                     deflate_stored(inner) } });
         temp.write_file(L"outer.zip", outer_bytes);
         outer = temp.child(L"outer.zip");
     }
@@ -188,12 +202,32 @@ UF_TEST(archive_enumerates_zip_root) {
     std::wstring error;
     UF_REQUIRE(enumerate_archive(fixture.outer, entries, error));
     UF_CHECK(entry_names(entries) ==
-             std::vector<std::string>({ "a.txt", "folder", "folder.zip", "inner.zip" }));
+             std::vector<std::string>({ "a.txt", "folder", "folder.zip", "inner.zip",
+                                        "packed.zip" }));
     UF_CHECK(!entries[0].is_directory);
     UF_CHECK(entries[1].is_directory);
     UF_CHECK(entries[2].is_directory);
     UF_CHECK(!entries[3].is_directory);
     UF_CHECK(entries[3].size > 0);
+}
+
+UF_TEST(archive_enumerates_a_deflated_nested_zip) {
+    NestedArchive fixture;
+    std::vector<uf::core::FileEntry> entries;
+    std::wstring error;
+    UF_REQUIRE(enumerate_archive(fixture.outer + L"\\packed.zip", entries, error));
+    UF_CHECK(entry_names(entries) ==
+             std::vector<std::string>({ "deep", "inside.txt", "packed.txt" }));
+    UF_CHECK(entries[0].is_directory);
+    UF_CHECK(!entries[1].is_directory);
+    UF_CHECK(entries[1].size == 14);
+}
+
+UF_TEST(archive_reads_an_entry_from_a_deflated_nested_zip) {
+    NestedArchive fixture;
+    UF_CHECK(read_entry(fixture.outer + L"\\packed.zip\\inside.txt") == "nested content");
+    UF_CHECK(read_entry(fixture.outer + L"\\packed.zip\\packed.txt") ==
+             "deflated content that repeats: abcabcabcabcabcabcabcabc");
 }
 
 UF_TEST(archive_enumerates_nested_zip_root) {
