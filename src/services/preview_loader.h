@@ -49,6 +49,8 @@ struct PreviewResult {
 /// Decodes one file preview at a time on a background STA thread. Images use
 /// WIC, readable files use their first bytes, everything else gets the shell's
 /// own thumbnail or large icon. Only the newest requested generation is kept.
+/// Shell thumbnail extraction is time-bounded, so a provider that never answers
+/// cannot stall later previews.
 class PreviewLoader {
 public:
     PreviewLoader(HWND notify_window, UINT notify_message);

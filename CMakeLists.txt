@@ -83,6 +83,8 @@ add_library(unforgettable_core STATIC
     src/platform/windows/win32_error.h
     src/platform/windows/shell_icon.cpp
     src/platform/windows/shell_icon.h
+    src/platform/windows/shell_image.cpp
+    src/platform/windows/shell_image.h
     src/services/directory_loader.cpp
     src/services/directory_loader.h
     src/services/directory_watcher.cpp

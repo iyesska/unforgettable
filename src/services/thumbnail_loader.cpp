@@ -1,6 +1,7 @@
 #include "services/thumbnail_loader.h"
 
 #include "platform/windows/archive.h"
+#include "platform/windows/shell_image.h"
 
 #include <shlwapi.h>
 #include <shobjidl.h>
@@ -19,6 +20,7 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr std::size_t kMaxArchiveThumbnailBytes = 64 * 1024 * 1024;
+constexpr DWORD kShellImageTimeoutMs = 4000;
 
 core::ThumbnailImage decode_archive_image(const std::wstring& path, std::uint32_t size) {
     core::ThumbnailImage image;
@@ -100,17 +102,10 @@ core::ThumbnailImage build_thumbnail(const std::wstring& path, std::uint32_t siz
     core::ThumbnailImage image;
     image.path = path;
 
-    ComPtr<IShellItemImageFactory> factory;
-    if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr,
-                                           IID_PPV_ARGS(factory.GetAddressOf())))) {
-        return {};
-    }
-
-    HBITMAP bitmap = nullptr;
     const SIZE requested{ static_cast<LONG>(size), static_cast<LONG>(size) };
-    if (FAILED(factory->GetImage(requested, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK,
-                                 &bitmap)) ||
-        bitmap == nullptr) {
+    HBITMAP bitmap = platform::get_shell_bitmap(
+        path, requested, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, kShellImageTimeoutMs);
+    if (bitmap == nullptr) {
         return {};
     }
 

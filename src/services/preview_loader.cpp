@@ -3,6 +3,7 @@
 #include "core/text/localization.h"
 
 #include "platform/windows/archive.h"
+#include "platform/windows/shell_image.h"
 
 #include <windows.h>
 
@@ -30,6 +31,7 @@ constexpr std::uint32_t kMaxImageDimension = 1280;
 constexpr std::size_t kMaxTextRead = 64 * 1024;
 constexpr std::size_t kMaxArchiveTextRead = 1024 * 1024;
 constexpr std::size_t kMaxArchiveImageBytes = 128 * 1024 * 1024;
+constexpr DWORD kShellImageTimeoutMs = 4000;
 
 constexpr std::array<std::wstring_view, 16> kImageExtensions{
     L"png", L"jpg", L"jpeg", L"jpe", L"jfif", L"bmp", L"gif", L"tif",
@@ -262,14 +264,11 @@ bool decode_image_stream(IStream* stream, PreviewResult& result) {
     return decode_frame(factory.Get(), decoder.Get(), result);
 }
 
-bool load_shell_image(const std::wstring& path, PreviewResult& result) {
-    ComPtr<IShellItemImageFactory> factory;
-    if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&factory)))) {
-        return false;
-    }
-    HBITMAP bitmap = nullptr;
+bool load_shell_image(const std::wstring& path, PreviewResult& result, bool& timed_out) {
     const SIZE size{ 512, 512 };
-    if (FAILED(factory->GetImage(size, SIIGBF_BIGGERSIZEOK, &bitmap)) || bitmap == nullptr) {
+    HBITMAP bitmap = platform::get_shell_bitmap(path, size, SIIGBF_BIGGERSIZEOK,
+                                                kShellImageTimeoutMs, &timed_out);
+    if (bitmap == nullptr) {
         return false;
     }
 
@@ -373,13 +372,16 @@ PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t 
         result.detail = core::tr(L"This image could not be decoded.");
     }
 
-    if (load_shell_image(path, result)) {
+    bool shell_timed_out = false;
+    if (load_shell_image(path, result, shell_timed_out)) {
         result.kind = PreviewKind::Thumbnail;
         result.detail.clear();
         return result;
     }
     result.kind = PreviewKind::Unavailable;
-    if (result.detail.empty()) {
+    if (shell_timed_out) {
+        result.detail = core::tr(L"This preview took too long to load.");
+    } else if (result.detail.empty()) {
         result.detail = core::tr(L"No preview available.");
     }
     return result;

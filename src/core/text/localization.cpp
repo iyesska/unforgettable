@@ -119,6 +119,7 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     // Quick Look.
     { L"Loading preview…", L"Cargando vista previa…" },
     { L"No preview available.", L"No hay vista previa disponible." },
+    { L"This preview took too long to load.", L"Esta vista previa tardó demasiado en cargarse." },
     { L"This preview could not be shown.", L"No se pudo mostrar la vista previa." },
     { L"Space / Esc to close", L"Espacio / Esc para cerrar" },
 
