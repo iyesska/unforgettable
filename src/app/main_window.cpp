@@ -3574,7 +3574,7 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
             }
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
             items.push_back({ kCommandContextRename, core::tr(L"Rename"), L"F2", Icon::Pencil,
-                              false, true, false, false, false });
+                              false, !searching, false, false, false });
             items.push_back({ kCommandContextDelete, core::tr(L"Delete from archive"), L"Del",
                               Icon::None, false, true, false, false, true });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
@@ -3674,8 +3674,11 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     std::vector<MenuItem> items;
 
     if (platform::locate_archive(context_base_path_).valid()) {
-        items.push_back({ kCommandBackgroundPaste, core::tr(L"Paste"), L"Ctrl+V", Icon::None, false,
-                          IsClipboardFormatAvailable(CF_HDROP) != FALSE, false, false, false });
+        if (!search_active_for(pane)) {
+            items.push_back({ kCommandBackgroundPaste, core::tr(L"Paste"), L"Ctrl+V", Icon::None,
+                              false, IsClipboardFormatAvailable(CF_HDROP) != FALSE, false, false,
+                              false });
+        }
         items.push_back({ kCommandBackgroundExtractAll, core::tr(L"Extract all"), L"", Icon::Folder, false,
                           true, false, false, false });
         items.push_back({ kCommandBackgroundExtractAllTo, core::tr(L"Extract all to…"), L"",
