@@ -93,6 +93,7 @@ private:
     static constexpr UINT kPreviewReadyMessage = WM_APP + 4;
     static constexpr UINT kThumbnailMessage = WM_APP + 5;
     static constexpr UINT kNetworkMessage = WM_APP + 6;
+    static constexpr UINT kCompletionMessage = WM_APP + 8;
     static constexpr UINT kAccessibilityMessage = platform::kAccessibilityMessage;
 
     LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
@@ -170,6 +171,10 @@ private:
     [[nodiscard]] std::wstring tab_title(const std::wstring& path) const;
 
     void on_directory_result();
+    /// Asks the completion worker for the folders that continue the address
+    /// editor's current text; every keystroke supersedes the previous request.
+    void request_path_completion();
+    void on_completion_result();
     void copy_selected_paths(Pane pane);
     void copy_selection(Pane pane, bool move);
     void paste_clipboard(Pane pane);
@@ -329,6 +334,9 @@ private:
     core::NavigationHistory secondary_history_;
     std::unique_ptr<services::DirectoryLoader> secondary_loader_;
     std::unique_ptr<services::DirectoryWatcher> secondary_watcher_;
+    std::unique_ptr<services::DirectoryLoader> completion_loader_;
+    std::uint64_t completion_token_ = 0;
+    std::wstring completion_text_;
     std::uint64_t secondary_token_ = 0;
     bool secondary_loading_ = false;
     bool secondary_preserve_selection_on_result_ = false;

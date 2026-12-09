@@ -99,3 +99,45 @@ UF_TEST(breadcrumbs_for_unc_path) {
     UF_REQUIRE(segments.size() >= 2);
     UF_CHECK(segments.back().label == L"folder");
 }
+
+UF_TEST(completion_query_splits_the_leaf_prefix) {
+    const auto nested = completion_query(L"C:\\Users\\Public\\Doc");
+    UF_CHECK(nested.directory == L"C:\\Users\\Public");
+    UF_CHECK(nested.prefix == L"Doc");
+
+    const auto relative = completion_query(L"Doc", L"C:\\Users\\Public");
+    UF_CHECK(relative.directory == L"C:\\Users\\Public");
+    UF_CHECK(relative.prefix == L"Doc");
+}
+
+UF_TEST(completion_query_offers_children_after_a_separator) {
+    const auto with_separator = completion_query(L"C:\\Users\\Public\\");
+    UF_CHECK(with_separator.directory == L"C:\\Users\\Public");
+    UF_CHECK(with_separator.prefix.empty());
+
+    const auto forward = completion_query(L"C:/Users/Public/");
+    UF_CHECK(forward.directory == L"C:\\Users\\Public");
+    UF_CHECK(forward.prefix.empty());
+
+    const auto drive = completion_query(L"C:\\");
+    UF_CHECK(drive.directory == L"C:\\");
+    UF_CHECK(drive.prefix.empty());
+}
+
+UF_TEST(completion_query_accepts_quotes_and_environment_variables) {
+    SetEnvironmentVariableW(L"UNFORGETTABLE_COMPLETION_DIR", L"C:\\Windows");
+    const auto quoted = completion_query(L"\"C:\\Windows\\Sys\"");
+    UF_CHECK(quoted.directory == L"C:\\Windows");
+    UF_CHECK(quoted.prefix == L"Sys");
+
+    const auto expanded = completion_query(L"%UNFORGETTABLE_COMPLETION_DIR%\\Sys");
+    UF_CHECK(expanded.directory == L"C:\\Windows");
+    UF_CHECK(expanded.prefix == L"Sys");
+    SetEnvironmentVariableW(L"UNFORGETTABLE_COMPLETION_DIR", nullptr);
+}
+
+UF_TEST(completion_query_rejects_empty_input) {
+    const auto empty = completion_query(L"");
+    UF_CHECK(empty.directory.empty());
+    UF_CHECK(empty.prefix.empty());
+}

@@ -137,6 +137,34 @@ std::wstring normalize_path(std::wstring_view input, std::wstring_view base) {
     return resolved;
 }
 
+PathCompletionQuery completion_query(std::wstring_view input, std::wstring_view base) {
+    std::wstring raw = trim_copy(input);
+    if (raw.size() >= 2) {
+        const wchar_t first = raw.front();
+        const wchar_t last = raw.back();
+        if ((first == L'"' && last == L'"') || (first == L'\'' && last == L'\'')) {
+            raw = trim_copy(std::wstring_view(raw).substr(1, raw.size() - 2));
+        }
+    }
+    if (raw.empty()) {
+        return {};
+    }
+    const bool wants_children = raw.back() == L'\\' || raw.back() == L'/';
+    const std::wstring normalized = normalize_path(raw, base);
+    if (normalized.empty()) {
+        return {};
+    }
+    if (wants_children || is_root_path(normalized)) {
+        return { normalized, {} };
+    }
+    std::wstring directory = parent_path(normalized);
+    std::wstring prefix = file_name(normalized);
+    if (directory.empty() || prefix.empty()) {
+        return {};
+    }
+    return { std::move(directory), std::move(prefix) };
+}
+
 std::wstring to_extended_path(const std::wstring& canonical_path) {
     if (canonical_path.starts_with(L"\\\\?\\")) {
         return canonical_path;

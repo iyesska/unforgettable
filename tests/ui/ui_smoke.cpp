@@ -1085,6 +1085,77 @@ int main(int argc, char** argv) {
         kActionTimeoutMs, process);
     check(root_restored, "the fixture root is listed again after scrolling");
 
+    // Typing a partial path in the address editor asks the background worker
+    // for matching child folders and publishes them as invokable UIA items.
+    {
+        ComPtr<IUIAutomationElement> path_element =
+            find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+        check(path_element != nullptr, "the address field is available for completion");
+        if (path_element != nullptr) {
+            const HWND app_window = reinterpret_cast<HWND>(native_window);
+            check(SUCCEEDED(path_element->SetFocus()),
+                  "the address field accepts a focus request for typing");
+
+            const std::wstring prefix = folder + L"\\Fo";
+            for (const wchar_t character : prefix) {
+                PostMessageW(app_window, WM_CHAR, static_cast<WPARAM>(character), 0);
+            }
+            ComPtr<IUIAutomationElement> suggestion;
+            const bool suggested = wait_for_app(
+                [&] {
+                    suggestion = find_by_id(automation.Get(), window.Get(),
+                                            L"toolbar.suggestion.0");
+                    return suggestion != nullptr &&
+                           same_text(read_string(suggestion.Get(), UIA_NamePropertyId),
+                                     L"Folder");
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] typing a path prefix offers a matching folder\n",
+                        suggested ? "PASS" : "FAIL");
+            check(suggested, "the address editor publishes path suggestions");
+            if (suggested) {
+                check(invoke(suggestion.Get()),
+                      "a path suggestion accepts an invoke request");
+                const bool suggestion_opened = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_by_id(automation.Get(), window.Get(),
+                                       L"pane.primary.list");
+                        return current != nullptr &&
+                               same_text(read_string(current.Get(), UIA_NamePropertyId),
+                                         folder + L"\\Folder");
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] invoking a path suggestion opens that folder\n",
+                            suggestion_opened ? "PASS" : "FAIL");
+                check(suggestion_opened, "the suggested folder becomes the current folder");
+                const bool cleared = wait_for_app(
+                    [&] {
+                        return find_by_id(automation.Get(), window.Get(),
+                                          L"toolbar.suggestion.0") == nullptr;
+                    },
+                    kActionTimeoutMs, process);
+                check(cleared, "the suggestion list closes after navigating");
+            } else {
+                PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+            }
+        }
+    }
+
+    address = find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+    check(set_value(address.Get(), folder),
+          "the address field returns to the fixture root after completion");
+    check(wait_for_app(
+              [&] {
+                  ComPtr<IUIAutomationElement> current =
+                      find_by_id(automation.Get(), window.Get(), L"pane.primary.list");
+                  return current != nullptr &&
+                         same_text(read_string(current.Get(), UIA_NamePropertyId), folder);
+              },
+              kActionTimeoutMs, process),
+          "the fixture root is listed again after the completion test");
+
     ComPtr<IUIAutomationElement> new_tab =
         find_by_id(automation.Get(), window.Get(), L"tab.new");
     check(invoke(new_tab.Get()), "the new tab button accepts an invoke request");

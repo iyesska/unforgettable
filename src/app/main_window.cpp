@@ -3,6 +3,7 @@
 #include "app/app_resources.h"
 #include "core/filesystem/batch_rename.h"
 #include "core/filesystem/drop_rules.h"
+#include "core/filesystem/filter.h"
 #include "core/filesystem/format_utils.h"
 #include "core/filesystem/path_utils.h"
 #include "platform/windows/archive.h"
@@ -295,6 +296,9 @@ MainWindow::~MainWindow() {
     if (preview_loader_) {
         preview_loader_->Stop();
     }
+    if (completion_loader_) {
+        completion_loader_->Stop();
+    }
     if (window_ != nullptr && IsWindow(window_) != FALSE) {
         DestroyWindow(window_);
     }
@@ -452,6 +456,8 @@ bool MainWindow::initialize(std::wstring& error) {
     preview_loader_ = std::make_unique<services::PreviewLoader>(window_, kPreviewReadyMessage);
     thumbnail_loader_ = std::make_unique<services::ThumbnailLoader>(window_, kThumbnailMessage);
     network_discovery_ = std::make_unique<services::NetworkDiscovery>(window_, kNetworkMessage);
+    completion_loader_ =
+        std::make_unique<services::DirectoryLoader>(window_, kCompletionMessage);
     active_tab_ = 0;
     const std::size_t restored_active =
         std::min(static_cast<std::size_t>(std::max(0, settings_.active_tab)),
@@ -508,6 +514,7 @@ void MainWindow::initialize_callbacks() {
     toolbar_callbacks.filter_changed = [this](const std::wstring& filter) {
         apply_filter(focused_pane(), filter);
     };
+    toolbar_callbacks.path_edited = [this](const std::wstring&) { request_path_completion(); };
     toolbar_.SetCallbacks(std::move(toolbar_callbacks));
 
     ui::Sidebar::Callbacks sidebar_callbacks;
@@ -863,6 +870,19 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         path.focusable = true;
         path.focused = window_focused && focus_ == FocusArea::Path && toolbar_.IsEditing();
         toolbar.children.push_back(std::move(path));
+
+        const std::vector<ui::Toolbar::AccessibilitySuggestion> suggestions =
+            toolbar_.accessibility_suggestions();
+        for (std::size_t index = 0; index < suggestions.size(); ++index) {
+            AccessibilityNode suggestion = accessibility_item(
+                L"toolbar.suggestion." + std::to_wstring(index), suggestions[index].name,
+                UIA_ListItemControlTypeId, accessibility_bounds(suggestions[index].rect));
+            suggestion.value = suggestions[index].path;
+            suggestion.help = suggestions[index].path;
+            suggestion.invokable = true;
+            suggestion.focusable = false;
+            toolbar.children.push_back(std::move(suggestion));
+        }
 
         if (!toolbar_.overflow_crumbs().empty()) {
             AccessibilityNode crumbs =
@@ -1228,6 +1248,21 @@ void MainWindow::accessibility_action(const std::wstring& id,
             activate_tab(index, true);
             focus_ = FocusArea::Tabs;
             notify_accessibility_focus();
+            invalidate_all();
+        }
+        return;
+    }
+    if (id.starts_with(L"toolbar.suggestion.")) {
+        std::size_t index = 0;
+        std::size_t consumed = 0;
+        constexpr std::size_t prefix_length = 19; // strlen("toolbar.suggestion.")
+        if (!parse_number(std::wstring_view(id).substr(prefix_length), index, consumed) ||
+            consumed != id.size() - prefix_length) {
+            return;
+        }
+        if (action == platform::AccessibilityAction::Invoke ||
+            action == platform::AccessibilityAction::Select) {
+            toolbar_.ActivatePathSuggestion(index);
             invalidate_all();
         }
         return;
@@ -1982,6 +2017,7 @@ void MainWindow::paint() {
     }
     status_bar_.Paint(renderer_, theme_, build_status_info());
     quick_look_.Paint(renderer_, theme_);
+    toolbar_.PaintPathSuggestions(renderer_, theme_);
     popup_.Paint(renderer_, theme_);
     paint_tooltip();
 
@@ -2369,6 +2405,77 @@ services::DirectoryLoader* MainWindow::active_loader() {
         tab.loader = std::make_unique<services::DirectoryLoader>(window_, kDirectoryMessage);
     }
     return tab.loader.get();
+}
+
+void MainWindow::request_path_completion() {
+    if (!initialized_ || !completion_loader_ || !toolbar_.IsEditing() ||
+        toolbar_.IsFiltering()) {
+        return;
+    }
+    const std::wstring text = toolbar_.path_text();
+    if (text == completion_text_) {
+        return;
+    }
+    completion_text_ = text;
+    const core::PathCompletionQuery query =
+        core::completion_query(text, path_for(focused_pane()));
+    if (query.directory.empty()) {
+        completion_token_ = 0;
+        toolbar_.ClearPathSuggestions();
+        return;
+    }
+    // Suggestions follow the name order regardless of the list's current sort,
+    // so typing is predictable.
+    completion_token_ = completion_loader_->Load(
+        query.directory,
+        core::EnumerationOptions{ settings_.show_hidden, settings_.show_system },
+        core::SortSpec{ core::SortKey::Name, true, false });
+}
+
+void MainWindow::on_completion_result() {
+    if (!completion_loader_) {
+        return;
+    }
+    services::DirectoryLoader::Outcome outcome;
+    if (!completion_loader_->TryTake(outcome)) {
+        return;
+    }
+    if (outcome.kind != services::DirectoryLoader::Outcome::Kind::Load ||
+        outcome.token != completion_token_ || !toolbar_.IsEditing() ||
+        toolbar_.IsFiltering()) {
+        return;
+    }
+    const std::wstring text = toolbar_.path_text();
+    if (text != completion_text_) {
+        return;
+    }
+
+    std::vector<ui::Toolbar::PathSuggestion> suggestions;
+    const core::PathCompletionQuery query =
+        core::completion_query(text, path_for(focused_pane()));
+    if (outcome.listing != nullptr && !query.directory.empty() &&
+        core::paths_equal(outcome.listing->path, query.directory)) {
+        for (std::uint32_t entry_index : outcome.listing->order) {
+            if (entry_index >= outcome.listing->entries->size()) {
+                continue;
+            }
+            const core::FileEntry& entry = (*outcome.listing->entries)[entry_index];
+            if (!entry.is_directory || !core::matches_prefix(entry.name, query.prefix)) {
+                continue;
+            }
+            suggestions.push_back(
+                { entry.name, core::join_path(outcome.listing->path, entry.name) });
+            if (suggestions.size() >= 8) {
+                break;
+            }
+        }
+    }
+    const bool was_visible = toolbar_.showing_path_suggestions();
+    toolbar_.SetPathSuggestions(text, std::move(suggestions));
+    if (was_visible || toolbar_.showing_path_suggestions()) {
+        notify_accessibility_structure(L"toolbar");
+        invalidate_all();
+    }
 }
 
 void MainWindow::on_directory_result() {
@@ -5519,6 +5626,15 @@ void MainWindow::handle_mouse_move(float x, float y) {
         return;
     }
 
+    if (toolbar_.showing_path_suggestions()) {
+        if (toolbar_.OnSuggestionMouseMove(x, y)) {
+            invalidate_all();
+        }
+        if (ui::contains(toolbar_.suggestions_rect(), x, y)) {
+            return;
+        }
+    }
+
     bool changed = title_bar_.OnMouseMove(x, y);
     changed = tab_strip_.OnMouseMove(x, y) || changed;
     changed = toolbar_.OnMouseMove(x, y) || changed;
@@ -5704,6 +5820,13 @@ void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
         close_quick_look();
     }
 
+    if (toolbar_.showing_path_suggestions() &&
+        ui::contains(toolbar_.suggestions_rect(), D2D1::Point2F(x, y))) {
+        toolbar_.OnSuggestionMouseDown(x, y);
+        invalidate_all();
+        return;
+    }
+
     if (toolbar_.IsEditing() &&
         !ui::contains(toolbar_.editor_rect(), D2D1::Point2F(x, y))) {
         toolbar_.DismissActiveEditing();
@@ -5777,6 +5900,10 @@ void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
 void MainWindow::handle_mouse_up(float x, float y) {
     if (quick_look_click_) {
         quick_look_click_ = false;
+        invalidate_all();
+        return;
+    }
+    if (toolbar_.OnSuggestionMouseUp(x, y)) {
         invalidate_all();
         return;
     }
@@ -6278,9 +6405,15 @@ void MainWindow::handle_editing_changed(bool editing) {
     sidebar_.SetKeyboardFocus(false);
     caret_visible_ = true;
     toolbar_.SetCaretVisible(true);
+    if (!editing) {
+        // A late completion result must never reopen a closed editor.
+        completion_text_.clear();
+        completion_token_ = 0;
+    }
     // Entering or leaving an editor changes which toolbar children exist (the
     // filter box and the collapsed-path button), so refresh and republish.
     update_toolbar();
+    notify_accessibility_structure(L"toolbar");
     notify_accessibility_focus();
     invalidate_all();
 }
@@ -6883,6 +7016,12 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             return 0;
         }
         const D2D1_POINT_2F point = screen_to_dip(lparam);
+        if (toolbar_.showing_path_suggestions() &&
+            ui::contains(toolbar_.suggestions_rect(), point.x, point.y)) {
+            // The suggestion card is capped at eight rows, so a wheel over it
+            // must not scroll the list that it covers.
+            return 0;
+        }
         handle_mouse_wheel(point.x, point.y, delta);
         return 0;
     }
@@ -7011,6 +7150,10 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         }
         return 0;
     }
+
+    case kCompletionMessage:
+        on_completion_result();
+        return 0;
 
     case kNetworkMessage: {
         if (drain_network_results()) {

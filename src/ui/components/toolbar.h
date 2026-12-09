@@ -37,6 +37,9 @@ public:
         std::function<void()> toggle_split;
         std::function<void(bool)> editing_changed;
         std::function<void(const std::wstring&)> filter_changed;
+        /// Fired after the address buffer changes, so the window can ask for
+        /// completions without enumerating on the UI thread.
+        std::function<void(const std::wstring&)> path_edited;
     };
 
     struct PathSegment {
@@ -78,6 +81,35 @@ public:
     [[nodiscard]] bool WantsTextCursor(float x, float y) const;
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
     [[nodiscard]] D2D1_RECT_F editor_rect() const noexcept;
+
+    struct PathSuggestion {
+        std::wstring name;
+        std::wstring path;
+    };
+
+    /// Address-bar completions are requested and delivered asynchronously by
+    /// the window. Results for a query the user has already changed are ignored.
+    void SetPathSuggestions(std::wstring query, std::vector<PathSuggestion> suggestions);
+    void ClearPathSuggestions();
+    [[nodiscard]] bool showing_path_suggestions() const noexcept;
+    [[nodiscard]] D2D1_RECT_F suggestions_rect() const noexcept;
+    /// Activates one visible suggestion exactly like a click.
+    bool ActivatePathSuggestion(std::size_t index);
+
+    /// Painted after the file lists, because the list extends below the
+    /// toolbar strip.
+    void PaintPathSuggestions(Renderer& renderer, const Theme& theme);
+    bool OnSuggestionMouseMove(float x, float y);
+    bool OnSuggestionMouseDown(float x, float y);
+    bool OnSuggestionMouseUp(float x, float y);
+
+    struct AccessibilitySuggestion {
+        std::wstring name;
+        std::wstring path;
+        D2D1_RECT_F rect{};
+    };
+
+    [[nodiscard]] std::vector<AccessibilitySuggestion> accessibility_suggestions() const;
 
     struct AccessibilityButton {
         std::wstring id;
@@ -140,6 +172,11 @@ private:
     void EnsureCaretVisible(Renderer& renderer);
     [[nodiscard]] std::wstring SelectedText() const;
     [[nodiscard]] float MeasurePrefix(const Renderer& renderer, std::size_t length) const;
+    void LayoutSuggestions();
+    [[nodiscard]] int SuggestionAt(float x, float y) const;
+    void MoveSuggestionSelection(int direction);
+    void AcceptSuggestion(std::size_t index);
+    void CompleteSuggestion(std::size_t index);
 
     Renderer* renderer_ = nullptr;
     D2D1_RECT_F bounds_{};
@@ -158,6 +195,14 @@ private:
     std::vector<Crumb> crumbs_;
     std::vector<PathSegment> overflow_crumbs_;
     D2D1_RECT_F overflow_rect_{};
+
+    std::wstring suggestion_query_;
+    std::vector<PathSuggestion> suggestions_;
+    std::vector<D2D1_RECT_F> suggestion_rects_;
+    D2D1_RECT_F suggestions_rect_{};
+    int suggestion_hovered_ = -1;
+    int suggestion_pressed_ = -1;
+    int suggestion_selected_ = -1;
 
     Target hovered_{};
     Target pressed_{};

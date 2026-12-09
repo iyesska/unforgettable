@@ -16,6 +16,9 @@ constexpr float kButtonGap = 4.0f;
 constexpr float kSidePadding = 16.0f;
 constexpr float kPathFontSize = 12.5f;
 constexpr DWRITE_FONT_WEIGHT kPathFontWeight = DWRITE_FONT_WEIGHT_MEDIUM;
+constexpr float kSuggestionRowHeight = 30.0f;
+constexpr float kSuggestionPadding = 6.0f;
+constexpr std::size_t kMaxSuggestions = 8;
 
 D2D1_RECT_F nav_rect(float left, float top) {
     return D2D1::RectF(left, top, left + kButtonSize, top + kButtonSize);
@@ -70,6 +73,7 @@ void Toolbar::RebuildLayout(Renderer& renderer) {
                            : (editing_ ? pill_rect_.right - 12.0f : pencil_rect_.left - 6.0f);
     text_rect_ = D2D1::RectF(text_left, pill_rect_.top, std::max(text_left, text_right),
                              pill_rect_.bottom);
+    LayoutSuggestions();
 
     crumbs_.clear();
     overflow_crumbs_.clear();
@@ -536,6 +540,7 @@ bool Toolbar::OnMouseUp(float x, float y) {
 
 void Toolbar::OnMouseLeave() {
     hovered_ = {};
+    suggestion_hovered_ = -1;
 }
 
 void Toolbar::SetCaretVisible(bool visible) {
@@ -553,6 +558,7 @@ void Toolbar::CancelEditing() {
     if (!editing_) {
         return;
     }
+    ClearPathSuggestions();
     editing_ = false;
     edit_buffer_.clear();
     caret_ = 0;
@@ -600,6 +606,7 @@ void Toolbar::CommitFilterEditing() {
     if (!filtering_) {
         return;
     }
+    ClearPathSuggestions();
     filtering_ = false;
     edit_buffer_.clear();
     caret_ = 0;
@@ -612,6 +619,7 @@ void Toolbar::ClearFilter() {
     const bool was_filtering = filtering_;
     const bool had_filter = !state_.filter.empty();
     const bool exit_scope = state_.search_scope;
+    ClearPathSuggestions();
     filtering_ = false;
     edit_buffer_.clear();
     caret_ = 0;
@@ -667,6 +675,33 @@ bool Toolbar::OnKeyDown(UINT virtual_key, bool ctrl, bool shift, bool alt) {
         return false;
     }
     caret_visible_ = true;
+
+    if (!filtering_ && showing_path_suggestions()) {
+        switch (virtual_key) {
+        case VK_DOWN:
+            MoveSuggestionSelection(1);
+            return true;
+        case VK_UP:
+            MoveSuggestionSelection(-1);
+            return true;
+        case VK_RETURN:
+            if (suggestion_selected_ >= 0) {
+                AcceptSuggestion(static_cast<std::size_t>(suggestion_selected_));
+                return true;
+            }
+            break;
+        case VK_TAB:
+            CompleteSuggestion(suggestion_selected_ >= 0
+                                   ? static_cast<std::size_t>(suggestion_selected_)
+                                   : 0);
+            return true;
+        case VK_ESCAPE:
+            ClearPathSuggestions();
+            return true;
+        default:
+            break;
+        }
+    }
 
     if (ctrl && virtual_key == 'F' && editing_) {
         BeginFilter();
@@ -836,6 +871,248 @@ D2D1_RECT_F Toolbar::overflow_rect() const noexcept {
     return overflow_rect_;
 }
 
+bool Toolbar::showing_path_suggestions() const noexcept {
+    return editing_ && !filtering_ && !suggestions_.empty() &&
+           suggestion_query_ == edit_buffer_;
+}
+
+D2D1_RECT_F Toolbar::suggestions_rect() const noexcept {
+    return suggestions_rect_;
+}
+
+void Toolbar::SetPathSuggestions(std::wstring query,
+                                 std::vector<PathSuggestion> suggestions) {
+    if (!editing_ || filtering_ || query != edit_buffer_) {
+        return;
+    }
+    if (suggestions.size() > kMaxSuggestions) {
+        suggestions.resize(kMaxSuggestions);
+    }
+    if (query == suggestion_query_ && suggestions.size() == suggestions_.size()) {
+        bool identical = true;
+        for (std::size_t index = 0; index < suggestions.size(); ++index) {
+            if (suggestions[index].path != suggestions_[index].path) {
+                identical = false;
+                break;
+            }
+        }
+        if (identical) {
+            return;
+        }
+    }
+    suggestion_query_ = std::move(query);
+    suggestions_ = std::move(suggestions);
+    suggestion_hovered_ = -1;
+    suggestion_pressed_ = -1;
+    suggestion_selected_ = -1;
+    LayoutSuggestions();
+}
+
+void Toolbar::ClearPathSuggestions() {
+    if (suggestions_.empty() && suggestion_query_.empty()) {
+        return;
+    }
+    suggestion_query_.clear();
+    suggestions_.clear();
+    suggestion_rects_.clear();
+    suggestions_rect_ = {};
+    suggestion_hovered_ = -1;
+    suggestion_pressed_ = -1;
+    suggestion_selected_ = -1;
+}
+
+void Toolbar::LayoutSuggestions() {
+    suggestions_rect_ = {};
+    suggestion_rects_.clear();
+    if (suggestions_.empty()) {
+        return;
+    }
+    const float available = std::max(160.0f, bounds_.right - bounds_.left - 16.0f);
+    float width = std::max(280.0f, pill_rect_.right - pill_rect_.left);
+    width = std::min(width, available);
+    float left = pill_rect_.left;
+    if (left + width > bounds_.right - 8.0f) {
+        left = std::max(bounds_.left + 8.0f, bounds_.right - 8.0f - width);
+    }
+    const float height =
+        kSuggestionPadding * 2.0f + kSuggestionRowHeight * static_cast<float>(suggestions_.size());
+    suggestions_rect_ =
+        D2D1::RectF(left, pill_rect_.bottom + 6.0f, left + width,
+                    pill_rect_.bottom + 6.0f + height);
+    for (std::size_t index = 0; index < suggestions_.size(); ++index) {
+        const float top = suggestions_rect_.top + kSuggestionPadding +
+                          kSuggestionRowHeight * static_cast<float>(index);
+        suggestion_rects_.push_back(D2D1::RectF(
+            suggestions_rect_.left + 6.0f, top, suggestions_rect_.right - 6.0f,
+            top + kSuggestionRowHeight));
+    }
+}
+
+std::vector<Toolbar::AccessibilitySuggestion> Toolbar::accessibility_suggestions() const {
+    std::vector<AccessibilitySuggestion> result;
+    if (!showing_path_suggestions()) {
+        return result;
+    }
+    for (std::size_t index = 0; index < suggestions_.size(); ++index) {
+        AccessibilitySuggestion entry;
+        entry.name = suggestions_[index].name;
+        entry.path = suggestions_[index].path;
+        if (index < suggestion_rects_.size()) {
+            entry.rect = suggestion_rects_[index];
+        }
+        result.push_back(std::move(entry));
+    }
+    return result;
+}
+
+bool Toolbar::ActivatePathSuggestion(std::size_t index) {
+    if (!showing_path_suggestions() || index >= suggestions_.size()) {
+        return false;
+    }
+    AcceptSuggestion(index);
+    return true;
+}
+
+int Toolbar::SuggestionAt(float x, float y) const {
+    if (!showing_path_suggestions()) {
+        return -1;
+    }
+    for (std::size_t index = 0; index < suggestion_rects_.size(); ++index) {
+        if (contains(suggestion_rects_[index], x, y)) {
+            return static_cast<int>(index);
+        }
+    }
+    return -1;
+}
+
+void Toolbar::MoveSuggestionSelection(int direction) {
+    if (suggestions_.empty()) {
+        return;
+    }
+    int next = suggestion_selected_ + direction;
+    next = std::clamp(next, -1, static_cast<int>(suggestions_.size()) - 1);
+    suggestion_selected_ = next;
+    suggestion_hovered_ = -1;
+}
+
+void Toolbar::AcceptSuggestion(std::size_t index) {
+    if (index >= suggestions_.size()) {
+        return;
+    }
+    edit_buffer_ = suggestions_[index].path;
+    caret_ = edit_buffer_.size();
+    anchor_ = caret_;
+    CommitEditing();
+}
+
+void Toolbar::CompleteSuggestion(std::size_t index) {
+    if (index >= suggestions_.size()) {
+        return;
+    }
+    edit_buffer_ = suggestions_[index].path;
+    if (!edit_buffer_.empty() && edit_buffer_.back() != L'\\') {
+        edit_buffer_.push_back(L'\\');
+    }
+    caret_ = edit_buffer_.size();
+    anchor_ = caret_;
+    ClearPathSuggestions();
+    if (callbacks_.path_edited) {
+        callbacks_.path_edited(edit_buffer_);
+    }
+}
+
+bool Toolbar::OnSuggestionMouseMove(float x, float y) {
+    if (!showing_path_suggestions()) {
+        return false;
+    }
+    const int hit = SuggestionAt(x, y);
+    if (hit == suggestion_hovered_) {
+        return false;
+    }
+    suggestion_hovered_ = hit;
+    return true;
+}
+
+bool Toolbar::OnSuggestionMouseDown(float x, float y) {
+    if (!showing_path_suggestions()) {
+        return false;
+    }
+    const int hit = SuggestionAt(x, y);
+    if (hit < 0) {
+        return false;
+    }
+    suggestion_pressed_ = hit;
+    suggestion_hovered_ = hit;
+    return true;
+}
+
+bool Toolbar::OnSuggestionMouseUp(float x, float y) {
+    if (suggestion_pressed_ < 0) {
+        return false;
+    }
+    const int pressed = suggestion_pressed_;
+    suggestion_pressed_ = -1;
+    if (showing_path_suggestions() && SuggestionAt(x, y) == pressed &&
+        pressed < static_cast<int>(suggestions_.size())) {
+        AcceptSuggestion(static_cast<std::size_t>(pressed));
+    }
+    return true;
+}
+
+void Toolbar::PaintPathSuggestions(Renderer& renderer, const Theme& theme) {
+    if (!showing_path_suggestions()) {
+        return;
+    }
+    ID2D1HwndRenderTarget* target = renderer.target();
+    if (target == nullptr) {
+        return;
+    }
+
+    for (int layer = 4; layer >= 1; --layer) {
+        const float spread = static_cast<float>(layer) * 1.6f + 2.0f;
+        D2D1_COLOR_F shadow = theme.shadow;
+        shadow.a *= 0.05f + 0.012f * static_cast<float>(4 - layer);
+        if (ID2D1SolidColorBrush* brush = renderer.brush(shadow)) {
+            target->FillRoundedRectangle(
+                D2D1::RoundedRect(
+                    D2D1::RectF(suggestions_rect_.left - spread, suggestions_rect_.top - spread,
+                                suggestions_rect_.right + spread,
+                                suggestions_rect_.bottom + spread),
+                    10.0f + spread * 0.35f, 10.0f + spread * 0.35f),
+                brush);
+        }
+    }
+    if (ID2D1SolidColorBrush* fill = renderer.brush(theme.raised)) {
+        target->FillRoundedRectangle(D2D1::RoundedRect(suggestions_rect_, 9.0f, 9.0f), fill);
+    }
+    if (ID2D1SolidColorBrush* border = renderer.brush(theme.border_strong)) {
+        target->DrawRoundedRectangle(D2D1::RoundedRect(suggestions_rect_, 9.0f, 9.0f), border,
+                                     1.0f);
+    }
+
+    renderer.push_clip(suggestions_rect_);
+    for (std::size_t index = 0; index < suggestions_.size(); ++index) {
+        const D2D1_RECT_F rect = suggestion_rects_[index];
+        const bool selected = suggestion_selected_ == static_cast<int>(index);
+        const bool hovered = suggestion_hovered_ == static_cast<int>(index);
+        if (selected || hovered) {
+            if (ID2D1SolidColorBrush* brush =
+                    renderer.brush(selected ? theme.accent_soft : theme.hover)) {
+                target->FillRoundedRectangle(D2D1::RoundedRect(rect, 6.0f, 6.0f), brush);
+            }
+        }
+        draw_icon(renderer, Icon::Folder,
+                  D2D1::RectF(rect.left + 8.0f, rect.top + 7.0f, rect.left + 24.0f,
+                              rect.top + 23.0f),
+                  selected ? theme.accent : theme.text_muted, 1.3f);
+        renderer.draw_text(
+            suggestions_[index].name,
+            D2D1::RectF(rect.left + 32.0f, rect.top, rect.right - 8.0f, rect.bottom),
+            kPathFontSize, kPathFontWeight, theme.text);
+    }
+    renderer.pop_clip();
+}
+
 std::vector<Toolbar::AccessibilityButton> Toolbar::accessibility_buttons() const {
     std::vector<AccessibilityButton> buttons;
     buttons.push_back({ L"back", core::tr(L"Back"), back_rect_, state_.can_back });
@@ -875,6 +1152,7 @@ void Toolbar::CommitEditing() {
         MessageBeep(MB_ICONWARNING);
         return;
     }
+    ClearPathSuggestions();
     editing_ = false;
     edit_buffer_.clear();
     caret_ = 0;
@@ -921,6 +1199,9 @@ void Toolbar::DeleteSelection() {
     edit_buffer_.erase(start, end - start);
     caret_ = start;
     anchor_ = start;
+    if (editing_ && !filtering_ && callbacks_.path_edited) {
+        callbacks_.path_edited(edit_buffer_);
+    }
 }
 
 void Toolbar::InsertText(std::wstring_view text) {
@@ -938,6 +1219,9 @@ void Toolbar::InsertText(std::wstring_view text) {
     edit_buffer_.insert(caret_, sanitized);
     caret_ += sanitized.size();
     anchor_ = caret_;
+    if (editing_ && !filtering_ && callbacks_.path_edited) {
+        callbacks_.path_edited(edit_buffer_);
+    }
 }
 
 void Toolbar::EnsureCaretVisible(Renderer& renderer) {

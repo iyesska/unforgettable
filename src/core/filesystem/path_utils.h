@@ -18,6 +18,20 @@ struct BreadcrumbSegment {
 /// separator except at a filesystem root.
 std::wstring normalize_path(std::wstring_view input, std::wstring_view base = {});
 
+/// The folder and leaf prefix an address-bar completion request applies to.
+/// `directory` is canonical; `prefix` is empty when the typed path ends with a
+/// separator and the caller should offer the folder's children.
+struct PathCompletionQuery {
+    std::wstring directory;
+    std::wstring prefix;
+};
+
+/// Splits a partially typed path into the folder to enumerate and the leaf
+/// prefix to match. Quotes, environment variables, forward slashes and relative
+/// input are resolved against `base` exactly like normalize_path.
+[[nodiscard]] PathCompletionQuery completion_query(std::wstring_view input,
+                                                   std::wstring_view base = {});
+
 /// Convert a canonical path to the extended-length form used for filesystem APIs.
 std::wstring to_extended_path(const std::wstring& canonical_path);
 
