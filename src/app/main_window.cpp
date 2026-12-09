@@ -1678,16 +1678,16 @@ void MainWindow::paint_pane_header(Pane pane) {
     const float title_width =
         renderer_.measure_text(title, 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     const float title_right = std::min(bar.right - 12.0f, title_x + title_width + 2.0f);
-    renderer_.draw_text(title, D2D1::RectF(title_x, bar.top, title_right, bar.bottom), 12.0f,
-                        DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                        active ? theme_.text : theme_.text_secondary);
+    renderer_.draw_text_ellipsized(title,
+                                   D2D1::RectF(title_x, bar.top, title_right, bar.bottom), 12.0f,
+                                   DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                   active ? theme_.text : theme_.text_secondary);
 
     const float path_x = title_right + 10.0f;
     if (path_x < bar.right - 24.0f) {
-        renderer_.push_clip(D2D1::RectF(path_x, bar.top, bar.right - 12.0f, bar.bottom));
-        renderer_.draw_text(path, D2D1::RectF(path_x, bar.top, bar.right - 12.0f, bar.bottom),
-                            11.0f, DWRITE_FONT_WEIGHT_NORMAL, theme_.text_muted);
-        renderer_.pop_clip();
+        renderer_.draw_text_ellipsized(
+            path, D2D1::RectF(path_x, bar.top, bar.right - 12.0f, bar.bottom), 11.0f,
+            DWRITE_FONT_WEIGHT_NORMAL, theme_.text_muted);
     }
 }
 

@@ -91,10 +91,17 @@ void Toolbar::RebuildLayout(Renderer& renderer) {
     }
 
     const float available = rect_width(text_rect_);
+    // The last crumb is painted semi-bold while the others are medium, so it
+    // has to be measured with the weight that will actually be drawn.
+    const auto crumb_weight = [](std::size_t index, std::size_t count) {
+        return index + 1 == count ? DWRITE_FONT_WEIGHT_SEMI_BOLD : kPathFontWeight;
+    };
     auto specs_width = [&](const std::vector<Spec>& values) {
         float width = 0.0f;
         for (std::size_t index = 0; index < values.size(); ++index) {
-            width += renderer.measure_text(values[index].label, kPathFontSize, kPathFontWeight) + 10.0f;
+            width += renderer.measure_text(values[index].label, kPathFontSize,
+                                           crumb_weight(index, values.size())) +
+                     10.0f;
             if (index + 1 < values.size()) {
                 width += 12.0f;
             }
@@ -127,8 +134,8 @@ void Toolbar::RebuildLayout(Renderer& renderer) {
 
     float crumb_x = text_rect_.left;
     for (std::size_t index = 0; index < specs.size(); ++index) {
-        const float label_width =
-            renderer.measure_text(specs[index].label, kPathFontSize, kPathFontWeight);
+        const float label_width = renderer.measure_text(
+            specs[index].label, kPathFontSize, crumb_weight(index, specs.size()));
         const float width = label_width + 10.0f;
         Crumb crumb;
         crumb.label = specs[index].label;

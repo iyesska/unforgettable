@@ -481,7 +481,7 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
             const float name_right = columns_[0].rect.right - 6.0f;
             const bool renaming = renaming_entry_ && *renaming_entry_ == entry_index;
             if (!renaming) {
-                renderer.draw_text(
+                renderer.draw_text_ellipsized(
                     entry.name, D2D1::RectF(text_left, top, name_right, top + kRowHeight), 12.5f,
                     entry.is_directory ? DWRITE_FONT_WEIGHT_SEMI_BOLD
                                        : DWRITE_FONT_WEIGHT_MEDIUM,
@@ -490,11 +490,12 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
             }
 
             if (columns_[1].visible) {
-                renderer.draw_text(entry.type_label(),
-                                   D2D1::RectF(columns_[1].rect.left, top,
-                                               columns_[1].rect.right - 12.0f, top + kRowHeight),
-                                   11.5f, DWRITE_FONT_WEIGHT_REGULAR,
-                                   selected ? theme.selection_text_secondary : theme.text_muted);
+                renderer.draw_text_ellipsized(
+                    entry.type_label(),
+                    D2D1::RectF(columns_[1].rect.left, top, columns_[1].rect.right - 12.0f,
+                                top + kRowHeight),
+                    11.5f, DWRITE_FONT_WEIGHT_REGULAR,
+                    selected ? theme.selection_text_secondary : theme.text_muted);
             }
 
             const std::wstring size_text =
@@ -2087,6 +2088,27 @@ void FileListView::FitColumn(std::size_t index) {
     ColumnWidths widths = ResolvedColumnWidths();
     widths[index] =
         std::clamp(widest + padding, minimum_column_width(index), 4096.0f);
+
+    // The resolved widths always fill the row, so shrinking the fitted column
+    // leaves a gap that RebuildColumns would otherwise hand back to the same
+    // column when it is the spare-space absorber. Give the gap to the last
+    // visible column instead, which keeps the fit visible.
+    const int last = LastVisibleColumn();
+    if (last >= 0 && static_cast<std::size_t>(last) != index) {
+        const float available =
+            std::max(0.0f, bounds_.right - bounds_.left - kHorizontalPadding * 2.0f);
+        float total = widths[0] + widths[2];
+        if (columns_[1].visible) {
+            total += widths[1];
+        }
+        if (columns_[3].visible) {
+            total += widths[3];
+        }
+        if (total < available) {
+            widths[static_cast<std::size_t>(last)] += available - total;
+        }
+    }
+
     column_widths_ = widths;
     RebuildColumns();
 }
