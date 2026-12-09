@@ -1022,7 +1022,7 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         node.id = secondary ? L"pane.secondary.list" : L"pane.primary.list";
         node.name = path_for(pane);
         node.help = core::tr(L"File list");
-        node.control_type = UIA_ListControlTypeId;
+        node.control_type = UIA_DataGridControlTypeId;
         node.bounds = accessibility_bounds(list.bounds());
         node.multi_select = true;
         node.focusable = true;
@@ -1033,7 +1033,17 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         node.focused = window_focused && focus_ == FocusArea::List && active_pane_ == pane &&
                        !list.IsRenaming();
 
+        int visible_columns = 0;
+        for (std::size_t column = 0; column < list.column_count(); ++column) {
+            if (list.column_visible(column)) {
+                ++visible_columns;
+            }
+        }
+
         const std::size_t row_count = list.row_count();
+        node.grid = true;
+        node.grid_row_count = static_cast<int>(row_count);
+        node.grid_column_count = visible_columns;
         for (std::size_t row = 0; row < row_count; ++row) {
             const core::FileEntry* entry = list.row_entry(row);
             if (entry == nullptr) {
@@ -1050,13 +1060,18 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
                 item.help += L"  \u00B7  " + core::format_filetime(entry->last_write_ticks);
             }
             item.value = entry_full_path(path_for(pane), *entry);
-            item.control_type = UIA_ListItemControlTypeId;
+            item.control_type = UIA_DataItemControlTypeId;
             item.bounds = accessibility_bounds(list.row_rect(row));
             item.offscreen = offscreen_in(item.bounds, node.bounds);
             item.selectable = true;
             item.invokable = true;
             item.focusable = true;
             item.scroll_item = true;
+            item.grid_item = true;
+            item.grid_item_row = static_cast<int>(row);
+            item.grid_item_column = 0;
+            item.grid_item_row_span = 1;
+            item.grid_item_column_span = visible_columns;
             item.selected = list.row_selected(row);
             item.focused = window_focused && focus_ == FocusArea::List &&
                            active_pane_ == pane && list.row_focused(row) &&

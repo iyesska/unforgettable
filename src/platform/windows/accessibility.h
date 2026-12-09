@@ -57,6 +57,16 @@ struct AccessibilityNode {
     double vertical_view_size = 100.0;
     /// Items inside a scrolling container that can bring themselves into view.
     bool scroll_item = false;
+    /// The file list publishes a grid: a row count, the number of visible
+    /// columns, and each row's position and span.
+    bool grid = false;
+    int grid_row_count = 0;
+    int grid_column_count = 0;
+    bool grid_item = false;
+    int grid_item_row = 0;
+    int grid_item_column = 0;
+    int grid_item_row_span = 1;
+    int grid_item_column_span = 1;
     std::vector<AccessibilityNode> children;
 };
 

@@ -64,7 +64,9 @@ class Element final : public IRawElementProviderSimple,
                       public IValueProvider,
                       public IScrollProvider,
                       public IScrollItemProvider,
-                      public IToggleProvider {
+                      public IToggleProvider,
+                      public IGridProvider,
+                      public IGridItemProvider {
 public:
     Element(std::shared_ptr<Host> host, std::vector<std::size_t> path, std::wstring id)
         : host_(std::move(host)), path_(std::move(path)), id_(std::move(id)) {}
@@ -147,6 +149,19 @@ public:
     // IToggleProvider
     HRESULT STDMETHODCALLTYPE Toggle() override;
     HRESULT STDMETHODCALLTYPE get_ToggleState(ToggleState* value) override;
+
+    // IGridProvider
+    HRESULT STDMETHODCALLTYPE GetItem(int row, int column,
+                                      IRawElementProviderSimple** item) override;
+    HRESULT STDMETHODCALLTYPE get_RowCount(int* value) override;
+    HRESULT STDMETHODCALLTYPE get_ColumnCount(int* value) override;
+
+    // IGridItemProvider
+    HRESULT STDMETHODCALLTYPE get_Row(int* value) override;
+    HRESULT STDMETHODCALLTYPE get_Column(int* value) override;
+    HRESULT STDMETHODCALLTYPE get_RowSpan(int* value) override;
+    HRESULT STDMETHODCALLTYPE get_ColumnSpan(int* value) override;
+    HRESULT STDMETHODCALLTYPE get_ContainingGrid(IRawElementProviderSimple** grid) override;
 
 private:
     struct Resolved {
@@ -497,6 +512,7 @@ bool pattern_is_available(const AccessibilityNode& node, PATTERNID pattern) {
         return node.invokable;
     case UIA_SelectionPatternId:
         return node.control_type == UIA_ListControlTypeId ||
+               node.control_type == UIA_DataGridControlTypeId ||
                node.control_type == UIA_TabControlTypeId;
     case UIA_SelectionItemPatternId:
         return node.selectable;
@@ -508,6 +524,10 @@ bool pattern_is_available(const AccessibilityNode& node, PATTERNID pattern) {
         return node.scroll_item;
     case UIA_TogglePatternId:
         return node.toggleable;
+    case UIA_GridPatternId:
+        return node.grid;
+    case UIA_GridItemPatternId:
+        return node.grid_item;
     default:
         return false;
     }
@@ -618,6 +638,10 @@ HRESULT Element::QueryInterface(REFIID iid, void** object) {
         *object = static_cast<IScrollItemProvider*>(this);
     } else if (iid == IID_IToggleProvider) {
         *object = static_cast<IToggleProvider*>(this);
+    } else if (iid == IID_IGridProvider) {
+        *object = static_cast<IGridProvider*>(this);
+    } else if (iid == IID_IGridItemProvider) {
+        *object = static_cast<IGridItemProvider*>(this);
     } else {
         return E_NOINTERFACE;
     }
@@ -675,6 +699,12 @@ HRESULT Element::GetPatternProvider(PATTERNID pattern, IUnknown** provider) {
         break;
     case UIA_TogglePatternId:
         *provider = static_cast<IToggleProvider*>(this);
+        break;
+    case UIA_GridPatternId:
+        *provider = static_cast<IGridProvider*>(this);
+        break;
+    case UIA_GridItemPatternId:
+        *provider = static_cast<IGridItemProvider*>(this);
         break;
     default:
         return S_OK;
@@ -792,6 +822,30 @@ HRESULT Element::GetPropertyValue(PROPERTYID property, VARIANT* value) {
         break;
     case UIA_ToggleToggleStatePropertyId:
         set_int(*value, node->toggled ? ToggleState_On : ToggleState_Off);
+        break;
+    case UIA_IsGridPatternAvailablePropertyId:
+        set_bool(*value, pattern_is_available(*node, UIA_GridPatternId));
+        break;
+    case UIA_IsGridItemPatternAvailablePropertyId:
+        set_bool(*value, pattern_is_available(*node, UIA_GridItemPatternId));
+        break;
+    case UIA_GridRowCountPropertyId:
+        set_int(*value, node->grid_row_count);
+        break;
+    case UIA_GridColumnCountPropertyId:
+        set_int(*value, node->grid_column_count);
+        break;
+    case UIA_GridItemRowPropertyId:
+        set_int(*value, node->grid_item_row);
+        break;
+    case UIA_GridItemColumnPropertyId:
+        set_int(*value, node->grid_item_column);
+        break;
+    case UIA_GridItemRowSpanPropertyId:
+        set_int(*value, node->grid_item_row_span);
+        break;
+    case UIA_GridItemColumnSpanPropertyId:
+        set_int(*value, node->grid_item_column_span);
         break;
     case UIA_LiveSettingPropertyId:
         set_int(*value, static_cast<int>(node->live_region ? LiveSetting::Polite
@@ -1278,6 +1332,152 @@ HRESULT Element::get_ToggleState(ToggleState* value) {
     }
     *value = resolved.node->toggled ? ToggleState_On : ToggleState_Off;
     return S_OK;
+}
+
+HRESULT Element::GetItem(int row, int column, IRawElementProviderSimple** item) {
+    if (item == nullptr) {
+        return E_INVALIDARG;
+    }
+    *item = nullptr;
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!resolved.node->grid) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    if (row < 0 || row >= resolved.node->grid_row_count || column < 0 ||
+        column >= resolved.node->grid_column_count) {
+        return E_INVALIDARG;
+    }
+    for (std::size_t index = 0; index < resolved.node->children.size(); ++index) {
+        const AccessibilityNode& child = resolved.node->children[index];
+        if (!child.grid_item || child.grid_item_row != row) {
+            continue;
+        }
+        if (column < child.grid_item_column ||
+            column >= child.grid_item_column + child.grid_item_column_span) {
+            continue;
+        }
+        std::vector<std::size_t> child_path = resolved.path;
+        child_path.push_back(index);
+        ComPtr<Element> element = child_at(resolved.tree, std::move(child_path));
+        if (element == nullptr) {
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        }
+        return element.CopyTo(item);
+    }
+    return UIA_E_ELEMENTNOTAVAILABLE;
+}
+
+HRESULT Element::get_RowCount(int* value) {
+    if (value == nullptr) {
+        return E_INVALIDARG;
+    }
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!resolved.node->grid) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    *value = resolved.node->grid_row_count;
+    return S_OK;
+}
+
+HRESULT Element::get_ColumnCount(int* value) {
+    if (value == nullptr) {
+        return E_INVALIDARG;
+    }
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!resolved.node->grid) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    *value = resolved.node->grid_column_count;
+    return S_OK;
+}
+
+HRESULT Element::get_Row(int* value) {
+    if (value == nullptr) {
+        return E_INVALIDARG;
+    }
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!resolved.node->grid_item) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    *value = resolved.node->grid_item_row;
+    return S_OK;
+}
+
+HRESULT Element::get_Column(int* value) {
+    if (value == nullptr) {
+        return E_INVALIDARG;
+    }
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!resolved.node->grid_item) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    *value = resolved.node->grid_item_column;
+    return S_OK;
+}
+
+HRESULT Element::get_RowSpan(int* value) {
+    if (value == nullptr) {
+        return E_INVALIDARG;
+    }
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!resolved.node->grid_item) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    *value = resolved.node->grid_item_row_span;
+    return S_OK;
+}
+
+HRESULT Element::get_ColumnSpan(int* value) {
+    if (value == nullptr) {
+        return E_INVALIDARG;
+    }
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!resolved.node->grid_item) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    *value = resolved.node->grid_item_column_span;
+    return S_OK;
+}
+
+HRESULT Element::get_ContainingGrid(IRawElementProviderSimple** grid) {
+    if (grid == nullptr) {
+        return E_INVALIDARG;
+    }
+    *grid = nullptr;
+    const Resolved resolved = resolve();
+    if (resolved.node == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    if (!resolved.node->grid_item || resolved.path.empty()) {
+        return UIA_E_INVALIDOPERATION;
+    }
+    std::vector<std::size_t> parent_path(resolved.path.begin(), resolved.path.end() - 1);
+    ComPtr<Element> parent = child_at(resolved.tree, std::move(parent_path));
+    if (parent == nullptr) {
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    return parent.CopyTo(grid);
 }
 
 namespace {

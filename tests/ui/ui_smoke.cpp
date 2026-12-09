@@ -662,6 +662,73 @@ int main(int argc, char** argv) {
                   "the Name column and the other visible headers are accessible buttons");
         }
 
+        // The file list is a data grid: clients can read its row and visible
+        // column counts and locate the item that fills a position.
+        {
+            ComPtr<IUnknown> grid_unknown;
+            ComPtr<IUIAutomationGridPattern> grid_pattern;
+            const bool grid_exposed =
+                SUCCEEDED(list->GetCurrentPattern(UIA_GridPatternId, &grid_unknown)) &&
+                grid_unknown != nullptr && SUCCEEDED(grid_unknown.As(&grid_pattern)) &&
+                grid_pattern != nullptr;
+            std::printf("[ %s ] the file list publishes a grid\n",
+                        grid_exposed ? "PASS" : "FAIL");
+            check(grid_exposed, "the file list exposes GridPattern");
+
+            int grid_rows = -1;
+            int grid_columns = -1;
+            if (grid_exposed) {
+                grid_pattern->get_CurrentRowCount(&grid_rows);
+                grid_pattern->get_CurrentColumnCount(&grid_columns);
+            }
+            const std::size_t exposed_rows = children(automation.Get(), list.Get()).size();
+            check(grid_rows == static_cast<int>(exposed_rows),
+                  "the grid row count matches the exposed items");
+            check(grid_columns >= 1, "the grid reports at least the name column");
+
+            ComPtr<IUIAutomationElement> first_cell;
+            ComPtr<IUnknown> item_unknown;
+            ComPtr<IUIAutomationGridItemPattern> item_pattern;
+            const bool item_exposed =
+                grid_exposed &&
+                SUCCEEDED(grid_pattern->GetItem(0, 0, &first_cell)) &&
+                first_cell != nullptr &&
+                SUCCEEDED(first_cell->GetCurrentPattern(UIA_GridItemPatternId,
+                                                        &item_unknown)) &&
+                item_unknown != nullptr && SUCCEEDED(item_unknown.As(&item_pattern)) &&
+                item_pattern != nullptr;
+            std::printf("[ %s ] grid items report their position\n",
+                        item_exposed ? "PASS" : "FAIL");
+            check(item_exposed, "the first grid item publishes GridItemPattern");
+            if (item_exposed) {
+                int item_row = -1;
+                int item_column = -1;
+                int item_row_span = -1;
+                int item_column_span = -1;
+                ComPtr<IUIAutomationElement> containing_grid;
+                item_pattern->get_CurrentRow(&item_row);
+                item_pattern->get_CurrentColumn(&item_column);
+                item_pattern->get_CurrentRowSpan(&item_row_span);
+                item_pattern->get_CurrentColumnSpan(&item_column_span);
+                item_pattern->get_CurrentContainingGrid(&containing_grid);
+                check(item_row == 0 && item_column == 0 && item_row_span == 1,
+                      "the first item sits at the top row");
+                check(item_column_span == grid_columns,
+                      "a row spans every visible column");
+                check(containing_grid != nullptr &&
+                          same_text(read_string(containing_grid.Get(),
+                                                UIA_AutomationIdPropertyId),
+                                    L"pane.primary.list"),
+                      "the item reports its containing grid");
+            }
+
+            ComPtr<IUIAutomationElement> status =
+                find_by_id(automation.Get(), window.Get(), L"status");
+            check(status != nullptr &&
+                      !read_bool(status.Get(), UIA_IsGridPatternAvailablePropertyId),
+                  "only the file list publishes the grid pattern");
+        }
+
         // Quick Look decodes a real text preview on its worker thread and
         // publishes both the summary and the decoded text to UI Automation.
         if (native_window != nullptr) {
