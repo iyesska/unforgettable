@@ -974,6 +974,15 @@ bool Toolbar::ActivatePathSuggestion(std::size_t index) {
     return true;
 }
 
+bool Toolbar::SelectPathSuggestion(std::size_t index) {
+    if (!showing_path_suggestions() || index >= suggestions_.size()) {
+        return false;
+    }
+    suggestion_selected_ = static_cast<int>(index);
+    suggestion_hovered_ = -1;
+    return true;
+}
+
 int Toolbar::SuggestionAt(float x, float y) const {
     if (!showing_path_suggestions()) {
         return -1;

@@ -1279,6 +1279,27 @@ int main(int argc, char** argv) {
                                 UIA_IsSelectionItemPatternAvailablePropertyId),
                       "a path suggestion publishes its selection state");
 
+                check(select(suggestion.Get()),
+                      "a path suggestion accepts a select request");
+                const bool pattern_selected = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_by_id(automation.Get(), window.Get(),
+                                       L"toolbar.suggestion.0");
+                        return current != nullptr &&
+                               read_bool(current.Get(),
+                                         UIA_SelectionItemIsSelectedPropertyId);
+                    },
+                    kActionTimeoutMs, process);
+                check(pattern_selected,
+                      "Select highlights a suggestion without activating it");
+                ComPtr<IUIAutomationElement> still_listed =
+                    find_by_id(automation.Get(), window.Get(), L"pane.primary.list");
+                check(still_listed != nullptr &&
+                          same_text(read_string(still_listed.Get(), UIA_NamePropertyId),
+                                    folder),
+                      "Selecting a suggestion does not navigate");
+
                 PostMessageW(app_window, WM_KEYDOWN, VK_DOWN, 0);
                 PostMessageW(app_window, WM_KEYUP, VK_DOWN, 0);
                 const bool keyboard_selected = wait_for_app(

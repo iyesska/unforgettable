@@ -1356,10 +1356,14 @@ void MainWindow::accessibility_action(const std::wstring& id,
             consumed != id.size() - prefix_length) {
             return;
         }
-        if (action == platform::AccessibilityAction::Invoke ||
-            action == platform::AccessibilityAction::Select) {
+        if (action == platform::AccessibilityAction::Invoke) {
             toolbar_.ActivatePathSuggestion(index);
             invalidate_all();
+        } else if (action == platform::AccessibilityAction::Select) {
+            if (toolbar_.SelectPathSuggestion(index)) {
+                notify_suggestion_selection();
+                invalidate_all();
+            }
         }
         return;
     }

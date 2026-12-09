@@ -95,6 +95,8 @@ public:
     [[nodiscard]] D2D1_RECT_F suggestions_rect() const noexcept;
     /// Activates one visible suggestion exactly like a click.
     bool ActivatePathSuggestion(std::size_t index);
+    /// Highlights one visible suggestion without navigating.
+    bool SelectPathSuggestion(std::size_t index);
 
     /// Painted after the file lists, because the list extends below the
     /// toolbar strip.
