@@ -533,6 +533,26 @@ int main(int argc, char** argv) {
         check(contains_name(rows, L"beta.txt"), "beta.txt is exposed as a row");
         check(contains_name(rows, L"Folder"), "Folder is exposed as a row");
 
+        {
+            ComPtr<IUIAutomationElement> columns =
+                find_by_id(automation.Get(), window.Get(), L"pane.primary.columns");
+            const std::vector<ComPtr<IUIAutomationElement>> column_buttons =
+                columns != nullptr ? children(automation.Get(), columns.Get())
+                                   : std::vector<ComPtr<IUIAutomationElement>>{};
+            bool columns_ready = column_buttons.size() >= 2;
+            bool has_name = false;
+            for (const ComPtr<IUIAutomationElement>& button : column_buttons) {
+                const std::wstring name = read_string(button.Get(), UIA_NamePropertyId);
+                has_name = has_name || name == L"Name" || name == L"Nombre";
+                columns_ready = columns_ready && !name.empty() &&
+                                read_bool(button.Get(), UIA_IsEnabledPropertyId);
+            }
+            std::printf("[ %s ] visible column headers expose sort buttons\n",
+                        columns_ready && has_name ? "PASS" : "FAIL");
+            check(columns_ready && has_name,
+                  "the Name column and the other visible headers are accessible buttons");
+        }
+
         // Quick Look decodes a real text preview on its worker thread and
         // publishes both the summary and the decoded text to UI Automation.
         if (native_window != nullptr) {

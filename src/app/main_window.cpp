@@ -1001,6 +1001,47 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
                              active_pane_ == pane;
             node.children.push_back(std::move(editor));
         }
+
+        // Column headers are real buttons: a screen reader can sort by any
+        // visible column without opening the appearance menu.
+        AccessibilityNode columns_group;
+        columns_group.id = secondary ? L"pane.secondary.columns" : L"pane.primary.columns";
+        columns_group.name = core::tr(L"Columns");
+        columns_group.control_type = UIA_GroupControlTypeId;
+        columns_group.bounds = accessibility_bounds(
+            D2D1::RectF(list.bounds().left, list.bounds().top, list.bounds().right,
+                        list.bounds().top + ui::kListHeaderHeight));
+        for (std::size_t column = 0; column < list.column_count(); ++column) {
+            if (!list.column_visible(column)) {
+                continue;
+            }
+            AccessibilityNode header;
+            header.id = (secondary ? L"pane.secondary.column." : L"pane.primary.column.") +
+                        std::to_wstring(column);
+            header.name = list.column_label(column);
+            switch (list.column_sort_key(column)) {
+            case core::SortKey::Name:
+                header.help = core::tr(L"Sort by name");
+                break;
+            case core::SortKey::Type:
+                header.help = core::tr(L"Sort by type");
+                break;
+            case core::SortKey::Size:
+                header.help = core::tr(L"Sort by size");
+                break;
+            case core::SortKey::DateModified:
+                header.help = core::tr(L"Sort by date modified");
+                break;
+            }
+            header.control_type = UIA_ButtonControlTypeId;
+            header.bounds = accessibility_bounds(list.column_rect(column));
+            header.invokable = true;
+            header.focusable = true;
+            columns_group.children.push_back(std::move(header));
+        }
+        if (!columns_group.children.empty()) {
+            root.children.push_back(std::move(columns_group));
+        }
         root.children.push_back(std::move(node));
     };
     add_pane_list(Pane::Primary);
@@ -1327,6 +1368,27 @@ void MainWindow::accessibility_action(const std::wstring& id,
                 list.select_row(row, false, false);
             }
             set_focus_area(FocusArea::List);
+        }
+        return;
+    }
+    if (id.starts_with(L"pane.primary.column.") ||
+        id.starts_with(L"pane.secondary.column.")) {
+        const bool secondary = id.starts_with(L"pane.secondary.column.");
+        const std::wstring_view prefix =
+            secondary ? std::wstring_view(L"pane.secondary.column.")
+                      : std::wstring_view(L"pane.primary.column.");
+        std::size_t column = 0;
+        std::size_t consumed = 0;
+        const std::wstring_view tail(id);
+        if (action == platform::AccessibilityAction::Invoke &&
+            parse_number(tail.substr(prefix.size()), column, consumed) &&
+            consumed == tail.size() - prefix.size()) {
+            const Pane pane = secondary ? Pane::Secondary : Pane::Primary;
+            set_focused_pane(pane);
+            sort_by(pane, list_for(pane).column_sort_key(column));
+            notify_accessibility_structure(
+                secondary ? L"pane.secondary.list" : L"pane.primary.list");
+            invalidate_all();
         }
         return;
     }
@@ -4230,6 +4292,10 @@ void MainWindow::show_settings_menu() {
                       settings_.show_hidden, true, false, false, false });
     items.push_back({ kCommandToggleSystem, core::tr(L"Show protected system items"), L"",
                       Icon::None, settings_.show_system, true, false, false, false });
+    items.push_back({ kCommandToggleTypeColumn, core::tr(L"Show type column"), L"",
+                      Icon::None, settings_.show_type_column, true, false, false, false });
+    items.push_back({ kCommandToggleDateColumn, core::tr(L"Show date column"), L"",
+                      Icon::None, settings_.show_date_column, true, false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     items.push_back({ 0, core::tr(L"SORTING"), L"", Icon::None, false, true, false, true, false });
     items.push_back({ kCommandSortName, core::tr(L"Sort by name"), L"", Icon::None,
@@ -4914,6 +4980,8 @@ void MainWindow::handle_command(int command) {
             core::set_language(next);
             save_settings();
             close_quick_look();
+            file_list_.RefreshColumnHeaders();
+            secondary_list_.RefreshColumnHeaders();
             places_ = platform::load_user_places();
             initialize_sidebar();
             invalidate_all();

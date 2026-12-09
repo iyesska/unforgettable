@@ -73,6 +73,13 @@ public:
     void ResetColumnWidths();
     /// Applies the user's column preferences on top of the responsive widths.
     void SetColumnVisibility(bool show_type, bool show_date);
+    /// Rebuilds the localized header labels after a language change.
+    void RefreshColumnHeaders();
+    [[nodiscard]] std::size_t column_count() const noexcept;
+    [[nodiscard]] bool column_visible(std::size_t index) const noexcept;
+    [[nodiscard]] std::wstring column_label(std::size_t index) const;
+    [[nodiscard]] core::SortKey column_sort_key(std::size_t index) const;
+    [[nodiscard]] D2D1_RECT_F column_rect(std::size_t index) const;
     /// True when the pointer is over a divider between two column headers.
     [[nodiscard]] bool WantsResizeCursor(float x, float y) const;
     void SetLoading(bool loading);

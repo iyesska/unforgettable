@@ -280,6 +280,31 @@ void FileListView::SetColumnVisibility(bool show_type, bool show_date) {
     RebuildColumns();
 }
 
+void FileListView::RefreshColumnHeaders() {
+    RebuildColumns();
+}
+
+std::size_t FileListView::column_count() const noexcept {
+    return columns_.size();
+}
+
+bool FileListView::column_visible(std::size_t index) const noexcept {
+    return index < columns_.size() && columns_[index].visible;
+}
+
+std::wstring FileListView::column_label(std::size_t index) const {
+    return index < columns_.size() ? columns_[index].label : std::wstring{};
+}
+
+core::SortKey FileListView::column_sort_key(std::size_t index) const {
+    return index < columns_.size() ? columns_[index].key : core::SortKey::Name;
+}
+
+D2D1_RECT_F FileListView::column_rect(std::size_t index) const {
+    return index < columns_.size() && columns_[index].visible ? columns_[index].rect
+                                                              : D2D1::RectF();
+}
+
 bool FileListView::WantsResizeCursor(float x, float y) const {
     return DividerAt(x, y) >= 0;
 }
@@ -307,6 +332,10 @@ void FileListView::Layout(D2D1_RECT_F bounds) {
 }
 
 void FileListView::RebuildColumns() {
+    columns_[0].label = core::tr(L"Name");
+    columns_[1].label = core::tr(L"Type");
+    columns_[2].label = core::tr(L"Size");
+    columns_[3].label = core::tr(L"Date modified");
     const float content_left = bounds_.left + kHorizontalPadding;
     const float content_right = bounds_.right - kHorizontalPadding;
     const float available = std::max(0.0f, content_right - content_left);

@@ -110,6 +110,7 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     { L"Type", L"Tipo" },
     { L"Size", L"Tamaño" },
     { L"Date modified", L"Fecha de modificación" },
+    { L"Columns", L"Columnas" },
 
     // Item counts and status bar.
     { L"1 item", L"1 elemento" },
