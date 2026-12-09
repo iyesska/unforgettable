@@ -2946,6 +2946,40 @@ void MainWindow::on_file_operation_finished(WPARAM operation_id, LPARAM result) 
     }
 }
 
+void MainWindow::on_archive_edit_opened(WPARAM edit_id, LPARAM result) {
+    const auto found = active_edits_.find(static_cast<UINT_PTR>(edit_id));
+    const std::wstring name = found == active_edits_.end() ? std::wstring() : found->second;
+    const HRESULT hr = static_cast<HRESULT>(result);
+    if (FAILED(hr)) {
+        if (found != active_edits_.end()) {
+            active_edits_.erase(found);
+        }
+        platform::show_operation_error(window_, core::tr(L"The archived file could not be opened."),
+                                       platform::format_hresult(hr));
+        return;
+    }
+
+    show_status_message(core::tr(L"Editing \"{}\" from the archive. Changes are saved back.",
+                                 { name }));
+}
+
+void MainWindow::on_archive_edit_saved(WPARAM edit_id, LPARAM result) {
+    const auto found = active_edits_.find(static_cast<UINT_PTR>(edit_id));
+    const std::wstring name = found == active_edits_.end() ? std::wstring() : found->second;
+    const HRESULT hr = static_cast<HRESULT>(result);
+    if (FAILED(hr)) {
+        platform::show_operation_error(window_, core::tr(L"The archive could not be updated."),
+                                       platform::format_hresult(hr));
+        return;
+    }
+
+    show_status_message(core::tr(L"Saved \"{}\" into the archive.", { name }));
+    refresh_pane(Pane::Primary);
+    if (split_visible_) {
+        refresh_pane(Pane::Secondary);
+    }
+}
+
 void MainWindow::open_entry(Pane pane, const core::FileEntry& entry) {
     if (!split_visible_) {
         pane = Pane::Primary;
@@ -2959,6 +2993,19 @@ void MainWindow::open_entry(Pane pane, const core::FileEntry& entry) {
         } else {
             navigate_primary_to(std::move(path), true);
         }
+        return;
+    }
+    const platform::ArchiveLocation location = platform::locate_archive(path);
+    if (location.valid() && !location.internal.empty()) {
+        const UINT_PTR edit_id = next_operation_id_++;
+        std::wstring error;
+        if (!platform::open_archive_entry_for_edit(window_, path, edit_id, error)) {
+            platform::show_operation_error(
+                window_, core::tr(L"The archived file could not be opened."), error);
+            return;
+        }
+        active_edits_[edit_id] = entry.name;
+        show_status_message(core::tr(L"Opening \"{}\" for editing…", { entry.name }));
         return;
     }
     if (!platform::shell_open(path)) {
@@ -5021,6 +5068,14 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
 
     case platform::kFileOperationFinishedMessage:
         on_file_operation_finished(wparam, lparam);
+        return 0;
+
+    case platform::kArchiveEditOpenedMessage:
+        on_archive_edit_opened(wparam, lparam);
+        return 0;
+
+    case platform::kArchiveEditSavedMessage:
+        on_archive_edit_saved(wparam, lparam);
         return 0;
 
     case WM_CLOSE:

@@ -58,6 +58,21 @@ bool rename_archive_entry(HWND owner, const std::wstring& virtual_path,
                           const std::wstring& new_name, UINT_PTR operation_id,
                           std::wstring& error);
 
+/// Posted when the temporary copy of an archived file has been extracted and
+/// opened. wParam holds the edit id and lParam the HRESULT.
+inline constexpr UINT kArchiveEditOpenedMessage = WM_APP + 22;
+
+/// Posted after an edited temporary copy has been written back into its archive.
+/// wParam holds the edit id and lParam the HRESULT.
+inline constexpr UINT kArchiveEditSavedMessage = WM_APP + 23;
+
+/// Extracts one archived file to a private temporary folder, opens it with its
+/// default application and writes later changes back into the archive, including
+/// nested archives. Runs detached and posts kArchiveEditOpenedMessage and then
+/// kArchiveEditSavedMessage for every saved edit.
+bool open_archive_entry_for_edit(HWND owner, const std::wstring& virtual_path,
+                                 UINT_PTR edit_id, std::wstring& error);
+
 /// Renames a single item inside its current folder. This is a metadata-only
 /// operation and completes before returning.
 bool rename_item(const std::wstring& path, const std::wstring& new_name, std::wstring& error);

@@ -388,3 +388,53 @@ UF_TEST(archive_create_rejects_existing_archive) {
     UF_CHECK(!error.empty());
     UF_CHECK(read_file(temp.child(L"existing.zip")) == "not a zip");
 }
+
+UF_TEST(archive_replaces_file_contents_at_the_root) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.write_file(L"note.txt", "first"));
+    UF_REQUIRE(temp.make_directory(L"folder"));
+    UF_REQUIRE(temp.write_file(L"folder\\other.txt", "other"));
+
+    const std::wstring archive = temp.child(L"edited.zip");
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED |
+                                                    COINIT_DISABLE_OLE1DDE);
+    std::wstring error;
+    const HRESULT created =
+        create_zip_from_items(archive, { temp.child(L"note.txt"), temp.child(L"folder") }, error);
+    if (SUCCEEDED(com)) {
+        CoUninitialize();
+    }
+    UF_REQUIRE(created == S_OK);
+    UF_REQUIRE(temp.write_file(L"note.txt", "second version"));
+
+    error.clear();
+    UF_REQUIRE(archive_update_item_content(archive + L"\\note.txt", temp.child(L"note.txt"),
+                                           error) == S_OK);
+    UF_CHECK(read_entry(archive + L"\\note.txt") == "second version");
+    UF_CHECK(read_entry(archive + L"\\folder\\other.txt") == "other");
+}
+
+UF_TEST(archive_replaces_file_contents_inside_nested_archive) {
+    NestedArchive fixture;
+    TempDirectory source;
+    UF_REQUIRE(source.write_file(L"leaf.txt", "updated leaf"));
+
+    std::wstring error;
+    UF_REQUIRE(archive_update_item_content(fixture.outer + L"\\inner.zip\\deep\\leaf.txt",
+                                           source.child(L"leaf.txt"), error) == S_OK);
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\deep\\leaf.txt") == "updated leaf");
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\inside.txt") == "nested content");
+    UF_CHECK(read_entry(fixture.outer + L"\\a.txt") == "alpha");
+}
+
+UF_TEST(archive_update_rejects_missing_entry) {
+    NestedArchive fixture;
+    TempDirectory source;
+    UF_REQUIRE(source.write_file(L"leaf.txt", "updated leaf"));
+
+    std::wstring error;
+    UF_CHECK(FAILED(archive_update_item_content(fixture.outer + L"\\inner.zip\\missing.txt",
+                                                source.child(L"leaf.txt"), error)));
+    UF_CHECK(!error.empty());
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\deep\\leaf.txt") == "leaf");
+}

@@ -186,6 +186,8 @@ private:
     bool apply_rename_record(const core::RenameRecord& record, bool undo, std::wstring& error);
     void refresh_after_rename_record(const std::wstring& folder, const std::wstring& select_name);
     void on_file_operation_finished(WPARAM operation_id, LPARAM result);
+    void on_archive_edit_opened(WPARAM edit_id, LPARAM result);
+    void on_archive_edit_saved(WPARAM edit_id, LPARAM result);
     void open_entry(Pane pane, const core::FileEntry& entry);
 
     std::wstring drop_target_at(POINT screen);
@@ -311,6 +313,7 @@ private:
     std::wstring pending_select_name_;
     std::wstring pending_rename_name_;
     std::unordered_map<UINT_PTR, std::wstring> active_operations_;
+    std::unordered_map<UINT_PTR, std::wstring> active_edits_;
     UINT_PTR next_operation_id_ = 1;
 
     bool drop_registered_ = false;

@@ -4,6 +4,7 @@
 #include "core/filesystem/path_utils.h"
 #include "core/text/localization.h"
 #include "platform/windows/archive.h"
+#include "platform/windows/shell_actions.h"
 #include "platform/windows/win32_error.h"
 #include "platform/windows/zip_archive.h"
 
@@ -14,6 +15,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <new>
@@ -471,6 +474,138 @@ HRESULT run_compress(CompressRequest request) {
     return result;
 }
 
+struct ArchiveEditRequest {
+    HWND owner = nullptr;
+    std::wstring virtual_path;
+    UINT_PTR edit_id = 0;
+};
+
+struct FileStamp {
+    std::uint64_t size = 0;
+    std::uint64_t write_ticks = 0;
+    bool valid = false;
+};
+
+std::atomic<std::uint64_t> g_edit_counter{0};
+
+std::wstring make_edit_directory() {
+    std::error_code code;
+    std::filesystem::path directory = std::filesystem::temp_directory_path(code);
+    if (code) {
+        return {};
+    }
+    directory /= L"Unforgettable";
+    directory /= L"edit-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                 std::to_wstring(GetTickCount64()) + L"-" +
+                 std::to_wstring(g_edit_counter.fetch_add(1));
+    std::filesystem::create_directories(directory, code);
+    if (code) {
+        return {};
+    }
+    return directory.wstring();
+}
+
+FileStamp file_stamp(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (GetFileAttributesExW(core::to_extended_path(path).c_str(), GetFileExInfoStandard,
+                             &data) == FALSE) {
+        return {};
+    }
+    ULARGE_INTEGER size{};
+    size.LowPart = data.nFileSizeLow;
+    size.HighPart = data.nFileSizeHigh;
+    ULARGE_INTEGER write{};
+    write.LowPart = data.ftLastWriteTime.dwLowDateTime;
+    write.HighPart = data.ftLastWriteTime.dwHighDateTime;
+    return { size.QuadPart, write.QuadPart, true };
+}
+
+/// Watches the temporary copy while the user edits it and writes each stable
+/// change back into the archive. The loop ends when the temporary file is
+/// removed; the process itself owns the thread.
+void watch_archive_edit(const ArchiveEditRequest& request, const std::wstring& file,
+                        const std::wstring& directory, FileStamp baseline) {
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(600));
+        const FileStamp current = file_stamp(file);
+        if (!current.valid) {
+            break;
+        }
+        if (current.size == baseline.size && current.write_ticks == baseline.write_ticks) {
+            continue;
+        }
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(600));
+        const FileStamp stable = file_stamp(file);
+        if (!stable.valid) {
+            break;
+        }
+        if (stable.size != current.size || stable.write_ticks != current.write_ticks) {
+            continue;
+        }
+
+        std::wstring save_error;
+        const HRESULT saved =
+            archive_update_item_content(request.virtual_path, file, save_error);
+        PostMessageW(request.owner, kArchiveEditSavedMessage,
+                     static_cast<WPARAM>(request.edit_id), static_cast<LPARAM>(saved));
+        baseline = stable;
+    }
+
+    std::error_code code;
+    std::filesystem::remove_all(directory, code);
+}
+
+HRESULT run_archive_edit(ArchiveEditRequest request) {
+    const HRESULT com =
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const std::wstring directory = make_edit_directory();
+    if (directory.empty()) {
+        if (SUCCEEDED(com)) {
+            CoUninitialize();
+        }
+        PostMessageW(request.owner, kArchiveEditOpenedMessage,
+                     static_cast<WPARAM>(request.edit_id),
+                     static_cast<LPARAM>(HRESULT_FROM_WIN32(ERROR_CANNOT_MAKE)));
+        return HRESULT_FROM_WIN32(ERROR_CANNOT_MAKE);
+    }
+
+    std::wstring error;
+    HRESULT result = extract_nested_archive_items({ request.virtual_path }, directory, error);
+    const std::wstring file = core::join_path(directory, core::file_name(request.virtual_path));
+    if (SUCCEEDED(result) &&
+        GetFileAttributesW(core::to_extended_path(file).c_str()) == INVALID_FILE_ATTRIBUTES) {
+        result = HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    }
+
+    FileStamp baseline;
+    if (SUCCEEDED(result)) {
+        baseline = file_stamp(file);
+        if (!baseline.valid) {
+            result = HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+        }
+    }
+    if (SUCCEEDED(result) && !shell_open(file)) {
+        result = E_FAIL;
+    }
+    if (SUCCEEDED(com)) {
+        CoUninitialize();
+    }
+
+    if (FAILED(result)) {
+        std::error_code code;
+        std::filesystem::remove_all(directory, code);
+        PostMessageW(request.owner, kArchiveEditOpenedMessage,
+                     static_cast<WPARAM>(request.edit_id), static_cast<LPARAM>(result));
+        return result;
+    }
+
+    PostMessageW(request.owner, kArchiveEditOpenedMessage,
+                 static_cast<WPARAM>(request.edit_id), static_cast<LPARAM>(S_OK));
+    watch_archive_edit(request, file, directory, baseline);
+    return S_OK;
+}
+
 HRESULT rename_archive_sync(const std::wstring& virtual_path, const std::wstring& new_name,
                             std::wstring& error) {
     return archive_rename_item(virtual_path, new_name, error);
@@ -583,6 +718,28 @@ bool compress_items(HWND owner, const std::vector<std::wstring>& paths,
     try {
         std::thread([request = std::move(request)]() mutable {
             run_compress(std::move(request));
+        }).detach();
+    } catch (const std::system_error&) {
+        error = core::tr(L"The background operation could not be started.");
+        return false;
+    }
+    return true;
+}
+
+bool open_archive_entry_for_edit(HWND owner, const std::wstring& virtual_path,
+                                 UINT_PTR edit_id, std::wstring& error) {
+    if (virtual_path.empty()) {
+        error = core::tr(L"The item could not be opened.");
+        return false;
+    }
+
+    ArchiveEditRequest request;
+    request.owner = owner;
+    request.virtual_path = virtual_path;
+    request.edit_id = edit_id;
+    try {
+        std::thread([request = std::move(request)]() mutable {
+            run_archive_edit(std::move(request));
         }).detach();
     } catch (const std::system_error&) {
         error = core::tr(L"The background operation could not be started.");

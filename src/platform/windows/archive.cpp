@@ -1024,6 +1024,45 @@ HRESULT archive_paste_items(const std::wstring& virtual_folder,
         error);
 }
 
+HRESULT archive_update_item_content(const std::wstring& virtual_path,
+                                    const std::wstring& source_file, std::wstring& error) {
+    error.clear();
+    if (virtual_path.empty() || source_file.empty()) {
+        error = core::tr(L"The item could not be saved into the archive.");
+        return E_INVALIDARG;
+    }
+    if (GetFileAttributesW(core::to_extended_path(source_file).c_str()) ==
+        INVALID_FILE_ATTRIBUTES) {
+        error = core::tr(L"The item is no longer there.");
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    }
+
+    const ArchiveLocation location = locate_archive(virtual_path);
+    if (!location.valid() || location.internal.empty()) {
+        error = core::tr(L"This file isn't inside the archive.");
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    }
+    if (!archive_entry_is_file(virtual_path)) {
+        error = core::tr(L"This file isn't inside the archive.");
+        return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+    }
+
+    const std::vector<std::wstring> parts = split_archive_internal(location.internal);
+    return mutate_nested_archive(
+        location.archive, parts, false,
+        [&](const std::wstring& archive, const std::wstring& internal,
+            std::wstring& mutate_error) {
+            const HRESULT result = replace_zip_entry(archive, internal, source_file);
+            if (FAILED(result)) {
+                mutate_error = result == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
+                                   ? core::tr(L"The item is no longer there.")
+                                   : format_hresult(result);
+            }
+            return result;
+        },
+        error);
+}
+
 HRESULT create_zip_from_items(const std::wstring& archive_path,
                               const std::vector<std::wstring>& paths, std::wstring& error) {
     error.clear();

@@ -87,6 +87,12 @@ HRESULT archive_delete_items(const std::vector<std::wstring>& paths, std::wstrin
 HRESULT archive_paste_items(const std::wstring& virtual_folder,
                             const std::vector<std::wstring>& paths, std::wstring& error);
 
+/// Replaces the contents of one file inside an archive with a real file on disk,
+/// including files stored in nested archives. Blocking; call from a worker
+/// thread.
+HRESULT archive_update_item_content(const std::wstring& virtual_path,
+                                    const std::wstring& source_file, std::wstring& error);
+
 /// Creates a new ZIP archive from real filesystem items and copies them into it.
 /// The archive must not exist yet. Blocking; call from a worker thread with COM
 /// initialized.
