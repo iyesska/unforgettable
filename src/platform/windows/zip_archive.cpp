@@ -276,8 +276,21 @@ bool find_zip64_positions(const std::uint8_t* record, std::size_t extra_offset,
     return false;
 }
 
-std::wstring make_temp_path(const std::wstring& directory) {
-    static std::atomic<unsigned long> counter{ 0 };
+std::uint16_t current_dos_date() {
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    const int year = now.wYear < 1980 ? 1980 : now.wYear;
+    return static_cast<std::uint16_t>(((year - 1980) << 9) | (now.wMonth << 5) | now.wDay);
+}
+
+std::uint16_t current_dos_time() {
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    return static_cast<std::uint16_t>((now.wHour << 11) | (now.wMinute << 5) |
+                                      (now.wSecond / 2));
+}
+
+std::wstring make_temp_path(const std::wstring& directory) {    static std::atomic<unsigned long> counter{ 0 };
     for (int attempt = 0; attempt < 32; ++attempt) {
         const std::wstring name =
             L"unforgettable-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
@@ -1210,6 +1223,281 @@ HRESULT create_empty_zip(const std::wstring& archive_path) {
     file.reset();
     if (FAILED(result)) {
         DeleteFileW(core::to_extended_path(archive_path).c_str());
+    }
+    return result;
+}
+
+HRESULT add_zip_entry(const std::wstring& archive_path, const std::wstring& name,
+                      const std::wstring& source_file, bool directory) {
+    std::wstring target = normalize_name(name);
+    if (archive_path.empty() || target.empty()) {
+        return E_INVALIDARG;
+    }
+    std::wstring entry_path = target;
+    if (directory) {
+        entry_path.push_back(L'/');
+    }
+    const std::vector<std::uint8_t> entry_name = utf8_bytes(entry_path);
+    if (entry_name.empty() || entry_name.size() > 0xFFFFU) {
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    }
+
+    RewriteSource source;
+    HRESULT result = open_rewrite_source(archive_path, source);
+    if (FAILED(result)) {
+        return result;
+    }
+    for (const ZipEntry& entry : source.entries) {
+        for (const std::wstring& existing : entry.names) {
+            if (same_name(normalize_name(existing), target)) {
+                return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+            }
+        }
+    }
+
+    std::uint64_t data_size = 0;
+    std::uint32_t data_crc = 0;
+    if (!directory && !source_file.empty()) {
+        if (!crc32_file(source_file, data_size, data_crc)) {
+            const DWORD error = GetLastError();
+            return HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_READ_FAULT : error);
+        }
+        if (data_size > 0xFFFFFFFFULL) {
+            return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+        }
+    }
+
+    const std::wstring directory_path = core::parent_path(archive_path);
+    const std::wstring temp_path =
+        make_temp_path(directory_path.empty() ? L"." : directory_path);
+    if (temp_path.empty()) {
+        const DWORD error = GetLastError();
+        return HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_CANNOT_MAKE : error);
+    }
+    ScopedHandle temp(CreateFileW(core::to_extended_path(temp_path).c_str(),
+                                  GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!temp.valid()) {
+        const DWORD error = GetLastError();
+        DeleteFileW(core::to_extended_path(temp_path).c_str());
+        return HRESULT_FROM_WIN32(error);
+    }
+
+    std::vector<std::uint8_t> copy_buffer(kCopyChunk);
+    result = copy_range(source.file.get(), temp.get(), 0, source.cd_offset, copy_buffer);
+    std::uint64_t position = source.cd_offset;
+    const std::uint64_t local_offset = position;
+
+    const std::uint16_t dos_date = current_dos_date();
+    const std::uint16_t dos_time = current_dos_time();
+    std::vector<std::uint8_t> local(30, 0);
+    write_u32(local.data(), kLocalHeaderSignature);
+    write_u16(local.data() + 4, 20);
+    write_u16(local.data() + 6, 0x0800U);
+    write_u16(local.data() + 8, 0);
+    write_u16(local.data() + 10, dos_time);
+    write_u16(local.data() + 12, dos_date);
+    write_u32(local.data() + 14, data_crc);
+    write_u32(local.data() + 18, static_cast<std::uint32_t>(data_size));
+    write_u32(local.data() + 22, static_cast<std::uint32_t>(data_size));
+    write_u16(local.data() + 26, static_cast<std::uint16_t>(entry_name.size()));
+    write_u16(local.data() + 28, 0);
+    if (SUCCEEDED(result) &&
+        (!write_exact(temp.get(), local.data(), local.size()) ||
+         !write_exact(temp.get(), entry_name.data(), entry_name.size()))) {
+        const DWORD error = GetLastError();
+        result = HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : error);
+    }
+    position += local.size() + entry_name.size();
+
+    if (SUCCEEDED(result) && data_size > 0) {
+        ScopedHandle input(CreateFileW(core::to_extended_path(source_file).c_str(), GENERIC_READ,
+                                       FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+        if (!input.valid()) {
+            result = HRESULT_FROM_WIN32(GetLastError());
+        }
+        std::uint64_t remaining = data_size;
+        while (SUCCEEDED(result) && remaining > 0) {
+            const DWORD request =
+                static_cast<DWORD>(std::min<std::uint64_t>(remaining, copy_buffer.size()));
+            DWORD read = 0;
+            if (ReadFile(input.get(), copy_buffer.data(), request, &read, nullptr) == FALSE ||
+                read == 0) {
+                result = HRESULT_FROM_WIN32(ERROR_READ_FAULT);
+                break;
+            }
+            if (!write_exact(temp.get(), copy_buffer.data(), read)) {
+                const DWORD error = GetLastError();
+                result = HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : error);
+                break;
+            }
+            remaining -= read;
+        }
+    }
+    position += data_size;
+
+    const std::uint64_t cd_start = position;
+    for (std::size_t index = 0; SUCCEEDED(result) && index < source.entries.size(); ++index) {
+        const std::vector<std::uint8_t>& record = source.entries[index].record;
+        if (!write_exact(temp.get(), record.data(), record.size())) {
+            const DWORD error = GetLastError();
+            result = HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : error);
+            break;
+        }
+        position += record.size();
+    }
+
+    std::vector<std::uint8_t> zip64_extra;
+    std::uint32_t central_offset = static_cast<std::uint32_t>(local_offset);
+    if (local_offset > 0xFFFFFFFFULL) {
+        central_offset = 0xFFFFFFFFU;
+        zip64_extra.resize(12, 0);
+        write_u16(zip64_extra.data(), 0x0001U);
+        write_u16(zip64_extra.data() + 2, 8);
+        write_u64(zip64_extra.data() + 4, local_offset);
+    }
+    std::vector<std::uint8_t> central(46, 0);
+    write_u32(central.data(), kCentralHeaderSignature);
+    write_u16(central.data() + 4, 20);
+    write_u16(central.data() + 6, zip64_extra.empty() ? 20 : 45);
+    write_u16(central.data() + 8, 0x0800U);
+    write_u16(central.data() + 10, 0);
+    write_u16(central.data() + 12, dos_time);
+    write_u16(central.data() + 14, dos_date);
+    write_u32(central.data() + 16, data_crc);
+    write_u32(central.data() + 20, static_cast<std::uint32_t>(data_size));
+    write_u32(central.data() + 24, static_cast<std::uint32_t>(data_size));
+    write_u16(central.data() + 28, static_cast<std::uint16_t>(entry_name.size()));
+    write_u16(central.data() + 30, static_cast<std::uint16_t>(zip64_extra.size()));
+    write_u16(central.data() + 32, 0);
+    write_u16(central.data() + 34, 0);
+    write_u16(central.data() + 36, 0);
+    write_u32(central.data() + 38, directory ? 0x10U : 0U);
+    write_u32(central.data() + 42, central_offset);
+    if (SUCCEEDED(result) &&
+        (!write_exact(temp.get(), central.data(), central.size()) ||
+         !write_exact(temp.get(), entry_name.data(), entry_name.size()) ||
+         (!zip64_extra.empty() &&
+          !write_exact(temp.get(), zip64_extra.data(), zip64_extra.size())))) {
+        const DWORD error = GetLastError();
+        result = HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : error);
+    }
+    position += central.size() + entry_name.size() + zip64_extra.size();
+
+    const std::uint64_t cd_size = position - cd_start;
+    const std::uint64_t total_entries = source.entries.size() + 1;
+    const bool zip64 = total_entries > 0xFFFFU || cd_start > 0xFFFFFFFFULL ||
+                       cd_size > 0xFFFFFFFFULL;
+    if (SUCCEEDED(result) && source.comment.size() > 0xFFFFU) {
+        result = HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+    }
+
+    std::vector<std::uint8_t> eocd(kEndFixedSize, 0);
+    if (SUCCEEDED(result)) {
+        if (zip64) {
+            std::uint8_t zip64_end[kZip64EndFixedSize]{};
+            write_u32(zip64_end, kZip64EndSignature);
+            write_u64(zip64_end + 4, 44);
+            write_u16(zip64_end + 12, 45);
+            write_u16(zip64_end + 14, 45);
+            write_u32(zip64_end + 16, 0);
+            write_u32(zip64_end + 20, 0);
+            write_u64(zip64_end + 24, total_entries);
+            write_u64(zip64_end + 32, total_entries);
+            write_u64(zip64_end + 40, cd_size);
+            write_u64(zip64_end + 48, cd_start);
+            if (!write_exact(temp.get(), zip64_end, sizeof(zip64_end))) {
+                const DWORD error = GetLastError();
+                result = HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : error);
+            }
+            std::uint8_t locator[kZip64LocatorSize]{};
+            if (SUCCEEDED(result)) {
+                write_u32(locator, kZip64LocatorSignature);
+                write_u32(locator + 4, 0);
+                write_u64(locator + 8, position);
+                write_u32(locator + 16, 1);
+                if (!write_exact(temp.get(), locator, sizeof(locator))) {
+                    const DWORD error = GetLastError();
+                    result =
+                        HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : error);
+                }
+            }
+            position += sizeof(zip64_end) + sizeof(locator);
+        }
+        write_u32(eocd.data(), kEndOfCentralSignature);
+        write_u16(eocd.data() + 4, 0);
+        write_u16(eocd.data() + 6, 0);
+        write_u16(eocd.data() + 8,
+                  zip64 ? 0xFFFFU : static_cast<std::uint16_t>(total_entries));
+        write_u16(eocd.data() + 10,
+                  zip64 ? 0xFFFFU : static_cast<std::uint16_t>(total_entries));
+        write_u32(eocd.data() + 12,
+                  zip64 ? 0xFFFFFFFFU : static_cast<std::uint32_t>(cd_size));
+        write_u32(eocd.data() + 16,
+                  zip64 ? 0xFFFFFFFFU : static_cast<std::uint32_t>(cd_start));
+        write_u16(eocd.data() + 20, static_cast<std::uint16_t>(source.comment.size()));
+        if (SUCCEEDED(result) &&
+            (!write_exact(temp.get(), eocd.data(), eocd.size()) ||
+             (!source.comment.empty() &&
+              !write_exact(temp.get(), source.comment.data(), source.comment.size())))) {
+            const DWORD error = GetLastError();
+            result = HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : error);
+        }
+    }
+
+    if (SUCCEEDED(result) &&
+        !verify_rewritten_archive(temp.get(), total_entries, cd_size, cd_start,
+                                  position + eocd.size() + source.comment.size(),
+                                  source.comment.size(), zip64)) {
+        result = HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
+    }
+    if (SUCCEEDED(result) && FlushFileBuffers(temp.get()) == FALSE) {
+        const DWORD error = GetLastError();
+        result = HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_WRITE_FAULT : error);
+    }
+
+    BY_HANDLE_FILE_INFORMATION information{};
+    const bool have_information = GetFileInformationByHandle(source.file.get(), &information) != FALSE;
+    temp.reset();
+    if (SUCCEEDED(result) && have_information) {
+        ScopedHandle metadata(CreateFileW(core::to_extended_path(temp_path).c_str(),
+                                          FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr,
+                                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+        if (metadata.valid()) {
+            SetFileTime(metadata.get(), &information.ftCreationTime,
+                        &information.ftLastAccessTime, &information.ftLastWriteTime);
+        }
+        SetFileAttributesW(core::to_extended_path(temp_path).c_str(),
+                           information.dwFileAttributes & ~FILE_ATTRIBUTE_READONLY);
+    }
+
+    if (SUCCEEDED(result)) {
+        const std::wstring extended_archive = core::to_extended_path(archive_path);
+        const std::wstring extended_temp = core::to_extended_path(temp_path);
+        bool replaced = false;
+        for (int attempt = 0; attempt < 20 && !replaced; ++attempt) {
+            replaced =
+                ReplaceFileW(extended_archive.c_str(), extended_temp.c_str(), nullptr,
+                             REPLACEFILE_WRITE_THROUGH, nullptr, nullptr) != FALSE;
+            if (!replaced && (GetLastError() == ERROR_SHARING_VIOLATION ||
+                              GetLastError() == ERROR_ACCESS_DENIED || attempt < 5)) {
+                Sleep(100);
+            } else {
+                break;
+            }
+        }
+        if (!replaced) {
+            replaced = MoveFileExW(extended_temp.c_str(), extended_archive.c_str(),
+                                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+        }
+        if (!replaced) {
+            result = HRESULT_FROM_WIN32(GetLastError());
+        }
+    }
+
+    if (FAILED(result)) {
+        DeleteFileW(core::to_extended_path(temp_path).c_str());
     }
     return result;
 }

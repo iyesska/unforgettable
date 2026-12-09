@@ -2270,7 +2270,7 @@ void MainWindow::create_folder(Pane pane) {
         return;
     }
     if (pane_in_archive(pane)) {
-        show_status_message(core::tr(L"New items can't be created inside an archive."));
+        create_item_in_archive(pane, true);
         return;
     }
     const std::wstring folder = path_for(pane);
@@ -2311,7 +2311,7 @@ void MainWindow::create_text_file(Pane pane) {
         return;
     }
     if (pane_in_archive(pane)) {
-        show_status_message(core::tr(L"New items can't be created inside an archive."));
+        create_item_in_archive(pane, false);
         return;
     }
     const std::wstring folder = path_for(pane);
@@ -2348,6 +2348,64 @@ void MainWindow::create_text_file(Pane pane) {
     focus_ = FocusArea::List;
     show_status_message(core::tr(L"Text file created."));
     refresh_pane(pane);
+}
+
+void MainWindow::create_item_in_archive(Pane pane, bool directory) {
+    if (search_active_for(pane)) {
+        show_status_message(core::tr(L"Exit search to create items."));
+        return;
+    }
+    const std::wstring folder = path_for(pane);
+    if (folder.empty()) {
+        return;
+    }
+
+    const auto taken = [&](const std::wstring& candidate) {
+        const auto listing = list_for(pane).listing_shared();
+        if (!listing || !listing->entries) {
+            return false;
+        }
+        for (const core::FileEntry& entry : *listing->entries) {
+            if (CompareStringOrdinal(entry.name.c_str(), static_cast<int>(entry.name.size()),
+                                     candidate.c_str(), static_cast<int>(candidate.size()),
+                                     TRUE) == CSTR_EQUAL) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    std::wstring name = directory ? core::tr(L"New folder")
+                                  : core::tr(L"New text document.txt");
+    int suffix = 2;
+    while (taken(name)) {
+        name = directory
+                   ? core::tr(L"New folder ({})", { std::to_wstring(suffix) })
+                   : core::tr(L"New text document ({}).txt", { std::to_wstring(suffix) });
+        ++suffix;
+    }
+
+    const UINT_PTR operation_id = next_operation_id_++;
+    std::wstring error;
+    if (!platform::create_archive_item(window_, folder, name, directory, operation_id, error)) {
+        platform::show_operation_error(
+            window_,
+            directory ? core::tr(L"The folder could not be created.")
+                      : core::tr(L"The file could not be created."),
+            error);
+        return;
+    }
+
+    if (pane == Pane::Secondary) {
+        secondary_pending_select_name_ = name;
+        secondary_pending_rename_name_ = name;
+    } else {
+        pending_select_name_ = name;
+        pending_rename_name_ = name;
+    }
+    active_operations_[operation_id] = core::tr(L"Created \"{}\".", { name });
+    focus_ = FocusArea::List;
+    show_status_message(core::tr(L"Creating \"{}\"…", { name }));
 }
 
 void MainWindow::compress_selection(Pane pane) {
@@ -3514,6 +3572,13 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
         items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
         items.push_back({ kCommandBackgroundRefresh, core::tr(L"Refresh"), L"F5", Icon::Refresh, false,
                           true, false, false, false });
+        if (!search_active_for(pane)) {
+            items.push_back({ kCommandBackgroundNewFolder, core::tr(L"New folder"),
+                              L"Ctrl+Shift+N", Icon::Folder, false, true, false, false, false });
+            items.push_back({ kCommandBackgroundNewTextFile, core::tr(L"New text file"), L"",
+                              Icon::File, false, true, false, false, false });
+            items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+        }
         if (pane == Pane::Primary) {
             items.push_back(
                 search_active_for(pane)

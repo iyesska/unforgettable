@@ -474,6 +474,27 @@ HRESULT run_compress(CompressRequest request) {
     return result;
 }
 
+struct CreateArchiveItemRequest {
+    HWND owner = nullptr;
+    std::wstring folder;
+    std::wstring name;
+    bool directory = false;
+    UINT_PTR operation_id = 0;
+};
+
+HRESULT run_create_archive_item(CreateArchiveItemRequest request) {
+    HRESULT result =
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (SUCCEEDED(result)) {
+        std::wstring error;
+        result = archive_create_item(request.folder, request.name, request.directory, error);
+        CoUninitialize();
+    }
+    PostMessageW(request.owner, kFileOperationFinishedMessage,
+                 static_cast<WPARAM>(request.operation_id), static_cast<LPARAM>(result));
+    return result;
+}
+
 struct ArchiveEditRequest {
     HWND owner = nullptr;
     std::wstring virtual_path;
@@ -726,9 +747,33 @@ bool compress_items(HWND owner, const std::vector<std::wstring>& paths,
     return true;
 }
 
+bool create_archive_item(HWND owner, const std::wstring& virtual_folder,
+                         const std::wstring& name, bool directory, UINT_PTR operation_id,
+                         std::wstring& error) {
+    if (virtual_folder.empty() || name.empty()) {
+        error = core::tr(L"The item could not be created.");
+        return false;
+    }
+
+    CreateArchiveItemRequest request;
+    request.owner = owner;
+    request.folder = virtual_folder;
+    request.name = name;
+    request.directory = directory;
+    request.operation_id = operation_id;
+    try {
+        std::thread([request = std::move(request)]() mutable {
+            run_create_archive_item(std::move(request));
+        }).detach();
+    } catch (const std::system_error&) {
+        error = core::tr(L"The background operation could not be started.");
+        return false;
+    }
+    return true;
+}
+
 bool open_archive_entry_for_edit(HWND owner, const std::wstring& virtual_path,
-                                 UINT_PTR edit_id, std::wstring& error) {
-    if (virtual_path.empty()) {
+                                 UINT_PTR edit_id, std::wstring& error) {    if (virtual_path.empty()) {
         error = core::tr(L"The item could not be opened.");
         return false;
     }

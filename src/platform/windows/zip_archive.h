@@ -31,4 +31,10 @@ HRESULT rename_zip_entry(const std::wstring& archive_path, const std::wstring& o
 /// Creates an empty, valid ZIP archive. Fails if the file already exists.
 HRESULT create_empty_zip(const std::wstring& archive_path);
 
+/// Adds one file or empty folder to an existing archive, preserving every other
+/// entry. `source_file` may be empty for an empty file. The name is stored
+/// UTF-8 and folders get a trailing slash.
+HRESULT add_zip_entry(const std::wstring& archive_path, const std::wstring& name,
+                      const std::wstring& source_file, bool directory);
+
 } // namespace uf::platform

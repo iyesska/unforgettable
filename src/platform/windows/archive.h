@@ -93,6 +93,11 @@ HRESULT archive_paste_items(const std::wstring& virtual_folder,
 HRESULT archive_update_item_content(const std::wstring& virtual_path,
                                     const std::wstring& source_file, std::wstring& error);
 
+/// Creates an empty folder or text file inside an archive folder, including
+/// nested archives. Blocking; call from a worker thread with COM initialized.
+HRESULT archive_create_item(const std::wstring& virtual_folder, const std::wstring& name,
+                            bool directory, std::wstring& error);
+
 /// Creates a new ZIP archive from real filesystem items and copies them into it.
 /// The archive must not exist yet. Blocking; call from a worker thread with COM
 /// initialized.

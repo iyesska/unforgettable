@@ -17,11 +17,11 @@ struct SearchOptions {
     /// kMaxContentBytes. Names always match; contents are only read for files
     /// whose path did not match.
     bool search_contents = false;
-    std::size_t max_results = 2000;
+    std::size_t max_results = 10000;
 };
 
 /// Largest file the optional content search reads, in bytes.
-constexpr std::uint64_t kMaxContentBytes = 1024U * 1024U;
+constexpr std::uint64_t kMaxContentBytes = 16U * 1024U * 1024U;
 
 struct SearchResult {
     /// Matches with their path relative to the search root in `name`.

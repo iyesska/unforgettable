@@ -438,3 +438,81 @@ UF_TEST(archive_update_rejects_missing_entry) {
     UF_CHECK(!error.empty());
     UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\deep\\leaf.txt") == "leaf");
 }
+
+UF_TEST(archive_creates_folders_and_text_files) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.write_file(L"seed.zip", make_zip({ { "seed.txt", "x" } })));
+    const std::wstring archive = temp.child(L"seed.zip");
+
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED |
+                                                    COINIT_DISABLE_OLE1DDE);
+    std::wstring error;
+    const HRESULT folder = archive_create_item(archive, L"New folder", true, error);
+    const HRESULT file = archive_create_item(archive, L"New text document.txt", false, error);
+    if (SUCCEEDED(com)) {
+        CoUninitialize();
+    }
+    UF_REQUIRE(folder == S_OK);
+    UF_REQUIRE(file == S_OK);
+
+    std::vector<uf::core::FileEntry> entries;
+    UF_REQUIRE(enumerate_archive(archive + L"\\New folder", entries, error));
+    UF_CHECK(entries.empty());
+    UF_CHECK(read_entry(archive + L"\\New text document.txt").empty());
+    UF_CHECK(read_entry(archive + L"\\seed.txt") == "x");
+}
+
+UF_TEST(archive_creates_items_inside_nested_archives) {
+    NestedArchive fixture;
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED |
+                                                    COINIT_DISABLE_OLE1DDE);
+    std::wstring error;
+    const HRESULT folder =
+        archive_create_item(fixture.outer + L"\\inner.zip", L"New folder", true, error);
+    const HRESULT file = archive_create_item(
+        fixture.outer + L"\\inner.zip\\deep", L"New text document.txt", false, error);
+    if (SUCCEEDED(com)) {
+        CoUninitialize();
+    }
+    UF_REQUIRE(folder == S_OK);
+    UF_REQUIRE(file == S_OK);
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\deep\\New text document.txt").empty());
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\inside.txt") == "nested content");
+}
+
+UF_TEST(archive_create_item_rejects_existing_name) {
+    NestedArchive fixture;
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED |
+                                                    COINIT_DISABLE_OLE1DDE);
+    std::wstring error;
+    const HRESULT result =
+        archive_create_item(fixture.outer + L"\\inner.zip", L"inside.txt", false, error);
+    if (SUCCEEDED(com)) {
+        CoUninitialize();
+    }
+    UF_CHECK(FAILED(result));
+    UF_CHECK(!error.empty());
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\inside.txt") == "nested content");
+}
+
+UF_TEST(archive_create_item_rejects_existing_folder) {
+    NestedArchive fixture;
+    std::wstring error;
+    UF_CHECK(FAILED(archive_create_item(fixture.outer + L"\\inner.zip", L"deep", true, error)));
+    UF_CHECK(!error.empty());
+    UF_CHECK(read_entry(fixture.outer + L"\\inner.zip\\deep\\leaf.txt") == "leaf");
+}
+
+UF_TEST(archive_adds_a_file_with_content) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.write_file(L"seed.zip", make_zip({ { "a.txt", "alpha" } })));
+    UF_REQUIRE(temp.write_file(L"payload.bin", "payload"));
+
+    const std::wstring archive = temp.child(L"seed.zip");
+    UF_REQUIRE(add_zip_entry(archive, L"docs/payload.bin", temp.child(L"payload.bin"), false) ==
+               S_OK);
+    UF_CHECK(read_entry(archive + L"\\docs\\payload.bin") == "payload");
+    UF_CHECK(read_entry(archive + L"\\a.txt") == "alpha");
+    UF_CHECK(add_zip_entry(archive, L"docs/payload.bin", temp.child(L"payload.bin"), false) ==
+             HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
+}

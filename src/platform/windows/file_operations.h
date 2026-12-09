@@ -52,6 +52,12 @@ bool compress_items(HWND owner, const std::vector<std::wstring>& paths,
                     const std::wstring& archive_path, UINT_PTR operation_id,
                     std::wstring& error);
 
+/// Creates an empty folder or text file inside an archive folder, including
+/// nested archives. Runs detached and posts kFileOperationFinishedMessage.
+bool create_archive_item(HWND owner, const std::wstring& virtual_folder,
+                         const std::wstring& name, bool directory, UINT_PTR operation_id,
+                         std::wstring& error);
+
 /// Renames an item inside a ZIP archive, including items and folders stored in
 /// nested archives. Runs detached and posts kFileOperationFinishedMessage.
 bool rename_archive_entry(HWND owner, const std::wstring& virtual_path,

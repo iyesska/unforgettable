@@ -1024,6 +1024,51 @@ HRESULT archive_paste_items(const std::wstring& virtual_folder,
         error);
 }
 
+HRESULT archive_create_item(const std::wstring& virtual_folder, const std::wstring& name,
+                            bool directory, std::wstring& error) {
+    error.clear();
+    if (virtual_folder.empty() || name.empty() || name == L"." || name == L".." ||
+        name.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos) {
+        error = core::tr(L"The item could not be created.");
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    }
+    const ArchiveLocation location = locate_archive(virtual_folder);
+    if (!location.valid()) {
+        error = core::tr(L"The archive couldn't be opened. It may be damaged or not a ZIP file.");
+        return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME);
+    }
+
+    std::vector<core::FileEntry> entries;
+    std::wstring enumerate_error;
+    if (!enumerate_archive(virtual_folder, entries, enumerate_error)) {
+        error = enumerate_error.empty()
+                    ? core::tr(L"The archive couldn't be opened. It may be damaged or not a ZIP "
+                               L"file.")
+                    : std::move(enumerate_error);
+        return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+    }
+    for (const core::FileEntry& entry : entries) {
+        if (same_name(entry.name, name)) {
+            error = core::tr(L"\"{}\" already exists.", { name });
+            return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+        }
+    }
+
+    const std::vector<std::wstring> parts = split_archive_internal(location.internal);
+    return mutate_nested_archive(
+        location.archive, parts, true,
+        [&](const std::wstring& archive, const std::wstring& internal,
+            std::wstring& mutate_error) {
+            const std::wstring entry = join_archive_internal(internal, name);
+            const HRESULT result = add_zip_entry(archive, entry, L"", directory);
+            if (FAILED(result) && mutate_error.empty()) {
+                mutate_error = format_hresult(result);
+            }
+            return result;
+        },
+        error);
+}
+
 HRESULT archive_update_item_content(const std::wstring& virtual_path,
                                     const std::wstring& source_file, std::wstring& error) {
     error.clear();
