@@ -1039,6 +1039,19 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
                 ++visible_columns;
             }
         }
+        std::wstring sort_label;
+        for (std::size_t column = 0; column < list.column_count(); ++column) {
+            if (list.column_sort_key(column) == sort_.key) {
+                sort_label = list.column_label(column);
+                break;
+            }
+        }
+        if (!sort_label.empty()) {
+            node.item_status =
+                sort_.ascending
+                    ? core::tr(L"Sorted by {} ascending", { sort_label })
+                    : core::tr(L"Sorted by {} descending", { sort_label });
+        }
 
         const std::size_t row_count = list.row_count();
         node.grid = true;
@@ -1127,6 +1140,10 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
             }
             header.control_type = UIA_ButtonControlTypeId;
             header.bounds = accessibility_bounds(list.column_rect(column));
+            if (list.column_sort_key(column) == sort_.key) {
+                header.item_status = sort_.ascending ? core::tr(L"Sorted ascending")
+                                                     : core::tr(L"Sorted descending");
+            }
             header.invokable = true;
             header.focusable = true;
             columns_group.children.push_back(std::move(header));

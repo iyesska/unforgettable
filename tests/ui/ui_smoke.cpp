@@ -662,6 +662,40 @@ int main(int argc, char** argv) {
                   "the Name column and the other visible headers are accessible buttons");
         }
 
+        // The active sort is published as item status, so a screen reader can
+        // tell which column orders the folder and in which direction.
+        {
+            ComPtr<IUIAutomationElement> columns =
+                find_by_id(automation.Get(), window.Get(), L"pane.primary.columns");
+            int sort_headers = 0;
+            bool header_status_valid = true;
+            for (const ComPtr<IUIAutomationElement>& header :
+                 columns != nullptr ? children(automation.Get(), columns.Get())
+                                    : std::vector<ComPtr<IUIAutomationElement>>{}) {
+                const std::wstring status =
+                    read_string(header.Get(), UIA_ItemStatusPropertyId);
+                if (status.empty()) {
+                    continue;
+                }
+                ++sort_headers;
+                header_status_valid =
+                    header_status_valid &&
+                    (status.find(L"ascend") != std::wstring::npos ||
+                     status.find(L"descend") != std::wstring::npos);
+            }
+            std::printf("[ %s ] the sorted column reports its direction\n",
+                        sort_headers == 1 && header_status_valid ? "PASS" : "FAIL");
+            check(sort_headers == 1,
+                  "exactly one column header reports the active sort");
+            check(header_status_valid,
+                  "the active column reports ascending or descending");
+
+            const std::wstring list_status =
+                read_string(list.Get(), UIA_ItemStatusPropertyId);
+            check(!list_status.empty(),
+                  "the file list reports the folder sort order");
+        }
+
         // The file list is a data grid: clients can read its row and visible
         // column counts and locate the item that fills a position.
         {

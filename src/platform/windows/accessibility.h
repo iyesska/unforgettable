@@ -29,6 +29,9 @@ struct AccessibilityNode {
     std::wstring name;
     std::wstring help;
     std::wstring value;
+    /// Read by assistive technology as ItemStatus, e.g. the active sort
+    /// direction of a column or the sort order of the whole list.
+    std::wstring item_status;
     CONTROLTYPEID control_type = UIA_PaneControlTypeId;
     RECT bounds{};
     int position_in_set = 0;

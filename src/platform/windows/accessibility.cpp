@@ -735,6 +735,11 @@ HRESULT Element::GetPropertyValue(PROPERTYID property, VARIANT* value) {
     case UIA_HelpTextPropertyId:
         set_string(*value, node->help);
         break;
+    case UIA_ItemStatusPropertyId:
+        if (!node->item_status.empty()) {
+            set_string(*value, node->item_status);
+        }
+        break;
     case UIA_AutomationIdPropertyId:
         set_string(*value, node->id);
         break;
