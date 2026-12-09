@@ -37,6 +37,12 @@ UF_TEST(localization_spanish_strings) {
     UF_CHECK(tr(L"Open folder") == L"Abrir carpeta");
     UF_CHECK(tr(L"Quick Look") == L"Vista rápida");
     UF_CHECK(tr(L"Nothing to undo.") == L"No hay nada que deshacer.");
+    UF_CHECK(tr(L"Reading folder.") == L"Leyendo la carpeta.");
+    UF_CHECK(tr(L"Password-protected entries aren't supported.") ==
+             L"No se admiten entradas protegidas con contraseña.");
+    UF_CHECK(tr(L"The temporary folder could not be created.") ==
+             L"No se pudo crear la carpeta temporal.");
+    UF_CHECK(tr(L"The item could not be opened.") == L"No se pudo abrir el elemento.");
     UF_CHECK(tr(L"Not translated") == L"Not translated");
 }
 
