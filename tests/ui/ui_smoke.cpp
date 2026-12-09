@@ -603,6 +603,23 @@ int main(int argc, char** argv) {
                 tab_switched ? "PASS" : "FAIL");
     check(tab_switched, "the previous tab stops reporting itself as selected");
 
+    new_tab = find_by_id(automation.Get(), window.Get(), L"tab.new");
+    check(invoke(new_tab.Get()), "the new tab button still accepts an invoke request");
+    ComPtr<IUIAutomationElement> third_tab;
+    const bool third_tab_created = wait_for_app(
+        [&] {
+            third_tab = find_by_id(automation.Get(), window.Get(), L"tab.2");
+            return third_tab != nullptr;
+        },
+        kActionTimeoutMs, process);
+    check(third_tab_created, "a third tab appears");
+    const bool selection_refreshed = wait_for_app(
+        [&] { return selected(third_tab.Get()) && !selected(first_tab.Get()); },
+        kActionTimeoutMs, process);
+    std::printf("[ %s ] a structural refresh keeps the tab selection accurate\n",
+                selection_refreshed ? "PASS" : "FAIL");
+    check(selection_refreshed, "the old tab no longer reports itself as selected");
+
     ComPtr<IUIAutomationElement> settings =
         find_by_id(automation.Get(), window.Get(), L"toolbar.settings");
     check(invoke(settings.Get()), "the settings button accepts an invoke request");

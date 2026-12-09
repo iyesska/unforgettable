@@ -232,7 +232,10 @@ struct Host {
             std::lock_guard<std::mutex> lock(mutex);
             tree = std::move(next);
             selection_parents = std::move(parents);
+            selections.clear();
             overrides.clear();
+            focused_id.clear();
+            has_focus_override = false;
         }
         dirty.store(false, std::memory_order_release);
         refresh_pending.store(false);
