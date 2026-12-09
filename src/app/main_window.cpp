@@ -3971,6 +3971,13 @@ void MainWindow::begin_search() {
         tab.search_query = seed;
         tab.search_root = current_path_;
         file_list_.SetFilter({});
+        if (seed.empty()) {
+            const bool in_archive = platform::locate_archive(current_path_).valid();
+            file_list_.SetEmptyMessage(
+                core::tr(L"Type to search"),
+                in_archive ? core::tr(L"Search this archive by name.")
+                           : core::tr(L"Search this folder and its subfolders by name."));
+        }
         update_toolbar();
         if (!seed.empty()) {
             start_search(seed);
@@ -4001,6 +4008,7 @@ void MainWindow::end_search(bool reload) {
     tab.search_root.clear();
     KillTimer(window_, kSearchTimerId);
     file_list_.SetFilter({});
+    file_list_.SetEmptyMessage({}, {});
     file_list_.SetLoading(false);
     update_toolbar();
     if (reload && !current_path_.empty()) {
@@ -4026,6 +4034,7 @@ void MainWindow::start_search(std::wstring query) {
     }
     tab.search_root = current_path_;
     tab.search_running = true;
+    file_list_.SetEmptyMessage({}, {});
     file_list_.SetLoading(true);
     loading_ = true;
     tab.loading = true;
