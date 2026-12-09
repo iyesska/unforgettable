@@ -799,6 +799,16 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         tab.size_of_set = static_cast<int>(tab_count);
         tabs.children.push_back(std::move(tab));
     }
+    if (tab_strip_.CanScrollLeft()) {
+        tabs.children.push_back(title_button(L"tab.scroll-left",
+                                              core::tr(L"Scroll tabs left"),
+                                              tab_strip_.scroll_left_rect()));
+    }
+    if (tab_strip_.CanScrollRight()) {
+        tabs.children.push_back(title_button(L"tab.scroll-right",
+                                              core::tr(L"Scroll tabs right"),
+                                              tab_strip_.scroll_right_rect()));
+    }
     tabs.children.push_back(
         title_button(L"tab.new", core::tr(L"New tab"), tab_strip_.new_tab_rect()));
     root.children.push_back(std::move(tabs));
@@ -1108,6 +1118,17 @@ void MainWindow::accessibility_action(const std::wstring& id,
     if (id == L"tab.new") {
         if (action == platform::AccessibilityAction::Invoke) {
             create_new_tab();
+        }
+        return;
+    }
+    if (id == L"tab.scroll-left" || id == L"tab.scroll-right") {
+        if (action == platform::AccessibilityAction::Invoke) {
+            const bool changed =
+                tab_strip_.ScrollPage(id == L"tab.scroll-left" ? -1 : 1);
+            if (changed) {
+                notify_accessibility_structure(L"tabs");
+                invalidate_all();
+            }
         }
         return;
     }
@@ -5194,6 +5215,14 @@ std::wstring MainWindow::hover_hint_at(float x, float y) const {
     }
     const D2D1_POINT_2F point = D2D1::Point2F(x, y);
     if (ui::contains(tab_strip_.bounds(), point)) {
+        if (tab_strip_.CanScrollLeft() &&
+            ui::contains(tab_strip_.scroll_left_rect(), point)) {
+            return core::tr(L"Scroll tabs left");
+        }
+        if (tab_strip_.CanScrollRight() &&
+            ui::contains(tab_strip_.scroll_right_rect(), point)) {
+            return core::tr(L"Scroll tabs right");
+        }
         const int index = tab_strip_.TabIndexAt(x, y);
         if (index >= 0 && static_cast<std::size_t>(index) < tabs_.size()) {
             return static_cast<std::size_t>(index) == active_tab_

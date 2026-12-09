@@ -1091,6 +1091,82 @@ int main(int argc, char** argv) {
         const int minimum_height = MulDiv(620, static_cast<int>(window_dpi == 0 ? 96 : window_dpi), 96);
         SetWindowPos(app_window, nullptr, 0, 0, minimum_width, minimum_height,
                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+
+        // With more tabs than fit, the new-tab button stays pinned and visible
+        // scroll arrows appear. Both are real, focusable UI Automation buttons.
+        bool many_tabs = true;
+        for (int index = 3; index <= 6 && many_tabs; ++index) {
+            ComPtr<IUIAutomationElement> current =
+                find_window(automation.Get(), process.id());
+            ComPtr<IUIAutomationElement> new_tab_button =
+                current != nullptr
+                    ? find_by_id(automation.Get(), current.Get(), L"tab.new")
+                    : nullptr;
+            if (!invoke(new_tab_button.Get())) {
+                many_tabs = false;
+                break;
+            }
+            const std::wstring created_id = L"tab." + std::to_wstring(index);
+            many_tabs = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> window_now =
+                        find_window(automation.Get(), process.id());
+                    return window_now != nullptr &&
+                           find_by_id(automation.Get(), window_now.Get(),
+                                      created_id.c_str()) != nullptr;
+                },
+                kActionTimeoutMs, process);
+        }
+        std::printf("[ %s ] extra tabs overflow the strip\n", many_tabs ? "PASS" : "FAIL");
+        check(many_tabs, "seven tabs are created for the overflow test");
+
+        ComPtr<IUIAutomationElement> tabs_node =
+            find_by_id(automation.Get(), window.Get(), L"tabs");
+        ComPtr<IUIAutomationElement> pinned_new_tab =
+            find_by_id(automation.Get(), window.Get(), L"tab.new");
+        const RECT tabs_rect = read_rect(tabs_node.Get());
+        const RECT pinned_rect = read_rect(pinned_new_tab.Get());
+        const bool new_tab_pinned =
+            tabs_node != nullptr && pinned_new_tab != nullptr &&
+            pinned_rect.left >= tabs_rect.left && pinned_rect.right <= tabs_rect.right &&
+            pinned_rect.top >= tabs_rect.top && pinned_rect.bottom <= tabs_rect.bottom;
+        std::printf("[ %s ] the new tab button stays inside the strip\n",
+                    new_tab_pinned ? "PASS" : "FAIL");
+        check(new_tab_pinned, "the new tab button remains pinned when tabs overflow");
+
+        ComPtr<IUIAutomationElement> scroll_left;
+        const bool left_ready = wait_for_app(
+            [&] {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                if (current == nullptr) {
+                    return false;
+                }
+                scroll_left =
+                    find_by_id(automation.Get(), current.Get(), L"tab.scroll-left");
+                return scroll_left != nullptr;
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] overflowing tabs expose a scroll button\n",
+                    left_ready ? "PASS" : "FAIL");
+        check(left_ready, "an overflowing tab strip exposes its scroll button");
+
+        if (left_ready) {
+            check(invoke(scroll_left.Get()), "the tab scroll button accepts an invoke request");
+            const bool right_ready = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    return current != nullptr &&
+                           find_by_id(automation.Get(), current.Get(),
+                                      L"tab.scroll-right") != nullptr;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] scrolling back exposes the opposite button\n",
+                        right_ready ? "PASS" : "FAIL");
+            check(right_ready, "scrolled tabs expose the reverse scroll button");
+        }
+
         const std::wstring deep_folder = folder + L"\\Folder\\Level one\\Level two";
         ComPtr<IUIAutomationElement> path_node =
             find_by_id(automation.Get(), window.Get(), L"toolbar.path");

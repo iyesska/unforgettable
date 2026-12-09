@@ -89,6 +89,8 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     { L"Exit search to create items.", L"Sal de la búsqueda para crear elementos." },
     { L"Select a folder", L"Selecciona una carpeta" },
     { L"New tab", L"Nueva pestaña" },
+    { L"Scroll tabs left", L"Desplazar pestañas a la izquierda" },
+    { L"Scroll tabs right", L"Desplazar pestañas a la derecha" },
     { L"Split view", L"Vista dividida" },
     { L"Close split view", L"Cerrar vista dividida" },
     { L"Split view on. Click a pane to work in it.",

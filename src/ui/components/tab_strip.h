@@ -44,15 +44,22 @@ public:
     bool OnMouseWheel(float delta);
     bool OnDoubleClick(float x, float y);
     void OnMouseLeave();
+    /// Scrolls the tab row by a page. `direction` is -1 for older tabs and +1
+    /// for newer ones. Returns whether the scroll position changed.
+    bool ScrollPage(int direction);
 
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
     [[nodiscard]] int TabIndexAt(float x, float y) const;
     [[nodiscard]] std::size_t tab_count() const noexcept;
     [[nodiscard]] D2D1_RECT_F tab_rect(std::size_t index) const;
     [[nodiscard]] D2D1_RECT_F new_tab_rect() const;
+    [[nodiscard]] D2D1_RECT_F scroll_left_rect() const noexcept;
+    [[nodiscard]] D2D1_RECT_F scroll_right_rect() const noexcept;
+    [[nodiscard]] bool CanScrollLeft() const noexcept;
+    [[nodiscard]] bool CanScrollRight() const noexcept;
 
 private:
-    enum class Part { None, Tab, Close, NewTab };
+    enum class Part { None, Tab, Close, NewTab, ScrollLeft, ScrollRight };
 
     struct TabLayout {
         D2D1_RECT_F rect{};
@@ -70,6 +77,8 @@ private:
 
     D2D1_RECT_F bounds_{};
     D2D1_RECT_F new_tab_rect_{};
+    D2D1_RECT_F scroll_left_rect_{};
+    D2D1_RECT_F scroll_right_rect_{};
     std::vector<TabLayout> layout_;
     std::vector<TabStripItem> items_;
     std::size_t active_ = 0;
