@@ -85,6 +85,26 @@ int log_unhandled_exception(EXCEPTION_POINTERS* information) {
                 reinterpret_cast<void*>(record->ExceptionInformation[1]),
                 reinterpret_cast<void*>(record->ExceptionInformation[2]));
     trace_event(buffer);
+    trace_value("main module base=%lld",
+                static_cast<long long>(reinterpret_cast<std::uintptr_t>(
+                    GetModuleHandleW(nullptr))));
+
+    void* frames[40]{};
+    const USHORT count = RtlCaptureStackBackTrace(0, 40, frames, nullptr);
+    trace_value("stack frame count=%lld", static_cast<long long>(count));
+    for (USHORT index = 0; index < count; ++index) {
+        HMODULE module = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(frames[index]), &module);
+        const auto offset = reinterpret_cast<std::uintptr_t>(frames[index]) -
+                            reinterpret_cast<std::uintptr_t>(module);
+        _snprintf_s(buffer, sizeof(buffer), _TRUNCATE,
+                    "frame %u pc=%p module=%p offset=0x%llX",
+                    static_cast<unsigned int>(index), frames[index], module,
+                    static_cast<unsigned long long>(offset));
+        trace_event(buffer);
+    }
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -4062,6 +4082,10 @@ void MainWindow::show_popup(std::vector<ui::MenuItem> items, D2D1_POINT_2F ancho
                             bool align_right, std::wstring heading, std::wstring footer) {
     popup_.Show(renderer_, std::move(items), anchor, align_right, std::move(heading),
                 std::move(footer));
+    trace_value("popup width=%lld",
+                static_cast<long long>(popup_.bounds().right - popup_.bounds().left));
+    trace_value("popup height=%lld",
+                static_cast<long long>(popup_.bounds().bottom - popup_.bounds().top));
     sync_popup_accessibility();
 }
 
@@ -5589,12 +5613,16 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         return 1;
 
     case WM_PAINT: {
+        trace_event("wm_paint enter");
         PAINTSTRUCT paint_struct{};
         BeginPaint(window_, &paint_struct);
+        trace_event("wm_paint began");
         if (initialized_) {
             paint();
         }
+        trace_event("wm_paint painted");
         EndPaint(window_, &paint_struct);
+        trace_event("wm_paint done");
         return 0;
     }
 
