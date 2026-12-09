@@ -244,7 +244,8 @@ private:
     void accessibility_action(const std::wstring& id, platform::AccessibilityAction action,
                               const std::wstring& value);
     void notify_accessibility_structure(std::wstring_view id);
-    void notify_accessibility_name(std::wstring_view id);
+    void notify_accessibility_name(std::wstring_view id, std::wstring name);
+    void notify_accessibility_value(std::wstring_view id, std::wstring value);
     void invalidate_accessibility();
     [[nodiscard]] RECT accessibility_bounds(D2D1_RECT_F bounds) const;
     [[nodiscard]] std::wstring accessibility_entry_id(Pane pane, std::size_t row,
@@ -279,6 +280,7 @@ private:
     std::wstring initial_path_;
     std::vector<TabState> tabs_;
     std::vector<std::wstring> accessibility_tab_titles_;
+    bool accessibility_filter_visible_ = false;
     std::vector<ClosedTab> closed_tabs_;
     std::size_t active_tab_ = 0;
     core::NavigationHistory history_;

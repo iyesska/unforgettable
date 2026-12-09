@@ -74,7 +74,8 @@ public:
                                         std::vector<std::wstring> selected_ids,
                                         std::optional<std::wstring> focused_id) = 0;
     virtual void NotifyFocusChanged(std::wstring_view node_id) = 0;
-    virtual void NotifyNameChanged(std::wstring_view node_id) = 0;
+    virtual void NotifyNameChanged(std::wstring_view node_id, std::wstring name) = 0;
+    virtual void NotifyValueChanged(std::wstring_view node_id, std::wstring value) = 0;
 };
 
 std::shared_ptr<AccessibilityProvider> CreateAccessibilityProvider(

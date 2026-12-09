@@ -994,9 +994,15 @@ void MainWindow::notify_accessibility_structure(std::wstring_view id) {
     }
 }
 
-void MainWindow::notify_accessibility_name(std::wstring_view id) {
+void MainWindow::notify_accessibility_name(std::wstring_view id, std::wstring name) {
     if (accessibility_ != nullptr) {
-        accessibility_->NotifyNameChanged(id);
+        accessibility_->NotifyNameChanged(id, std::move(name));
+    }
+}
+
+void MainWindow::notify_accessibility_value(std::wstring_view id, std::wstring value) {
+    if (accessibility_ != nullptr) {
+        accessibility_->NotifyValueChanged(id, std::move(value));
     }
 }
 
@@ -1786,8 +1792,13 @@ void MainWindow::update_toolbar() {
     if (initialized_) {
         toolbar_.RefreshLayout(renderer_);
     }
-    notify_accessibility_name(L"toolbar.path");
-    notify_accessibility_name(L"toolbar.filter");
+    const bool filter_visible = toolbar_.HasActiveFilter() || toolbar_.IsFiltering();
+    if (filter_visible != accessibility_filter_visible_) {
+        accessibility_filter_visible_ = filter_visible;
+        notify_accessibility_structure(L"toolbar");
+    }
+    notify_accessibility_value(L"toolbar.path", toolbar_.path_text());
+    notify_accessibility_value(L"toolbar.filter", toolbar_.filter_text());
     if (accessibility_ != nullptr) {
         const std::wstring& current = path_for(focused_pane());
         const std::vector<ui::SidebarItem>& places = sidebar_.items();
@@ -1811,7 +1822,7 @@ void MainWindow::update_window_title() {
         }
     }
     SetWindowTextW(window_, title.c_str());
-    notify_accessibility_name(L"root");
+    notify_accessibility_name(L"root", title);
 }
 
 bool MainWindow::use_light_theme() const {
@@ -2208,8 +2219,6 @@ void MainWindow::on_directory_result() {
 
     if (accessibility_ != nullptr) {
         accessibility_->NotifyStructureChanged(L"pane.primary.list");
-        accessibility_->NotifyNameChanged(L"toolbar.path");
-        accessibility_->NotifyNameChanged(L"status");
     }
     invalidate_all();
 }
@@ -2268,7 +2277,6 @@ void MainWindow::on_secondary_result() {
     update_toolbar();
     if (accessibility_ != nullptr) {
         accessibility_->NotifyStructureChanged(L"pane.secondary.list");
-        accessibility_->NotifyNameChanged(L"status");
     }
     invalidate_all();
 }
@@ -4886,7 +4894,7 @@ void MainWindow::show_status_message(std::wstring message) {
         }
     }
     invalidate_status();
-    notify_accessibility_name(L"status");
+    notify_accessibility_name(L"status", ui::StatusBar::Describe(build_status_info()));
 }
 
 void MainWindow::handle_mouse_move(float x, float y) {

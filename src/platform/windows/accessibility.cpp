@@ -159,6 +159,11 @@ void index_selection_members(const AccessibilityNode& node,
     }
 }
 
+struct NodeOverride {
+    std::optional<std::wstring> name;
+    std::optional<std::wstring> value;
+};
+
 struct Host {
     std::atomic<HWND> window{ nullptr };
     DWORD ui_thread_id = 0;
@@ -227,6 +232,7 @@ struct Host {
             std::lock_guard<std::mutex> lock(mutex);
             tree = std::move(next);
             selection_parents = std::move(parents);
+            overrides.clear();
         }
         dirty.store(false, std::memory_order_release);
         refresh_pending.store(false);
@@ -314,11 +320,47 @@ struct Host {
         return focused_id == id;
     }
 
+    /// Applies a name or value that changed without a structural rebuild. The
+    /// override lives alongside the immutable tree and is cleared whenever a
+    /// fresh tree is published, because the builder then reads the live state.
+    bool set_name(const std::wstring& id, std::wstring name) {
+        std::lock_guard<std::mutex> lock(mutex);
+        NodeOverride& entry = overrides[id];
+        if (entry.name && *entry.name == name) {
+            return false;
+        }
+        entry.name = std::move(name);
+        return true;
+    }
+
+    bool set_value(const std::wstring& id, std::wstring value) {
+        std::lock_guard<std::mutex> lock(mutex);
+        NodeOverride& entry = overrides[id];
+        if (entry.value && *entry.value == value) {
+            return false;
+        }
+        entry.value = std::move(value);
+        return true;
+    }
+
+    std::optional<std::wstring> name_for(const std::wstring& id) const {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto found = overrides.find(id);
+        return found != overrides.end() ? found->second.name : std::nullopt;
+    }
+
+    std::optional<std::wstring> value_for(const std::wstring& id) const {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto found = overrides.find(id);
+        return found != overrides.end() ? found->second.value : std::nullopt;
+    }
+
     mutable std::mutex mutex;
     Tree tree;
     std::unordered_map<std::wstring, std::wstring> selection_parents;
     std::unordered_map<std::wstring, std::shared_ptr<const std::unordered_set<std::wstring>>>
         selections;
+    std::unordered_map<std::wstring, NodeOverride> overrides;
     std::wstring focused_id;
     bool has_focus_override = false;
 };
@@ -608,7 +650,11 @@ HRESULT Element::GetPropertyValue(PROPERTYID property, VARIANT* value) {
 
     switch (property) {
     case UIA_NamePropertyId:
-        set_string(*value, node->name);
+        if (std::optional<std::wstring> name = host_->name_for(id_)) {
+            set_string(*value, *name);
+        } else {
+            set_string(*value, node->name);
+        }
         break;
     case UIA_HelpTextPropertyId:
         set_string(*value, node->help);
@@ -690,7 +736,11 @@ HRESULT Element::GetPropertyValue(PROPERTYID property, VARIANT* value) {
         set_bool(*value, pattern_is_available(*node, UIA_ValuePatternId));
         break;
     case UIA_ValueValuePropertyId:
-        set_string(*value, node->value);
+        if (std::optional<std::wstring> text = host_->value_for(id_)) {
+            set_string(*value, *text);
+        } else {
+            set_string(*value, node->value);
+        }
         break;
     case UIA_ValueIsReadOnlyPropertyId:
         set_bool(*value, !node->editable);
@@ -994,7 +1044,8 @@ HRESULT Element::get_Value(BSTR* value) {
     *value = nullptr;
     const Resolved resolved = resolve();
     if (resolved.node != nullptr) {
-        *value = SysAllocString(resolved.node->value.c_str());
+        const std::wstring text = host_->value_for(id_).value_or(resolved.node->value);
+        *value = SysAllocString(text.c_str());
     }
     return S_OK;
 }
@@ -1083,8 +1134,10 @@ public:
         }
     }
 
-    void NotifyNameChanged(std::wstring_view node_id) override {
-        host_->invalidate();
+    void NotifyNameChanged(std::wstring_view node_id, std::wstring name) override {
+        if (!host_->set_name(std::wstring(node_id), name)) {
+            return;
+        }
         if (UiaClientsAreListening() == FALSE) {
             return;
         }
@@ -1095,9 +1148,30 @@ public:
         VARIANT old_value;
         VariantInit(&old_value);
         VARIANT new_value;
-        VariantInit(&new_value);
+        set_string(new_value, name);
         UiaRaiseAutomationPropertyChangedEvent(element.Get(), UIA_NamePropertyId, old_value,
                                                new_value);
+        VariantClear(&new_value);
+    }
+
+    void NotifyValueChanged(std::wstring_view node_id, std::wstring value) override {
+        if (!host_->set_value(std::wstring(node_id), value)) {
+            return;
+        }
+        if (UiaClientsAreListening() == FALSE) {
+            return;
+        }
+        ComPtr<Element> element = element_for_id(host_, node_id);
+        if (element == nullptr) {
+            return;
+        }
+        VARIANT old_value;
+        VariantInit(&old_value);
+        VARIANT new_value;
+        set_string(new_value, value);
+        UiaRaiseAutomationPropertyChangedEvent(element.Get(), UIA_ValueValuePropertyId,
+                                               old_value, new_value);
+        VariantClear(&new_value);
     }
 
 private:
