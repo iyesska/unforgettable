@@ -46,6 +46,9 @@ struct AccessibilityNode {
     /// Checkable menu items publish TogglePattern with their current state.
     bool toggleable = false;
     bool toggled = false;
+    /// Status text that receives live-region announcements publishes a polite
+    /// LiveSetting and raises LiveRegionChanged whenever it updates.
+    bool live_region = false;
     /// Containers that publish the ScrollPattern set this even when their
     /// content currently fits, so clients can query the axis state.
     bool scrollable = false;
@@ -91,6 +94,8 @@ public:
     virtual void NotifyFocusChanged(std::wstring_view node_id) = 0;
     virtual void NotifyNameChanged(std::wstring_view node_id, std::wstring name) = 0;
     virtual void NotifyValueChanged(std::wstring_view node_id, std::wstring value) = 0;
+    /// Announces the current name of a node marked with `live_region`.
+    virtual void NotifyLiveRegionChanged(std::wstring_view node_id) = 0;
 };
 
 std::shared_ptr<AccessibilityProvider> CreateAccessibilityProvider(

@@ -1184,6 +1184,7 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         L"status", ui::StatusBar::Describe(build_status_info()), UIA_TextControlTypeId,
         accessibility_bounds(status_bar_.bounds()));
     status.help = core::tr(L"Status");
+    status.live_region = true;
     root.children.push_back(std::move(status));
     return root;
 }
@@ -1203,6 +1204,12 @@ void MainWindow::notify_accessibility_name(std::wstring_view id, std::wstring na
 void MainWindow::notify_accessibility_value(std::wstring_view id, std::wstring value) {
     if (accessibility_ != nullptr) {
         accessibility_->NotifyValueChanged(id, std::move(value));
+    }
+}
+
+void MainWindow::notify_accessibility_live_region(std::wstring_view id) {
+    if (accessibility_ != nullptr) {
+        accessibility_->NotifyLiveRegionChanged(id);
     }
 }
 
@@ -5642,6 +5649,9 @@ void MainWindow::show_status_message(std::wstring message) {
     }
     invalidate_status();
     notify_accessibility_name(L"status", ui::StatusBar::Describe(build_status_info()));
+    if (!status_message_.empty()) {
+        notify_accessibility_live_region(L"status");
+    }
 }
 
 void MainWindow::handle_mouse_move(float x, float y) {

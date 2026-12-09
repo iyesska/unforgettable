@@ -14,6 +14,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cwchar>
@@ -121,6 +122,57 @@ bool wait_for(Predicate predicate, DWORD timeout_ms) {
     }
     return predicate();
 }
+
+/// Records LiveRegionChanged events so a test can prove that the status line
+/// announces action feedback to assistive technology.
+class LiveRegionHandler final : public IUIAutomationEventHandler {
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override {
+        if (object == nullptr) {
+            return E_INVALIDARG;
+        }
+        *object = nullptr;
+        if (iid == IID_IUnknown || iid == IID_IUIAutomationEventHandler) {
+            *object = static_cast<IUIAutomationEventHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return references_.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG remaining = references_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+        if (remaining == 0) {
+            delete this;
+        }
+        return remaining;
+    }
+
+    HRESULT STDMETHODCALLTYPE HandleAutomationEvent(IUIAutomationElement* sender,
+                                                    EVENTID event_id) override {
+        (void)sender;
+        if (event_id == UIA_LiveRegionChangedEventId) {
+            fired_.store(true, std::memory_order_relaxed);
+        }
+        return S_OK;
+    }
+
+    [[nodiscard]] bool fired() const {
+        return fired_.load(std::memory_order_relaxed);
+    }
+
+    void reset() {
+        fired_.store(false, std::memory_order_relaxed);
+    }
+
+private:
+    std::atomic<ULONG> references_{1};
+    std::atomic<bool> fired_{false};
+};
 
 class Process {
 public:
@@ -1920,6 +1972,78 @@ int main(int argc, char** argv) {
             std::printf("[ %s ] split view closes from the toolbar button\n",
                         split_closed ? "PASS" : "FAIL");
             check(split_closed, "the secondary pane disappears when split view closes");
+        }
+
+        // The status line is a polite live region. Toggling split view posts a
+        // status message, so a registered client must receive its
+        // LiveRegionChanged event and read the new text from the element.
+        {
+            ComPtr<IUIAutomationElement> current =
+                find_window(automation.Get(), process.id());
+            ComPtr<IUIAutomationElement> status =
+                current != nullptr
+                    ? find_by_id(automation.Get(), current.Get(), L"status")
+                    : nullptr;
+            const int live_setting = read_int(status.Get(), UIA_LiveSettingPropertyId);
+            std::printf("[ %s ] the status line is a polite live region\n",
+                        live_setting == static_cast<int>(LiveSetting::Polite) ? "PASS"
+                                                                             : "FAIL");
+            check(status != nullptr, "the status line is exposed");
+            check(live_setting == static_cast<int>(LiveSetting::Polite),
+                  "the status line publishes a polite live setting");
+
+            ComPtr<LiveRegionHandler> live_handler;
+            live_handler.Attach(new LiveRegionHandler());
+            const HRESULT listening =
+                current != nullptr
+                    ? automation->AddAutomationEventHandler(
+                          UIA_LiveRegionChangedEventId, current.Get(),
+                          TreeScope_Subtree, nullptr, live_handler.Get())
+                    : E_FAIL;
+            check(SUCCEEDED(listening),
+                  "a client can listen for live-region changes");
+
+            ComPtr<IUIAutomationElement> split =
+                find_by_id(automation.Get(), window.Get(), L"toolbar.split");
+            check(invoke(split.Get()),
+                  "split view can be toggled for the announcement test");
+            const bool announced = wait_for_app(
+                [&] {
+                    if (!live_handler->fired()) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> window_now =
+                        find_window(automation.Get(), process.id());
+                    ComPtr<IUIAutomationElement> status_now =
+                        window_now != nullptr
+                            ? find_by_id(automation.Get(), window_now.Get(), L"status")
+                            : nullptr;
+                    const std::wstring text =
+                        read_string(status_now.Get(), UIA_NamePropertyId);
+                    return text.starts_with(L"Split view on") ||
+                           text.starts_with(L"Vista dividida activada");
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] an action status update raises a live-region event\n",
+                        announced ? "PASS" : "FAIL");
+            check(announced, "assistive technology is notified of the status change");
+
+            split = find_by_id(automation.Get(), window.Get(), L"toolbar.split");
+            check(invoke(split.Get()), "split view closes after the announcement test");
+            const bool closed_again = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> window_now =
+                        find_window(automation.Get(), process.id());
+                    return window_now != nullptr &&
+                           find_by_id(automation.Get(), window_now.Get(),
+                                      L"pane.secondary.list") == nullptr;
+                },
+                kActionTimeoutMs, process);
+            check(closed_again, "the secondary pane is closed again");
+            if (SUCCEEDED(listening) && current != nullptr) {
+                automation->RemoveAutomationEventHandler(
+                    UIA_LiveRegionChangedEventId, current.Get(), live_handler.Get());
+            }
         }
 
         // Long paths collapse the middle breadcrumbs behind an ellipsis. Its

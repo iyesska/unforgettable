@@ -793,6 +793,10 @@ HRESULT Element::GetPropertyValue(PROPERTYID property, VARIANT* value) {
     case UIA_ToggleToggleStatePropertyId:
         set_int(*value, node->toggled ? ToggleState_On : ToggleState_Off);
         break;
+    case UIA_LiveSettingPropertyId:
+        set_int(*value, static_cast<int>(node->live_region ? LiveSetting::Polite
+                                                           : LiveSetting::Off));
+        break;
     case UIA_ScrollVerticallyScrollablePropertyId:
         set_bool(*value, node->vertically_scrollable);
         break;
@@ -1389,6 +1393,16 @@ public:
         UiaRaiseAutomationPropertyChangedEvent(element.Get(), UIA_ValueValuePropertyId,
                                                old_value, new_value);
         VariantClear(&new_value);
+    }
+
+    void NotifyLiveRegionChanged(std::wstring_view node_id) override {
+        if (UiaClientsAreListening() == FALSE) {
+            return;
+        }
+        ComPtr<Element> element = element_for_id(host_, node_id);
+        if (element != nullptr) {
+            UiaRaiseAutomationEvent(element.Get(), UIA_LiveRegionChangedEventId);
+        }
     }
 
 private:
