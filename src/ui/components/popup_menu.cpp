@@ -51,6 +51,7 @@ void PopupMenu::Show(Renderer& renderer, std::vector<MenuItem> items, D2D1_POINT
     pressed_ = -1;
     keyboard_active_ = false;
     keyboard_index_ = -1;
+    scroll_ = 0.0f;
     visible_ = !rows_.empty();
 
     if (!visible_) {
@@ -125,11 +126,19 @@ std::vector<PopupMenu::AccessibilityItem> PopupMenu::accessibility_items() const
         item.row = index;
         item.label = row.item.label;
         item.shortcut = row.item.shortcut;
-        // Rows keep their vertical offset relative to the popup, so translate
-        // them into client coordinates with the same padding that Paint and
-        // HitTest apply.
-        item.rect = D2D1::RectF(bounds_.left + kPadding, row.rect.top + bounds_.top,
-                               bounds_.right - kPadding, row.rect.bottom + bounds_.top);
+        // Rows keep their vertical offset relative to the scrollable content, so
+        // translate them into client coordinates with the viewport origin and
+        // the current scroll position. Only rows inside the viewport are
+        // exposed; a clipped menu scrolls instead of reporting invisible items.
+        const float row_top = row.rect.top + viewport_top() - scroll_;
+        const float row_bottom = row.rect.bottom + viewport_top() - scroll_;
+        if (row_bottom <= viewport_top() || row_top >= viewport_bottom()) {
+            continue;
+        }
+        item.rect = D2D1::RectF(bounds_.left + kPadding,
+                               std::max(row_top, viewport_top()),
+                               bounds_.right - kPadding,
+                               std::min(row_bottom, viewport_bottom()));
         item.enabled = row.item.enabled;
         item.checked = row.item.checked;
         item.interactive = row.interactive;
@@ -182,38 +191,49 @@ void PopupMenu::Layout(Renderer& renderer) {
     }
     const float width = std::min(kMaxWidth, content_width);
 
-    float height = kPadding * 2.0f;
-    if (!heading_.empty()) {
-        height += kHeadingHeight;
-    }
+    rows_height_ = 0.0f;
     for (const Row& row : rows_) {
         if (row.item.heading) {
-            height += kHeadingHeight;
+            rows_height_ += kHeadingHeight;
         } else if (row.item.separator) {
-            height += kSeparatorHeight;
+            rows_height_ += kSeparatorHeight;
         } else {
-            height += kItemHeight;
+            rows_height_ += kItemHeight;
         }
     }
-    if (!footer_.empty()) {
-        height += kFooterHeight;
-    }
 
+    const float chrome_height = kPadding * 2.0f +
+                                (heading_.empty() ? 0.0f : kHeadingHeight) +
+                                (footer_.empty() ? 0.0f : kFooterHeight);
+    const float full_height = chrome_height + rows_height_;
+    const float max_height = std::max(160.0f, renderer.height() - kMargin * 2.0f);
+    const float height = std::min(full_height, max_height);
     bounds_ = D2D1::RectF(0.0f, 0.0f, width, height);
 
-    float y = kPadding + (heading_.empty() ? 0.0f : kHeadingHeight);
+    // Rows keep a content-relative offset; Paint, HitTest and the accessibility
+    // snapshot add the viewport origin and subtract the scroll position.
+    float y = 0.0f;
     for (Row& row : rows_) {
+        float row_height = kItemHeight;
         if (row.item.heading) {
-            row.rect = D2D1::RectF(0.0f, y, width, y + kHeadingHeight);
-            y += kHeadingHeight;
+            row_height = kHeadingHeight;
         } else if (row.item.separator) {
-            row.rect = D2D1::RectF(0.0f, y, width, y + kSeparatorHeight);
-            y += kSeparatorHeight;
-        } else {
-            row.rect = D2D1::RectF(0.0f, y, width, y + kItemHeight);
-            y += kItemHeight;
+            row_height = kSeparatorHeight;
         }
+        row.rect = D2D1::RectF(0.0f, y, width, y + row_height);
+        y += row_height;
     }
+
+    const float view_height = std::max(0.0f, height - chrome_height);
+    scroll_ = std::clamp(scroll_, 0.0f, std::max(0.0f, rows_height_ - view_height));
+}
+
+float PopupMenu::viewport_top() const noexcept {
+    return bounds_.top + kPadding + (heading_.empty() ? 0.0f : kHeadingHeight);
+}
+
+float PopupMenu::viewport_bottom() const noexcept {
+    return bounds_.bottom - kPadding - (footer_.empty() ? 0.0f : kFooterHeight);
 }
 
 void PopupMenu::Paint(Renderer& renderer, const Theme& theme) {
@@ -256,14 +276,22 @@ void PopupMenu::Paint(Renderer& renderer, const Theme& theme) {
                                    theme.text_muted, 1.35f);
     }
 
+    const D2D1_RECT_F viewport =
+        D2D1::RectF(bounds_.left, viewport_top(), bounds_.right, viewport_bottom());
+    renderer.push_clip(viewport);
+
     for (std::size_t index = 0; index < rows_.size(); ++index) {
         const Row& row = rows_[index];
         const int row_index = static_cast<int>(index);
         D2D1_RECT_F rect = row.rect;
         rect.left = bounds_.left + kPadding;
         rect.right = bounds_.right - kPadding;
-        rect.top += bounds_.top;
-        rect.bottom += bounds_.top;
+        rect.top += viewport.top - scroll_;
+        rect.bottom += viewport.top - scroll_;
+
+        if (rect.bottom < viewport.top || rect.top > viewport.bottom) {
+            continue;
+        }
 
         if (row.item.separator) {
             if (ID2D1SolidColorBrush* line = renderer.brush(theme.border)) {
@@ -340,6 +368,27 @@ void PopupMenu::Paint(Renderer& renderer, const Theme& theme) {
                 D2D1::RectF(rect.right - 27.0f, rect.top + (kItemHeight - 13.0f) * 0.5f,
                             rect.right - 14.0f, rect.top + (kItemHeight + 13.0f) * 0.5f);
             draw_icon(renderer, Icon::Check, check_rect, theme.accent, 1.5f);
+        }
+    }
+
+    renderer.pop_clip();
+
+    const float view_height = viewport.bottom - viewport.top;
+    if (rows_height_ > view_height + 0.5f && view_height > 0.0f) {
+        const float track_top = viewport.top + 6.0f;
+        const float track_bottom = viewport.bottom - 6.0f;
+        const float track_height = std::max(0.0f, track_bottom - track_top);
+        const float thumb_height =
+            std::max(24.0f, track_height * view_height / rows_height_);
+        const float max_scroll = rows_height_ - view_height;
+        const float progress = max_scroll > 0.0f ? scroll_ / max_scroll : 0.0f;
+        const float thumb_top = track_top + (track_height - thumb_height) * progress;
+        if (ID2D1SolidColorBrush* thumb = renderer.brush(with_alpha(theme.text_muted, 0.4f))) {
+            target->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(bounds_.right - 8.0f, thumb_top,
+                                              bounds_.right - 5.0f, thumb_top + thumb_height),
+                                  1.5f, 1.5f),
+                thumb);
         }
     }
 
@@ -445,13 +494,28 @@ int PopupMenu::HitTest(float x, float y) const {
             continue;
         }
         D2D1_RECT_F rect = rows_[index].rect;
-        rect.top += bounds_.top;
-        rect.bottom += bounds_.top;
+        rect.top += viewport_top() - scroll_;
+        rect.bottom += viewport_top() - scroll_;
         if (::uf::ui::contains(rect, x, y)) {
             return static_cast<int>(index);
         }
     }
     return -1;
+}
+
+bool PopupMenu::OnMouseWheel(float delta) {
+    if (!visible_) {
+        return false;
+    }
+    const float view_height = std::max(0.0f, viewport_bottom() - viewport_top());
+    const float max_scroll = std::max(0.0f, rows_height_ - view_height);
+    if (max_scroll <= 0.0f) {
+        return true;
+    }
+    scroll_ = std::clamp(scroll_ - delta * (56.0f / 120.0f), 0.0f, max_scroll);
+    hovered_ = -1;
+    pressed_ = -1;
+    return true;
 }
 
 void PopupMenu::MoveSelection(int direction) {
@@ -471,9 +535,27 @@ void PopupMenu::MoveSelection(int direction) {
         }
         if (rows_[static_cast<std::size_t>(index)].interactive) {
             keyboard_index_ = index;
+            EnsureKeyboardVisible(index);
             return;
         }
     }
+}
+
+void PopupMenu::EnsureKeyboardVisible(int index) {
+    if (index < 0 || static_cast<std::size_t>(index) >= rows_.size()) {
+        return;
+    }
+    const float view_height = std::max(0.0f, viewport_bottom() - viewport_top());
+    if (view_height <= 0.0f) {
+        return;
+    }
+    const D2D1_RECT_F& rect = rows_[static_cast<std::size_t>(index)].rect;
+    if (rect.top < scroll_) {
+        scroll_ = rect.top;
+    } else if (rect.bottom > scroll_ + view_height) {
+        scroll_ = rect.bottom - view_height;
+    }
+    scroll_ = std::clamp(scroll_, 0.0f, std::max(0.0f, rows_height_ - view_height));
 }
 
 void PopupMenu::Execute(int index) {

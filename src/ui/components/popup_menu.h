@@ -61,6 +61,8 @@ public:
     bool OnMouseDown(float x, float y);
     bool OnMouseUp(float x, float y);
     bool OnKeyDown(UINT virtual_key);
+    /// Scrolls the row viewport when the menu is taller than the window.
+    bool OnMouseWheel(float delta);
 
 private:
     struct Row {
@@ -72,6 +74,9 @@ private:
     void Layout(Renderer& renderer);
     void Execute(int index);
     void MoveSelection(int direction);
+    void EnsureKeyboardVisible(int index);
+    [[nodiscard]] float viewport_top() const noexcept;
+    [[nodiscard]] float viewport_bottom() const noexcept;
     [[nodiscard]] int HitTest(float x, float y) const;
 
     bool visible_ = false;
@@ -79,6 +84,8 @@ private:
     std::wstring heading_;
     std::wstring footer_;
     D2D1_RECT_F bounds_{};
+    float rows_height_ = 0.0f;
+    float scroll_ = 0.0f;
     int hovered_ = -1;
     int pressed_ = -1;
     int keyboard_index_ = -1;

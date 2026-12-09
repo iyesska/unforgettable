@@ -5167,6 +5167,9 @@ void MainWindow::handle_mouse_wheel(float x, float y, float delta) {
 void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
     if (popup_.visible()) {
         popup_.OnKeyDown(key);
+        // Keyboard navigation can scroll the row viewport and highlight a new
+        // item, so the accessible menu has to be rebuilt.
+        invalidate_accessibility();
         invalidate_all();
         return;
     }
@@ -5887,11 +5890,18 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
     }
 
     case WM_MOUSEWHEEL: {
-        if (!initialized_ || popup_.visible()) {
+        if (!initialized_) {
+            return 0;
+        }
+        const float delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam));
+        if (popup_.visible()) {
+            if (popup_.OnMouseWheel(delta)) {
+                invalidate_accessibility();
+                invalidate_all();
+            }
             return 0;
         }
         const D2D1_POINT_2F point = screen_to_dip(lparam);
-        const float delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam));
         handle_mouse_wheel(point.x, point.y, delta);
         return 0;
     }
