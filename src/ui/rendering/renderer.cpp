@@ -378,32 +378,6 @@ void Renderer::draw_text(std::wstring_view text, D2D1_RECT_F rect, float size,
                        D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
-void Renderer::draw_text_ellipsized(std::wstring_view text, D2D1_RECT_F rect, float size,
-                                    DWRITE_FONT_WEIGHT weight, D2D1_COLOR_F color) {
-    if (!target_ || text.empty() || rect.right <= rect.left) {
-        return;
-    }
-    ComPtr<IDWriteTextLayout> layout = create_layout(text, size, weight);
-    ID2D1SolidColorBrush* text_brush = brush(color);
-    if (!layout || text_brush == nullptr) {
-        return;
-    }
-    layout->SetMaxWidth(std::max(1.0f, rect.right - rect.left));
-    layout->SetMaxHeight(std::max(1.0f, rect.bottom - rect.top));
-    layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-    layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    const DWRITE_TRIMMING trimming{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
-    ComPtr<IDWriteInlineObject> ellipsis;
-    IDWriteTextFormat* format = text_format(size, weight);
-    if (format != nullptr) {
-        dwrite_factory_->CreateEllipsisTrimmingSign(format, &ellipsis);
-    }
-    layout->SetTrimming(&trimming, ellipsis.Get());
-    target_->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout.Get(), text_brush,
-                            D2D1_DRAW_TEXT_OPTIONS_CLIP);
-}
-
 void Renderer::draw_tracked_text(std::wstring_view text, D2D1_RECT_F rect, float size,
                                  DWRITE_FONT_WEIGHT weight, D2D1_COLOR_F color, float tracking,
                                  DWRITE_TEXT_ALIGNMENT align) {

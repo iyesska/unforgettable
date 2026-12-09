@@ -66,11 +66,6 @@ public:
                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                    bool wrap = false);
 
-    /// Draws one line of leading-aligned text and ends it with an ellipsis
-    /// when it does not fit, instead of cutting the glyphs at the edge.
-    void draw_text_ellipsized(std::wstring_view text, D2D1_RECT_F rect, float size,
-                              DWRITE_FONT_WEIGHT weight, D2D1_COLOR_F color);
-
     void draw_tracked_text(std::wstring_view text, D2D1_RECT_F rect, float size,
                            DWRITE_FONT_WEIGHT weight, D2D1_COLOR_F color, float tracking,
                            DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING);

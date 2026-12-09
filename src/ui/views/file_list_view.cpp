@@ -481,7 +481,7 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
             const float name_right = columns_[0].rect.right - 6.0f;
             const bool renaming = renaming_entry_ && *renaming_entry_ == entry_index;
             if (!renaming) {
-                renderer.draw_text_ellipsized(
+                renderer.draw_text(
                     entry.name, D2D1::RectF(text_left, top, name_right, top + kRowHeight), 12.5f,
                     entry.is_directory ? DWRITE_FONT_WEIGHT_SEMI_BOLD
                                        : DWRITE_FONT_WEIGHT_MEDIUM,
@@ -490,7 +490,7 @@ void FileListView::Paint(Renderer& renderer, const Theme& theme) {
             }
 
             if (columns_[1].visible) {
-                renderer.draw_text_ellipsized(
+                renderer.draw_text(
                     entry.type_label(),
                     D2D1::RectF(columns_[1].rect.left, top, columns_[1].rect.right - 12.0f,
                                 top + kRowHeight),
