@@ -554,6 +554,28 @@ int main(int argc, char** argv) {
         std::printf("[ %s ] selecting another row replaces the selection\n",
                     selection_moved ? "PASS" : "FAIL");
         check(selection_moved, "the previous row stops reporting itself as selected");
+
+        if (native_window != nullptr) {
+            const HWND app_window = reinterpret_cast<HWND>(native_window);
+            PostMessageW(app_window, WM_KEYDOWN, VK_APPS, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_APPS, 0);
+            const bool menu_opened = wait_for_app(
+                [&] { return find_by_id(automation.Get(), window.Get(), L"menu") != nullptr; },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] the Menu key opens the context menu\n",
+                        menu_opened ? "PASS" : "FAIL");
+            check(menu_opened, "the Menu key opens the context menu for the focused row");
+            if (menu_opened) {
+                PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                const bool menu_closed = wait_for_app(
+                    [&] {
+                        return find_by_id(automation.Get(), window.Get(), L"menu") == nullptr;
+                    },
+                    kActionTimeoutMs, process);
+                check(menu_closed, "Escape closes the context menu");
+            }
+        }
     }
 
     ComPtr<IUIAutomationElement> folder_row;

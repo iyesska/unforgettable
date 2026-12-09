@@ -4251,6 +4251,27 @@ bool MainWindow::drain_network_results() {
     return true;
 }
 
+void MainWindow::open_context_menu_from_keyboard() {
+    const Pane pane = focused_pane();
+    ui::FileListView& list = list_for(pane);
+    context_pane_ = pane;
+    context_base_path_ = path_for(pane);
+    context_entries_ = list.selected_entries();
+
+    D2D1_POINT_2F anchor = D2D1::Point2F(list.bounds().left + 96.0f,
+                                         list.bounds().top + ui::kListHeaderHeight + 24.0f);
+    if (const std::optional<std::size_t> row = list.focused_row()) {
+        const D2D1_RECT_F rect = list.row_rect(*row);
+        anchor = D2D1::Point2F(rect.left + 48.0f, rect.top + 20.0f);
+    }
+    if (context_entries_.empty()) {
+        show_background_menu(pane, anchor);
+    } else {
+        show_context_menu(anchor);
+    }
+    invalidate_all();
+}
+
 void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
     using ui::Icon;
     using ui::MenuItem;
@@ -5236,9 +5257,19 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
             close_quick_look();
             return;
         }
+        if (key == VK_APPS || (key == VK_F10 && modifiers.shift)) {
+            close_quick_look();
+            return;
+        }
     } else if (key == VK_SPACE && !modifiers.ctrl && !modifiers.alt &&
                focus_ == FocusArea::List) {
         open_quick_look();
+        return;
+    }
+
+    if (focus_ == FocusArea::List && !modifiers.ctrl && !modifiers.alt &&
+        (key == VK_APPS || (key == VK_F10 && modifiers.shift))) {
+        open_context_menu_from_keyboard();
         return;
     }
 
