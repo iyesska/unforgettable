@@ -27,6 +27,8 @@ public:
     struct Callbacks {
         std::function<void()> back;
         std::function<void()> forward;
+        std::function<void(D2D1_POINT_2F)> back_history;
+        std::function<void(D2D1_POINT_2F)> forward_history;
         std::function<void()> up;
         std::function<void()> refresh;
         std::function<void(const std::wstring&)> navigate;
@@ -50,6 +52,8 @@ public:
     bool OnMouseMove(float x, float y);
     bool OnMouseDown(float x, float y);
     bool OnMouseUp(float x, float y);
+    /// Right-clicking Back or Forward opens its history menu.
+    bool OnRightClick(float x, float y);
     void OnMouseLeave();
     bool OnKeyDown(UINT virtual_key, bool ctrl, bool shift, bool alt);
     bool OnChar(wchar_t character);

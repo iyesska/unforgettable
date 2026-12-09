@@ -55,3 +55,26 @@ UF_TEST(history_truncates_forward_branch) {
 
     UF_CHECK(history.Back().value() == L"C:\\One");
 }
+
+UF_TEST(history_entries_and_jump) {
+    NavigationHistory history;
+    history.Reset(L"C:\\");
+    history.Push(L"C:\\One");
+    history.Push(L"C:\\Two");
+    UF_REQUIRE(history.Entries().size() == 3);
+    UF_CHECK(history.Entries()[0] == L"C:\\");
+    UF_CHECK(history.Entries()[1] == L"C:\\One");
+    UF_CHECK(history.Entries()[2] == L"C:\\Two");
+    UF_CHECK(history.Index() == 2);
+
+    UF_CHECK(history.JumpTo(0));
+    UF_CHECK(history.Current() == L"C:\\");
+    UF_CHECK(history.Index() == 0);
+    UF_CHECK(history.CanGoForward());
+    UF_CHECK(!history.JumpTo(0));
+    UF_CHECK(!history.JumpTo(3));
+
+    UF_CHECK(history.JumpTo(2));
+    UF_CHECK(history.Current() == L"C:\\Two");
+    UF_CHECK(!history.CanGoForward());
+}

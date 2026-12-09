@@ -17,6 +17,12 @@ public:
     [[nodiscard]] bool CanGoForward() const noexcept;
     [[nodiscard]] const std::wstring& Current() const noexcept;
     [[nodiscard]] std::size_t EntryCount() const noexcept;
+    /// Entries in visit order and the index of the current one, for history
+    /// menus.
+    [[nodiscard]] const std::vector<std::wstring>& Entries() const noexcept;
+    [[nodiscard]] std::size_t Index() const noexcept;
+    /// Jumps to an already visited entry without adding a new one.
+    bool JumpTo(std::size_t index);
 
 private:
     std::vector<std::wstring> entries_;

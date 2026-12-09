@@ -210,6 +210,7 @@ private:
     void open_context_menu_from_keyboard();
     void show_background_menu(Pane pane, D2D1_POINT_2F anchor);
     void show_header_menu(Pane pane, D2D1_POINT_2F anchor);
+    void show_history_menu(Pane pane, bool forward, D2D1_POINT_2F anchor);
     void show_hidden_crumbs_menu(D2D1_RECT_F crumb_rect);
     void open_terminal(const std::wstring& path);
     void show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F anchor);
@@ -340,6 +341,7 @@ private:
     std::vector<platform::NetworkServer> network_servers_;
     std::vector<std::wstring> network_menu_paths_;
     std::vector<std::wstring> hidden_crumb_paths_;
+    std::vector<std::size_t> history_menu_indices_;
     std::size_t tab_menu_index_ = 0;
     bool network_scan_running_ = true;
     platform::ProcessMetrics metrics_;

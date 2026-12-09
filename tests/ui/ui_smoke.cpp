@@ -873,6 +873,73 @@ int main(int argc, char** argv) {
     std::printf("[ %s ] activating a folder navigates\n", opened ? "PASS" : "FAIL");
     check(opened, "invoking Folder changes the file list to the subfolder");
 
+    // Right-clicking Back shows the folders already visited and jumps to one.
+    ComPtr<IUIAutomationElement> back_button =
+        find_by_id(automation.Get(), window.Get(), L"toolbar.back");
+    if (native_window != nullptr && back_button != nullptr) {
+        const HWND app_window = reinterpret_cast<HWND>(native_window);
+        const RECT bounds = read_rect(back_button.Get());
+        POINT point{ (bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2 };
+        ScreenToClient(app_window, &point);
+        const LPARAM position = MAKELPARAM(point.x, point.y);
+        PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, position);
+        PostMessageW(app_window, WM_RBUTTONUP, 0, position);
+        ComPtr<IUIAutomationElement> history_menu;
+        const bool history_opened = wait_for_app(
+            [&] {
+                history_menu = find_by_id(automation.Get(), window.Get(), L"menu");
+                return history_menu != nullptr;
+            },
+            kActionTimeoutMs, process);
+        std::printf("[ %s ] right-clicking Back opens the back history\n",
+                    history_opened ? "PASS" : "FAIL");
+        check(history_opened, "right-clicking Back opens its history menu");
+        if (history_opened) {
+            ComPtr<IUIAutomationElement> previous;
+            for (const ComPtr<IUIAutomationElement>& item :
+                 children(automation.Get(), history_menu.Get())) {
+                if (same_text(read_string(item.Get(), UIA_NamePropertyId), folder)) {
+                    previous = item;
+                    break;
+                }
+            }
+            check(previous != nullptr,
+                  "the back history lists the folder that was left");
+            const bool jumped = previous != nullptr && invoke(previous.Get());
+            const bool restored = jumped && wait_for_app(
+                                               [&] {
+                                                   ComPtr<IUIAutomationElement> current =
+                                                       find_by_id(automation.Get(), window.Get(),
+                                                                  L"pane.primary.list");
+                                                   return current != nullptr &&
+                                                          same_text(read_string(
+                                                                        current.Get(),
+                                                                        UIA_NamePropertyId),
+                                                                    folder);
+                                               },
+                                               kActionTimeoutMs, process);
+            std::printf("[ %s ] a back history entry navigates to that folder\n",
+                        restored ? "PASS" : "FAIL");
+            check(restored, "choosing a back history entry navigates straight to it");
+        }
+    }
+
+    ComPtr<IUIAutomationElement> forward_button =
+        find_by_id(automation.Get(), window.Get(), L"toolbar.forward");
+    check(invoke(forward_button.Get()), "the forward button accepts an invoke request");
+    const bool forwarded = wait_for_app(
+        [&] {
+            ComPtr<IUIAutomationElement> current =
+                find_by_id(automation.Get(), window.Get(), L"pane.primary.list");
+            return current != nullptr &&
+                   same_text(read_string(current.Get(), UIA_NamePropertyId),
+                             folder + L"\\Folder");
+        },
+        kActionTimeoutMs, process);
+    std::printf("[ %s ] the forward button returns to the subfolder\n",
+                forwarded ? "PASS" : "FAIL");
+    check(forwarded, "invoking forward restores the folder that was left");
+
     ComPtr<IUIAutomationElement> back =
         find_by_id(automation.Get(), window.Get(), L"toolbar.back");
     check(invoke(back.Get()), "the back button accepts an invoke request");

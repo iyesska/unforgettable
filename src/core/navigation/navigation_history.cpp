@@ -74,4 +74,20 @@ std::size_t NavigationHistory::EntryCount() const noexcept {
     return entries_.size();
 }
 
+const std::vector<std::wstring>& NavigationHistory::Entries() const noexcept {
+    return entries_;
+}
+
+std::size_t NavigationHistory::Index() const noexcept {
+    return index_;
+}
+
+bool NavigationHistory::JumpTo(std::size_t index) {
+    if (index >= entries_.size() || index == index_) {
+        return false;
+    }
+    index_ = index;
+    return true;
+}
+
 } // namespace uf::core

@@ -149,6 +149,8 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     { L"Descending order", L"Orden descendente" },
     { L"Folders before files", L"Carpetas antes que archivos" },
     { L"SORT AND COLUMNS", L"ORDEN Y COLUMNAS" },
+    { L"BACK HISTORY", L"HISTORIAL DE ATRÁS" },
+    { L"FORWARD HISTORY", L"HISTORIAL DE AVANCE" },
     { L"Show type column", L"Mostrar columna de tipo" },
     { L"Show date column", L"Mostrar columna de fecha" },
     { L"Reset column widths", L"Restablecer anchos de columna" },

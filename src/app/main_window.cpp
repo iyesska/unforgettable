@@ -124,6 +124,7 @@ constexpr int kCommandBackgroundProperties = 2118;
 
 constexpr int kCommandHiddenCrumbBase = 2500;
 constexpr int kCommandEditAddress = 2600;
+constexpr int kCommandHistoryBase = 2800;
 constexpr int kCommandToggleTypeColumn = 2700;
 constexpr int kCommandToggleDateColumn = 2701;
 constexpr int kCommandResetColumnWidths = 2702;
@@ -488,6 +489,12 @@ void MainWindow::initialize_callbacks() {
     ui::Toolbar::Callbacks toolbar_callbacks;
     toolbar_callbacks.back = [this] { go_back(); };
     toolbar_callbacks.forward = [this] { go_forward(); };
+    toolbar_callbacks.back_history = [this](D2D1_POINT_2F anchor) {
+        show_history_menu(focused_pane(), false, anchor);
+    };
+    toolbar_callbacks.forward_history = [this](D2D1_POINT_2F anchor) {
+        show_history_menu(focused_pane(), true, anchor);
+    };
     toolbar_callbacks.up = [this] { go_up(); };
     toolbar_callbacks.refresh = [this] { refresh(); };
     toolbar_callbacks.navigate = [this](const std::wstring& path) { navigate_to(path, true); };
@@ -4804,6 +4811,48 @@ void MainWindow::show_header_menu(Pane pane, D2D1_POINT_2F anchor) {
     invalidate_all();
 }
 
+void MainWindow::show_history_menu(Pane pane, bool forward, D2D1_POINT_2F anchor) {
+    using ui::Icon;
+    using ui::MenuItem;
+
+    core::NavigationHistory& history = history_for(pane);
+    const std::vector<std::wstring>& entries = history.Entries();
+    const std::size_t current = history.Index();
+    if (entries.empty()) {
+        return;
+    }
+
+    constexpr std::size_t kMaximumHistoryRows = 20;
+    context_pane_ = pane;
+    history_menu_indices_.clear();
+    if (forward) {
+        for (std::size_t index = current + 1;
+             index < entries.size() && history_menu_indices_.size() < kMaximumHistoryRows;
+             ++index) {
+            history_menu_indices_.push_back(index);
+        }
+    } else {
+        for (std::size_t index = current;
+             index > 0 && history_menu_indices_.size() < kMaximumHistoryRows; --index) {
+            history_menu_indices_.push_back(index - 1);
+        }
+    }
+    if (history_menu_indices_.empty()) {
+        return;
+    }
+
+    std::vector<MenuItem> items;
+    items.reserve(history_menu_indices_.size());
+    for (std::size_t display = 0; display < history_menu_indices_.size(); ++display) {
+        const std::size_t index = history_menu_indices_[display];
+        items.push_back({ kCommandHistoryBase + static_cast<int>(display), entries[index],
+                          L"", Icon::Folder, false, true, false, false, false });
+    }
+    show_popup(std::move(items), anchor, false,
+               core::tr(forward ? L"FORWARD HISTORY" : L"BACK HISTORY"), path_for(pane));
+    invalidate_all();
+}
+
 void MainWindow::show_hidden_crumbs_menu(D2D1_RECT_F crumb_rect) {
     using ui::Icon;
     using ui::MenuItem;
@@ -4877,6 +4926,19 @@ void MainWindow::handle_command(int command) {
         hidden_crumb_paths_.clear();
         toolbar_.FocusPathForEditing();
         set_focus_area(FocusArea::Path);
+        return;
+    }
+    if (command >= kCommandHistoryBase &&
+        command < kCommandHistoryBase + static_cast<int>(history_menu_indices_.size())) {
+        const std::size_t display = static_cast<std::size_t>(command - kCommandHistoryBase);
+        const std::size_t index = history_menu_indices_[display];
+        core::NavigationHistory& history = history_for(context_pane_);
+        const bool jumped = history.JumpTo(index);
+        const std::wstring path = jumped ? history.Current() : std::wstring{};
+        history_menu_indices_.clear();
+        if (jumped) {
+            navigate_to(path, false);
+        }
         return;
     }
     if (command >= kCommandNetworkServerBase &&
@@ -5706,6 +5768,11 @@ void MainWindow::handle_right_click(float x, float y) {
     }
     if (ui::contains(sidebar_.bounds(), x, y)) {
         sidebar_.OnRightClick(x, y);
+        invalidate_all();
+        return;
+    }
+    if (ui::contains(toolbar_.bounds(), x, y)) {
+        toolbar_.OnRightClick(x, y);
         invalidate_all();
         return;
     }

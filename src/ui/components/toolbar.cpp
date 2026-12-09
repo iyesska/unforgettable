@@ -408,6 +408,20 @@ bool Toolbar::OnMouseMove(float x, float y) {
     return true;
 }
 
+bool Toolbar::OnRightClick(float x, float y) {
+    if (state_.can_back && callbacks_.back_history && contains(back_rect_, x, y)) {
+        callbacks_.back_history(D2D1::Point2F(back_rect_.left, back_rect_.bottom + 4.0f));
+        return true;
+    }
+    if (state_.can_forward && callbacks_.forward_history &&
+        contains(forward_rect_, x, y)) {
+        callbacks_.forward_history(
+            D2D1::Point2F(forward_rect_.left, forward_rect_.bottom + 4.0f));
+        return true;
+    }
+    return false;
+}
+
 bool Toolbar::OnMouseDown(float x, float y) {
     const Target target = HitTest(x, y);
     if ((editing_ || filtering_) && target.type == TargetType::Pill) {
