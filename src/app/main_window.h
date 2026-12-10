@@ -110,6 +110,7 @@ private:
     ui::StatusInfo build_status_info() const;
     void update_toolbar();
     void update_window_title();
+    void show_system_menu(int screen_x, int screen_y);
     void apply_theme();
     [[nodiscard]] bool use_light_theme() const;
 

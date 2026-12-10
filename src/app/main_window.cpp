@@ -2317,6 +2317,28 @@ void MainWindow::update_window_title() {
     notify_accessibility_name(L"root", title);
 }
 
+void MainWindow::show_system_menu(int screen_x, int screen_y) {
+    HMENU menu = GetSystemMenu(window_, FALSE);
+    if (menu == nullptr) {
+        return;
+    }
+    // TrackPopupMenu is called directly, so the item states that
+    // DefWindowProc would normally refresh for us are set here.
+    const bool maximized = IsZoomed(window_) != FALSE;
+    EnableMenuItem(menu, SC_RESTORE, MF_BYCOMMAND | (maximized ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, SC_MOVE, MF_BYCOMMAND | (maximized ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(menu, SC_SIZE, MF_BYCOMMAND | (maximized ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(menu, SC_MAXIMIZE, MF_BYCOMMAND | (maximized ? MF_GRAYED : MF_ENABLED));
+
+    SetForegroundWindow(window_);
+    const UINT command =
+        TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, screen_x, screen_y,
+                       0, window_, nullptr);
+    if (command != 0) {
+        PostMessageW(window_, WM_SYSCOMMAND, command, 0);
+    }
+}
+
 bool MainWindow::use_light_theme() const {
     switch (settings_.theme) {
     case core::ThemeMode::Light:
@@ -6950,6 +6972,13 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         }
         return HTCLIENT;
     }
+
+    case WM_NCRBUTTONUP:
+        if (wparam == HTCAPTION) {
+            show_system_menu(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
+            return 0;
+        }
+        return DefWindowProcW(window_, message, wparam, lparam);
 
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
