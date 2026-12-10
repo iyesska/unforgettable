@@ -32,8 +32,10 @@ struct SearchResult {
 };
 
 /// True when `name` (or `relative`, for multi-term queries and queries with a
-/// path separator) contains every whitespace-separated term in `query`. Used by
-/// the filesystem walk and by archive enumeration so both match identically.
+/// path separator) matches every whitespace-separated term in `query`. Terms
+/// containing `*` or `?` are whole-string wildcards; other terms are
+/// case-insensitive substrings. Used by the filesystem walk and by archive
+/// enumeration so both match identically.
 bool MatchesSearchQuery(std::wstring_view name, std::wstring_view relative,
                         std::wstring_view query);
 

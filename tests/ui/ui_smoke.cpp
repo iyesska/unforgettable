@@ -2227,6 +2227,108 @@ int main(int argc, char** argv) {
                 std::printf("[ %s ] Escape leaves the search results\n",
                             search_closed ? "PASS" : "FAIL");
                 check(search_closed, "Escape restores the folder after a search");
+
+                // The same matcher serves recursive search: a fresh query with
+                // a wildcard returns only names that match the whole pattern.
+                {
+                    ComPtr<IUIAutomationElement> current = find_window(
+                        automation.Get(), process.id());
+                    ComPtr<IUIAutomationElement> search_list =
+                        current != nullptr
+                            ? find_by_id(automation.Get(), current.Get(), L"pane.primary.list")
+                            : nullptr;
+                    if (search_list != nullptr) {
+                        const RECT bounds = read_rect(search_list.Get());
+                        POINT point{ (bounds.left + bounds.right) / 2,
+                                     bounds.bottom - 24 };
+                        ScreenToClient(app_window, &point);
+                        const LPARAM position = MAKELPARAM(point.x, point.y);
+                        PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, position);
+                        PostMessageW(app_window, WM_RBUTTONUP, 0, position);
+                        ComPtr<IUIAutomationElement> menu;
+                        wait_for_app(
+                            [&] {
+                                ComPtr<IUIAutomationElement> window_now =
+                                    find_window(automation.Get(), process.id());
+                                menu = window_now != nullptr
+                                           ? find_by_id(automation.Get(), window_now.Get(),
+                                                        L"menu")
+                                           : nullptr;
+                                return menu != nullptr;
+                            },
+                            kActionTimeoutMs, process);
+                        bool wildcard_search_started = false;
+                        if (menu != nullptr) {
+                            for (const ComPtr<IUIAutomationElement>& item :
+                                 children(automation.Get(), menu.Get())) {
+                                const std::wstring name =
+                                    read_string(item.Get(), UIA_NamePropertyId);
+                                if (name.find(L"Search subfolders") != std::wstring::npos ||
+                                    name.find(L"Buscar en las subcarpetas") !=
+                                        std::wstring::npos) {
+                                    wildcard_search_started = invoke(item.Get());
+                                    break;
+                                }
+                            }
+                        }
+                        Sleep(800);
+                        for (const wchar_t character : std::wstring(L"*.txt")) {
+                            PostMessageW(app_window, WM_CHAR, character, 0);
+                            Sleep(40);
+                        }
+                        bool wildcard_found = false;
+                        bool wildcard_included_binary = false;
+                        const bool wildcard_search = wait_for_app(
+                            [&] {
+                                ComPtr<IUIAutomationElement> window_now =
+                                    find_window(automation.Get(), process.id());
+                                ComPtr<IUIAutomationElement> results =
+                                    window_now != nullptr
+                                        ? find_by_id(automation.Get(), window_now.Get(),
+                                                     L"pane.primary.list")
+                                        : nullptr;
+                                if (results == nullptr) {
+                                    return false;
+                                }
+                                wildcard_found = false;
+                                wildcard_included_binary = false;
+                                for (const ComPtr<IUIAutomationElement>& row :
+                                     children(automation.Get(), results.Get())) {
+                                    const std::wstring name =
+                                        read_string(row.Get(), UIA_NamePropertyId);
+                                    wildcard_found =
+                                        wildcard_found || same_text(name, L"alpha.txt");
+                                    wildcard_included_binary =
+                                        wildcard_included_binary ||
+                                        same_text(name, L"pixel.bmp");
+                                }
+                                return wildcard_found && !wildcard_included_binary;
+                            },
+                            kActionTimeoutMs, process);
+                        std::printf("[ %s ] a wildcard search matches text files\n",
+                                    wildcard_search && !wildcard_included_binary
+                                        ? "PASS"
+                                        : "FAIL");
+                        check(wildcard_search && !wildcard_included_binary,
+                              "*.txt keeps text files and excludes other names");
+                        PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                        PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                        wait_for_app(
+                            [&] {
+                                ComPtr<IUIAutomationElement> window_now =
+                                    find_window(automation.Get(), process.id());
+                                ComPtr<IUIAutomationElement> results =
+                                    window_now != nullptr
+                                        ? find_by_id(automation.Get(), window_now.Get(),
+                                                     L"pane.primary.list")
+                                        : nullptr;
+                                return results != nullptr &&
+                                       contains_name(children(automation.Get(), results.Get()),
+                                                     L"pixel.bmp");
+                            },
+                            kActionTimeoutMs, process);
+                    }
+                }
             }
         }
 

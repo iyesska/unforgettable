@@ -132,6 +132,14 @@ UF_TEST(search_matcher_handles_names_and_relative_paths) {
     UF_CHECK(!MatchesSearchQuery(L"report.txt", L"docs\\report.txt", L"docs missing"));
 }
 
+UF_TEST(search_matcher_supports_wildcards) {
+    UF_CHECK(MatchesSearchQuery(L"report.txt", L"docs\\report.txt", L"*.txt"));
+    UF_CHECK(MatchesSearchQuery(L"REPORT.TXT", L"docs\\REPORT.TXT", L"*.txt"));
+    UF_CHECK(!MatchesSearchQuery(L"report.txt", L"docs\\report.txt", L"*.md"));
+    UF_CHECK(MatchesSearchQuery(L"report.txt", L"docs\\report.txt", L"docs\\rep*.txt"));
+    UF_CHECK(MatchesSearchQuery(L"report-1.txt", L"docs\\report-1.txt", L"report-?.txt"));
+}
+
 UF_TEST(content_match_finds_the_first_matching_line) {
     const std::wstring text = L"alpha\r\nBRAVO\r\ngamma target\r\ndelta\r\n";
     const ContentMatch match = FindContentMatch(text, L"target");

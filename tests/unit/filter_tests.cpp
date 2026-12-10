@@ -31,6 +31,20 @@ UF_TEST(filter_requires_every_term) {
     UF_CHECK(matches_filter(L"alpha beta.txt", L"  alpha   beta  "));
 }
 
+UF_TEST(filter_supports_wildcards) {
+    UF_CHECK(matches_filter(L"notes.txt", L"*.txt"));
+    UF_CHECK(matches_filter(L"NOTES.TXT", L"*.txt"));
+    UF_CHECK(!matches_filter(L"notes.md", L"*.txt"));
+    UF_CHECK(matches_filter(L"report-1.pdf", L"report-?.pdf"));
+    UF_CHECK(!matches_filter(L"report-10.pdf", L"report-?.pdf"));
+    UF_CHECK(matches_filter(L"alpha beta.txt", L"*.txt *beta*"));
+    UF_CHECK(!matches_filter(L"alpha beta.txt", L"*.md *beta*"));
+    UF_CHECK(matches_filter(L"anything", L"*"));
+    UF_CHECK(matches_filter(L"", L"*"));
+    UF_CHECK(matches_filter(L"archive.tar.gz", L"*.gz"));
+    UF_CHECK(!matches_filter(L"archive.tar.gz", L"*.tar"));
+}
+
 UF_TEST(filter_matches_names_with_spaces) {
     UF_CHECK(matches_filter(L"my holiday photo.jpg", L"holiday photo"));
     UF_CHECK(!matches_filter(L"my holiday photo.jpg", L"holiday video"));

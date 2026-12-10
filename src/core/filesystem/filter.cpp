@@ -11,6 +11,45 @@ bool is_space(wchar_t character) {
     return character == L' ' || character == L'\t' || character == L'\r' || character == L'\n';
 }
 
+bool equal_character(wchar_t left, wchar_t right) {
+    return CompareStringOrdinal(&left, 1, &right, 1, TRUE) == CSTR_EQUAL;
+}
+
+/// Matches a whole name against `*` and `?` wildcards, without recursion and
+/// with the same ordinal case-insensitive comparison as plain filter terms.
+bool matches_wildcard(std::wstring_view text, std::wstring_view pattern) {
+    std::size_t text_at = 0;
+    std::size_t pattern_at = 0;
+    std::size_t star = std::wstring_view::npos;
+    std::size_t star_text = 0;
+    while (text_at < text.size()) {
+        if (pattern_at < pattern.size() && pattern[pattern_at] == L'?') {
+            ++text_at;
+            ++pattern_at;
+        } else if (pattern_at < pattern.size() &&
+                   equal_character(pattern[pattern_at], text[text_at])) {
+            ++text_at;
+            ++pattern_at;
+        } else if (pattern_at < pattern.size() && pattern[pattern_at] == L'*') {
+            star = pattern_at++;
+            star_text = text_at;
+        } else if (star != std::wstring_view::npos) {
+            pattern_at = star + 1;
+            text_at = ++star_text;
+        } else {
+            return false;
+        }
+    }
+    while (pattern_at < pattern.size() && pattern[pattern_at] == L'*') {
+        ++pattern_at;
+    }
+    return pattern_at == pattern.size();
+}
+
+bool has_wildcard(std::wstring_view term) {
+    return term.find_first_of(L"*?") != std::wstring_view::npos;
+}
+
 } // namespace
 
 bool contains_filter_term(std::wstring_view text, std::wstring_view term) {
@@ -45,7 +84,11 @@ bool matches_filter(std::wstring_view name, std::wstring_view query) {
         if (start == position) {
             continue;
         }
-        if (!contains_filter_term(name, query.substr(start, position - start))) {
+        if (has_wildcard(query.substr(start, position - start))) {
+            if (!matches_wildcard(name, query.substr(start, position - start))) {
+                return false;
+            }
+        } else if (!contains_filter_term(name, query.substr(start, position - start))) {
             return false;
         }
     }
