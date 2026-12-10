@@ -61,6 +61,8 @@ constexpr float kTooltipMaxWidth = 520.0f;
 constexpr float kPaneHeaderHeight = 34.0f;
 constexpr float kPaneMinWidth = 260.0f;
 constexpr float kPaneGutter = 8.0f;
+constexpr float kSidebarMinWidth = 190.0f;
+constexpr float kSidebarMaxWidth = 520.0f;
 
 constexpr int kCommandThemeSystem = 1001;
 constexpr int kCommandThemeLight = 1002;
@@ -130,6 +132,7 @@ constexpr int kCommandToggleTypeColumn = 2700;
 constexpr int kCommandToggleDateColumn = 2701;
 constexpr int kCommandResetColumnWidths = 2702;
 constexpr int kCommandToggleSizeColumn = 2703;
+constexpr int kCommandToggleSidebar = 2704;
 
 constexpr int kCommandSidebarOpen = 2201;
 constexpr int kCommandSidebarOpenTab = 2202;
@@ -175,6 +178,7 @@ bool is_toggle_command(int id) {
     case kCommandToggleTypeColumn:
     case kCommandToggleDateColumn:
     case kCommandToggleSizeColumn:
+    case kCommandToggleSidebar:
     case kCommandBackgroundSearchContents:
         return true;
     default:
@@ -370,6 +374,8 @@ bool MainWindow::Create(HINSTANCE instance, std::wstring initial_path, int show_
     settings_ = core::load_settings(settings_path_);
     core::set_language(settings_.language);
     sort_ = settings_.sort;
+    sidebar_visible_ = settings_.sidebar_visible;
+    sidebar_width_dip_ = settings_.sidebar_width_dip;
 
     if (!register_window_class(instance, error)) {
         return false;
@@ -1041,32 +1047,34 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
                                     TRUE) == CSTR_EQUAL;
     };
 
-    AccessibilityNode sidebar;
-    sidebar.id = L"sidebar";
-    sidebar.name = core::tr(L"Sidebar");
-    sidebar.control_type = UIA_ListControlTypeId;
-    sidebar.bounds = accessibility_bounds(sidebar_.bounds());
-    sidebar.focusable = true;
-    const std::wstring& sidebar_current = path_for(focused_pane());
-    const std::vector<ui::SidebarItem>& places = sidebar_.items();
-    for (std::size_t index = 0; index < places.size(); ++index) {
-        AccessibilityNode item = accessibility_item(
-            L"sidebar." + std::to_wstring(index), places[index].label,
-            UIA_ListItemControlTypeId, accessibility_bounds(sidebar_.item_rect(index)));
-        item.help = places[index].path;
-        item.value = places[index].path;
-        item.selectable = true;
-        item.invokable = true;
-        item.focusable = true;
-        item.selected = same_path(places[index].path, sidebar_current);
-        item.focused = window_focused && focus_ == FocusArea::Sidebar &&
-                       sidebar_.focused_item() == static_cast<int>(index);
-        item.offscreen = offscreen_in(item.bounds, sidebar.bounds);
-        item.position_in_set = static_cast<int>(index) + 1;
-        item.size_of_set = static_cast<int>(places.size());
-        sidebar.children.push_back(std::move(item));
+    if (sidebar_visible_) {
+        AccessibilityNode sidebar;
+        sidebar.id = L"sidebar";
+        sidebar.name = core::tr(L"Sidebar");
+        sidebar.control_type = UIA_ListControlTypeId;
+        sidebar.bounds = accessibility_bounds(sidebar_.bounds());
+        sidebar.focusable = true;
+        const std::wstring& sidebar_current = path_for(focused_pane());
+        const std::vector<ui::SidebarItem>& places = sidebar_.items();
+        for (std::size_t index = 0; index < places.size(); ++index) {
+            AccessibilityNode item = accessibility_item(
+                L"sidebar." + std::to_wstring(index), places[index].label,
+                UIA_ListItemControlTypeId, accessibility_bounds(sidebar_.item_rect(index)));
+            item.help = places[index].path;
+            item.value = places[index].path;
+            item.selectable = true;
+            item.invokable = true;
+            item.focusable = true;
+            item.selected = same_path(places[index].path, sidebar_current);
+            item.focused = window_focused && focus_ == FocusArea::Sidebar &&
+                           sidebar_.focused_item() == static_cast<int>(index);
+            item.offscreen = offscreen_in(item.bounds, sidebar.bounds);
+            item.position_in_set = static_cast<int>(index) + 1;
+            item.size_of_set = static_cast<int>(places.size());
+            sidebar.children.push_back(std::move(item));
+        }
+        root.children.push_back(std::move(sidebar));
     }
-    root.children.push_back(std::move(sidebar));
 
     const auto add_pane_header = [&](Pane pane, D2D1_RECT_F bounds) {
         if (bounds.right <= bounds.left) {
@@ -2075,7 +2083,21 @@ void MainWindow::layout() {
 
     const float content_top = ui::kTitleBarHeight + ui::kToolbarHeight;
     const float content_bottom = std::max(content_top, height - ui::kStatusBarHeight);
-    const float sidebar_width = std::min(ui::kSidebarWidth, std::max(190.0f, width * 0.30f));
+    float sidebar_width = 0.0f;
+    if (sidebar_visible_) {
+        const float automatic_width =
+            std::min(ui::kSidebarWidth, std::max(kSidebarMinWidth, width * 0.30f));
+        const float maximum_width = std::max(
+            kSidebarMinWidth, std::min(kSidebarMaxWidth, width * 0.45f));
+        const float preferred_width =
+            sidebar_width_dip_ > 0 ? static_cast<float>(sidebar_width_dip_) : automatic_width;
+        sidebar_width = std::clamp(preferred_width, kSidebarMinWidth, maximum_width);
+    }
+    sidebar_divider_rect_ =
+        sidebar_visible_
+            ? D2D1::RectF(sidebar_width - 4.0f, content_top, sidebar_width + 4.0f,
+                          content_bottom)
+            : D2D1::RectF();
     sidebar_.Layout(D2D1::RectF(0.0f, content_top, sidebar_width, content_bottom));
 
     if (split_visible_) {
@@ -2184,6 +2206,14 @@ void MainWindow::paint() {
     tab_strip_.Paint(renderer_, theme_);
     toolbar_.Paint(renderer_, theme_);
     sidebar_.Paint(renderer_, theme_);
+    if (sidebar_visible_ && (sidebar_dragging_ || sidebar_hovered_)) {
+        if (ID2D1SolidColorBrush* divider = renderer_.brush(theme_.border_strong)) {
+            const float x = sidebar_.bounds().right - 1.0f;
+            renderer_.target()->DrawLine(
+                D2D1::Point2F(x, sidebar_.bounds().top),
+                D2D1::Point2F(x, sidebar_.bounds().bottom), divider, 2.0f);
+        }
+    }
     if (split_visible_) {
         paint_pane_header(Pane::Primary);
         paint_pane_header(Pane::Secondary);
@@ -2526,6 +2556,33 @@ void MainWindow::restore_split_view() {
     secondary_history_.Reset(secondary_path_);
     apply_folder_view(secondary_list_, secondary_path_);
     set_split_visible(true, false, false);
+}
+
+void MainWindow::toggle_sidebar() {
+    sidebar_visible_ = !sidebar_visible_;
+    if (!sidebar_visible_) {
+        sidebar_dragging_ = false;
+        sidebar_hovered_ = false;
+        sidebar_.OnMouseLeave();
+        hide_tooltip();
+    }
+    layout();
+    if (!sidebar_visible_ && focus_ == FocusArea::Sidebar) {
+        set_focus_area(FocusArea::List);
+    }
+    show_status_message(sidebar_visible_ ? core::tr(L"Sidebar shown.")
+                                         : core::tr(L"Sidebar hidden."));
+    notify_accessibility_structure(L"root");
+    invalidate_all();
+    save_settings();
+}
+
+void MainWindow::resize_sidebar_to(float width) {
+    const float maximum =
+        std::max(kSidebarMinWidth, std::min(kSidebarMaxWidth, renderer_.width() * 0.45f));
+    sidebar_width_dip_ =
+        static_cast<int>(std::lround(std::clamp(width, kSidebarMinWidth, maximum)));
+    layout();
 }
 
 void MainWindow::apply_folder_view(ui::FileListView& list, const std::wstring& path) {
@@ -4919,6 +4976,10 @@ void MainWindow::show_settings_menu() {
     items.push_back({ kCommandToggleFoldersFirst, core::tr(L"Folders before files"), L"",
                       Icon::None, sort_.folders_first, true, false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ 0, core::tr(L"LAYOUT"), L"", Icon::None, false, true, false, true, false });
+    items.push_back({ kCommandToggleSidebar, core::tr(L"Show sidebar"), L"Ctrl+B", Icon::None,
+                      sidebar_visible_, true, false, false, false });
+    items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     items.push_back({ 0, core::tr(L"LANGUAGE"), L"", Icon::None, false, true, false, true, false });
     items.push_back({ kCommandLanguageSystem, core::tr(L"System language"), L"", Icon::None,
                       settings_.language == core::Language::System, true, false, false, false });
@@ -5326,6 +5387,8 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
         items.push_back({ kCommandBackgroundSplit,
                           split_visible_ ? core::tr(L"Close split view") : core::tr(L"Split view"), L"Ctrl+Shift+E",
                           Icon::Split, split_visible_, true, false, false, false });
+        items.push_back({ kCommandToggleSidebar, core::tr(L"Show sidebar"), L"Ctrl+B",
+                          Icon::None, sidebar_visible_, true, false, false, false });
         show_popup(std::move(items), anchor, false, core::tr(L"ARCHIVE"), context_base_path_);
         invalidate_all();
         return;
@@ -5360,6 +5423,8 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
     items.push_back({ kCommandBackgroundSplit,
                       split_visible_ ? core::tr(L"Close split view") : core::tr(L"Split view"), L"Ctrl+Shift+E",
                       Icon::Split, split_visible_, true, false, false, false });
+    items.push_back({ kCommandToggleSidebar, core::tr(L"Show sidebar"), L"Ctrl+B",
+                      Icon::None, sidebar_visible_, true, false, false, false });
     items.push_back({ kCommandBackgroundReveal, core::tr(L"Show folder in Explorer"), L"", Icon::External,
                       false, true, false, false, false });
     items.push_back({ kCommandBackgroundTerminal, core::tr(L"Open in Terminal"), L"", Icon::External,
@@ -5640,6 +5705,9 @@ void MainWindow::handle_command(int command) {
     case kCommandResetColumnWidths:
         list_for(context_pane_).ResetColumnWidths();
         remember_folder_view(path_for(context_pane_), ui::FileListView::ColumnWidths{});
+        break;
+    case kCommandToggleSidebar:
+        toggle_sidebar();
         break;
     case kCommandLanguageSystem:
     case kCommandLanguageEnglish:
@@ -6023,6 +6091,8 @@ void MainWindow::save_settings() {
         }
     }
     settings_.sort = sort_;
+    settings_.sidebar_width_dip = std::clamp(sidebar_width_dip_, 0, 720);
+    settings_.sidebar_visible = sidebar_visible_;
     settings_.split_ratio_percent = std::clamp(
         static_cast<int>(std::lround(split_ratio_ * 100.0f)), 20, 80);
     settings_.split_visible = split_visible_;
@@ -6088,6 +6158,17 @@ void MainWindow::handle_mouse_move(float x, float y) {
     changed = tab_strip_.OnMouseMove(x, y) || changed;
     changed = toolbar_.OnMouseMove(x, y) || changed;
     changed = sidebar_.OnMouseMove(x, y) || changed;
+    if (sidebar_visible_) {
+        const bool sidebar_hovering = ui::contains(sidebar_divider_rect_, x, y);
+        if (sidebar_hovering != sidebar_hovered_) {
+            sidebar_hovered_ = sidebar_hovering;
+            changed = true;
+        }
+        if (sidebar_dragging_) {
+            resize_sidebar_to(x);
+            changed = true;
+        }
+    }
     const float primary_scroll = file_list_.scroll_offset();
     const float secondary_scroll = secondary_list_.scroll_offset();
     changed = file_list_.OnMouseMove(x, y) || changed;
@@ -6120,10 +6201,13 @@ void MainWindow::handle_mouse_move(float x, float y) {
 
 std::wstring MainWindow::hover_hint_at(float x, float y) const {
     if (!initialized_ || popup_.visible() || quick_look_.visible() || drag_pending_ ||
-        split_dragging_) {
+        split_dragging_ || sidebar_dragging_) {
         return {};
     }
     const D2D1_POINT_2F point = D2D1::Point2F(x, y);
+    if (sidebar_visible_ && ui::contains(sidebar_divider_rect_, point)) {
+        return core::tr(L"Drag to resize the sidebar");
+    }
     if (ui::contains(tab_strip_.bounds(), point)) {
         if (tab_strip_.CanScrollLeft() &&
             ui::contains(tab_strip_.scroll_left_rect(), point)) {
@@ -6297,6 +6381,13 @@ void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
     bool changed = false;
     cancel_drag_candidate();
 
+    if (sidebar_visible_ && ui::contains(sidebar_divider_rect_, x, y)) {
+        sidebar_dragging_ = true;
+        sidebar_hovered_ = true;
+        invalidate_all();
+        return;
+    }
+
     if (split_visible_ && ui::contains(split_divider_rect_, x, y)) {
         split_dragging_ = true;
         split_hovered_ = true;
@@ -6382,6 +6473,11 @@ void MainWindow::handle_mouse_up(float x, float y) {
     if (was_split_dragging) {
         // The divider position is a layout preference, so keep it even if the
         // session ends without another settings write.
+        save_settings();
+    }
+    const bool was_sidebar_dragging = sidebar_dragging_;
+    sidebar_dragging_ = false;
+    if (was_sidebar_dragging) {
         save_settings();
     }
     cancel_drag_candidate();
@@ -6785,6 +6881,10 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         toggle_split();
         return;
     }
+    if (modifiers.ctrl && !modifiers.alt && !modifiers.shift && key == 'B') {
+        toggle_sidebar();
+        return;
+    }
     if (modifiers.ctrl && modifiers.shift && key == 'T') {
         reopen_closed_tab();
         return;
@@ -6977,14 +7077,16 @@ void MainWindow::cycle_focus(bool backwards) {
         next = backwards ? FocusArea::List : FocusArea::Path;
         break;
     case FocusArea::Path:
-        next = backwards ? FocusArea::Tabs : FocusArea::Sidebar;
+        next = backwards ? FocusArea::Tabs
+                         : (sidebar_visible_ ? FocusArea::Sidebar : FocusArea::List);
         break;
     case FocusArea::Sidebar:
         next = backwards ? FocusArea::Path : FocusArea::List;
         break;
     case FocusArea::List:
     default:
-        next = backwards ? FocusArea::Sidebar : FocusArea::Tabs;
+        next = backwards ? (sidebar_visible_ ? FocusArea::Sidebar : FocusArea::Path)
+                         : FocusArea::Tabs;
         break;
     }
     if (next == FocusArea::List) {
@@ -7586,6 +7688,11 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             const float scale = dip_scale();
             const float x = static_cast<float>(cursor.x) / scale;
             const float y = static_cast<float>(cursor.y) / scale;
+            if (!popup_.visible() && sidebar_visible_ &&
+                (sidebar_dragging_ || ui::contains(sidebar_divider_rect_, x, y))) {
+                SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+                return TRUE;
+            }
             if (!popup_.visible() && split_visible_ &&
                 (split_dragging_ || ui::contains(split_divider_rect_, x, y))) {
                 SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));

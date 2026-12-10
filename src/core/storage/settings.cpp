@@ -227,6 +227,8 @@ AppSettings load_settings(const std::wstring& path) {
 
     settings.window_width_dip = std::max(0, read_int(path, L"window_width", 0));
     settings.window_height_dip = std::max(0, read_int(path, L"window_height", 0));
+    settings.sidebar_width_dip = std::clamp(read_int(path, L"sidebar_width", 0), 0, 720);
+    settings.sidebar_visible = read_bool(path, L"sidebar_visible", true);
     settings.split_ratio_percent =
         std::clamp(read_int(path, L"split_ratio", 50), 20, 80);
     settings.split_visible = read_bool(path, L"split_visible", false);
@@ -302,6 +304,8 @@ bool save_settings(const std::wstring& path, const AppSettings& settings) {
     }
     write_value(path, L"window_width", std::to_wstring(settings.window_width_dip));
     write_value(path, L"window_height", std::to_wstring(settings.window_height_dip));
+    write_value(path, L"sidebar_width", std::to_wstring(settings.sidebar_width_dip));
+    write_value(path, L"sidebar_visible", settings.sidebar_visible ? L"1" : L"0");
     write_value(path, L"split_ratio", std::to_wstring(settings.split_ratio_percent));
     write_value(path, L"split_visible", settings.split_visible ? L"1" : L"0");
     write_value(path, L"split_path", settings.split_path);

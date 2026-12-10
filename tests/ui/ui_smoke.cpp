@@ -4079,6 +4079,97 @@ int main(int argc, char** argv) {
         }
     }
 
+    // The sidebar can be hidden to reclaim its space, and the settings menu
+    // publishes that toggle like the other layout and visibility switches.
+    if (native_window != nullptr) {
+        const auto find_sidebar_toggle = [&]() -> ComPtr<IUIAutomationElement> {
+            ComPtr<IUIAutomationElement> current =
+                find_window(automation.Get(), process.id());
+            if (current == nullptr) {
+                return nullptr;
+            }
+            ComPtr<IUIAutomationElement> menu =
+                find_by_id(automation.Get(), current.Get(), L"menu",
+                           TreeScope_Descendants);
+            if (menu == nullptr) {
+                return nullptr;
+            }
+            for (const ComPtr<IUIAutomationElement>& child :
+                 children(automation.Get(), menu.Get())) {
+                const std::wstring name =
+                    read_string(child.Get(), UIA_NamePropertyId);
+                if (name == L"Show sidebar" || name == L"Mostrar barra lateral") {
+                    return child;
+                }
+            }
+            return nullptr;
+        };
+        const auto toggle_sidebar = [&]() {
+            ComPtr<IUIAutomationElement> settings_button =
+                find_by_id(automation.Get(), window.Get(), L"toolbar.settings");
+            if (!invoke(settings_button.Get())) {
+                return false;
+            }
+            ComPtr<IUIAutomationElement> item;
+            const bool opened = wait_for_app(
+                [&] {
+                    item = find_sidebar_toggle();
+                    return item != nullptr;
+                },
+                kActionTimeoutMs, process);
+            if (!opened) {
+                return false;
+            }
+            ComPtr<IUnknown> unknown;
+            ComPtr<IUIAutomationTogglePattern> pattern;
+            if (item == nullptr ||
+                FAILED(item->GetCurrentPattern(UIA_TogglePatternId, &unknown)) ||
+                unknown == nullptr || FAILED(unknown.As(&pattern)) ||
+                pattern == nullptr) {
+                return false;
+            }
+            return SUCCEEDED(pattern->Toggle());
+        };
+        const auto sidebar_present = [&]() {
+            ComPtr<IUIAutomationElement> current =
+                find_window(automation.Get(), process.id());
+            return current != nullptr &&
+                   find_by_id(automation.Get(), current.Get(), L"sidebar") != nullptr;
+        };
+        const auto list_left = [&]() -> long {
+            ComPtr<IUIAutomationElement> current =
+                find_window(automation.Get(), process.id());
+            if (current == nullptr) {
+                return LONG_MIN;
+            }
+            ComPtr<IUIAutomationElement> list = find_by_id(
+                automation.Get(), current.Get(), L"pane.primary.list");
+            return list != nullptr ? read_rect(list.Get()).left : LONG_MIN;
+        };
+
+        check(sidebar_present(), "the sidebar is exposed before hiding");
+        const long left_before = list_left();
+        const bool hidden_invoked = toggle_sidebar();
+        const bool hidden = hidden_invoked && wait_for_app(
+            [&] { return !sidebar_present(); }, kActionTimeoutMs, process);
+        std::printf("[ %s ] the sidebar can be hidden through the settings menu\n",
+                    hidden ? "PASS" : "FAIL");
+        check(hidden, "the sidebar disappears when its toggle is switched off");
+        const long left_hidden = list_left();
+        check(left_before != LONG_MIN && left_hidden != LONG_MIN &&
+                  left_hidden <= left_before - 100,
+              "the file list takes the space freed by the sidebar");
+
+        const bool shown_invoked = toggle_sidebar();
+        const bool shown = shown_invoked && wait_for_app(
+            [&] { return sidebar_present(); }, kActionTimeoutMs, process);
+        std::printf("[ %s ] the sidebar can be restored through the settings menu\n",
+                    shown ? "PASS" : "FAIL");
+        check(shown, "the sidebar returns when its toggle is switched on");
+        check(list_left() >= left_before - 2,
+              "the file list returns to its previous edge");
+    }
+
     ComPtr<IUIAutomationElement> settings =
         find_by_id(automation.Get(), window.Get(), L"toolbar.settings");
     check(invoke(settings.Get()), "the settings button accepts an invoke request");

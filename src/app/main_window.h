@@ -120,6 +120,8 @@ private:
     void navigate_secondary_to(std::wstring path, bool add_history);
     void toggle_split();
     void set_split_visible(bool visible, bool announce, bool persist);
+    void toggle_sidebar();
+    void resize_sidebar_to(float width);
     void restore_split_view();
     void apply_folder_view(ui::FileListView& list, const std::wstring& path);
     void remember_folder_view(const std::wstring& path,
@@ -337,6 +339,12 @@ private:
     float split_ratio_ = 0.5f;
     bool split_dragging_ = false;
     bool split_hovered_ = false;
+    bool sidebar_visible_ = true;
+    /// 0 keeps the automatic width; a drag stores the chosen width in DIPs.
+    int sidebar_width_dip_ = 0;
+    bool sidebar_dragging_ = false;
+    bool sidebar_hovered_ = false;
+    D2D1_RECT_F sidebar_divider_rect_{};
     bool quick_look_click_ = false;
     bool accessibility_menu_open_ = false;
     D2D1_RECT_F primary_pane_bar_{};

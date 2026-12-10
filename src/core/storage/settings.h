@@ -49,6 +49,9 @@ struct AppSettings {
     int window_x = 0;
     int window_y = 0;
     bool has_window_position = false;
+    /// Sidebar width in device-independent pixels; 0 keeps the automatic width.
+    int sidebar_width_dip = 0;
+    bool sidebar_visible = true;
     /// Split-view divider position as a percentage of the content width.
     int split_ratio_percent = 50;
     /// Reopens split view at launch with `split_path` in the second pane.

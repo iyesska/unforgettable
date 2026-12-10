@@ -24,6 +24,8 @@ UF_TEST(settings_roundtrip) {
     original.sort.folders_first = false;
     original.window_width_dip = 1280;
     original.window_height_dip = 800;
+    original.sidebar_width_dip = 320;
+    original.sidebar_visible = false;
     original.split_ratio_percent = 65;
     original.split_visible = true;
     original.split_path = L"D:\\Projects";
@@ -48,6 +50,8 @@ UF_TEST(settings_roundtrip) {
     UF_CHECK(!loaded.sort.folders_first);
     UF_CHECK(loaded.window_width_dip == 1280);
     UF_CHECK(loaded.window_height_dip == 800);
+    UF_CHECK(loaded.sidebar_width_dip == 320);
+    UF_CHECK(!loaded.sidebar_visible);
     UF_CHECK(loaded.split_ratio_percent == 65);
     UF_CHECK(loaded.split_visible);
     UF_CHECK(loaded.split_path == L"D:\\Projects");
@@ -137,6 +141,8 @@ UF_TEST(settings_missing_file_returns_defaults) {
     UF_CHECK(settings.sort.key == SortKey::Name);
     UF_CHECK(settings.sort.ascending);
     UF_CHECK(settings.sort.folders_first);
+    UF_CHECK(settings.sidebar_width_dip == 0);
+    UF_CHECK(settings.sidebar_visible);
     UF_CHECK(!settings.split_visible);
     UF_CHECK(settings.split_path.empty());
     UF_CHECK(!settings.has_window_position);
@@ -149,6 +155,15 @@ UF_TEST(settings_split_ratio_is_clamped) {
     UF_CHECK(load_settings(path).split_ratio_percent == 20);
     WritePrivateProfileStringW(L"general", L"split_ratio", L"95", path.c_str());
     UF_CHECK(load_settings(path).split_ratio_percent == 80);
+}
+
+UF_TEST(settings_sidebar_width_is_clamped) {
+    TempDirectory temp;
+    const std::wstring path = temp.child(L"settings.ini");
+    WritePrivateProfileStringW(L"general", L"sidebar_width", L"-40", path.c_str());
+    UF_CHECK(load_settings(path).sidebar_width_dip == 0);
+    WritePrivateProfileStringW(L"general", L"sidebar_width", L"5000", path.c_str());
+    UF_CHECK(load_settings(path).sidebar_width_dip == 720);
 }
 
 UF_TEST(theme_mode_ids) {
