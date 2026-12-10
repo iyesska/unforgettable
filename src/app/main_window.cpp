@@ -548,6 +548,19 @@ bool MainWindow::initialize(std::wstring& error) {
     SetTimer(window_, kMetricsTimerId, kMetricsIntervalMs, nullptr);
 
     activate_tab(restored_active, false);
+    // A file passed as a path argument opens its folder with that file
+    // selected, matching how Explorer treats a path argument.
+    if (!initial_path_.empty()) {
+        const std::wstring normalized = core::normalize_path(initial_path_);
+        const DWORD attributes =
+            normalized.empty() ? INVALID_FILE_ATTRIBUTES
+                               : GetFileAttributesW(normalized.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES &&
+            (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 &&
+            !platform::locate_archive(normalized).valid()) {
+            pending_select_name_ = core::file_name(normalized);
+        }
+    }
     restore_split_view();
     return true;
 }

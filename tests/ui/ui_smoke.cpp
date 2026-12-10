@@ -4255,6 +4255,56 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // A file named on the command line opens its folder with that file
+    // selected, so launching the app for a specific file lands on it.
+    {
+        Process file_process;
+        const std::wstring file_argument =
+            (std::filesystem::path(folder) / L"beta.txt").wstring();
+        if (file_process.launch(executable, L"--child \"" + file_argument + L"\"")) {
+            ComPtr<IUIAutomationElement> file_window;
+            const bool file_window_ready = wait_for_app(
+                [&] {
+                    file_window = find_window(automation.Get(), file_process.id());
+                    return file_window != nullptr;
+                },
+                kActionTimeoutMs, file_process);
+            check(file_window_ready, "a second window opens for a file argument");
+            if (file_window_ready) {
+                const bool file_selected = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> file_list =
+                            find_by_id(automation.Get(), file_window.Get(),
+                                       L"pane.primary.list");
+                        if (file_list == nullptr) {
+                            return false;
+                        }
+                        for (const ComPtr<IUIAutomationElement>& row :
+                             children(automation.Get(), file_list.Get())) {
+                            if (same_text(read_string(row.Get(), UIA_NamePropertyId),
+                                          L"beta.txt")) {
+                                return selected(row.Get());
+                            }
+                        }
+                        return false;
+                    },
+                    kActionTimeoutMs, file_process);
+                std::printf(
+                    "[ %s ] a file argument opens its folder with the file selected\n",
+                    file_selected ? "PASS" : "FAIL");
+                check(file_selected,
+                      "the file named on the command line is selected");
+
+                ComPtr<IUIAutomationElement> file_close =
+                    find_by_id(automation.Get(), file_window.Get(), L"title.close");
+                const bool file_close_invoked = invoke(file_close.Get());
+                const bool file_exited =
+                    file_close_invoked && file_process.wait_for_exit(kActionTimeoutMs);
+                check(file_exited, "the file-argument window closes cleanly");
+            }
+        }
+    }
+
     ComPtr<IUIAutomationElement> close_window =
         find_window(automation.Get(), process.id());
     ComPtr<IUIAutomationElement> close =
