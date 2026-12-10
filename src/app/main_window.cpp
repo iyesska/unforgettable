@@ -3230,10 +3230,12 @@ void MainWindow::activate_tab(std::size_t index, bool save_current) {
     if (!loading_) {
         if (!tab.view.listing && tab.view.error.empty()) {
             start_load(false);
-        } else if (tab.view.listing && !(tab.view.listing->sort == sort_)) {
-            if (services::DirectoryLoader* loader = active_loader()) {
-                tab.token = loader->Sort(tab.view.listing, sort_);
-            }
+        } else if (tab.view.listing) {
+            // The folder may have changed while this tab was inactive, when
+            // the watcher belonged to another tab. Re-enumerate on activation
+            // but keep the restored selection, scroll position and rows until
+            // the fresh listing arrives.
+            start_load(true);
         }
     }
     // The snapshot describes the previous tab until it is rebuilt, so clients

@@ -2056,9 +2056,7 @@ int main(int argc, char** argv) {
                 check(root_back, "the first tab reports the fixture root again");
 
                 // The first tab was inactive while the folder was created, so
-                // its snapshot predates the folder. Refresh it before rename.
-                PostMessageW(app_window, WM_KEYDOWN, VK_F5, 0);
-                PostMessageW(app_window, WM_KEYUP, VK_F5, 0);
+                // activating it must refresh its listing on its own.
                 follow_row = find_row(L"rename-follow");
                 check(follow_row != nullptr,
                       "the folder is listed in the first tab");
