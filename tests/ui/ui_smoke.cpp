@@ -967,6 +967,56 @@ int main(int argc, char** argv) {
                         folder_summary ? "PASS" : "FAIL");
             check(folder_summary,
                   "the folder preview publishes its file and folder counts");
+
+            // The preview offers a real Open action, both as a button and
+            // through UI Automation, so a preview is not a dead end.
+            ComPtr<IUIAutomationElement> open_button =
+                find_by_id(automation.Get(), window.Get(), L"quicklook.open");
+            const std::wstring open_name =
+                open_button != nullptr ? read_string(open_button.Get(), UIA_NamePropertyId)
+                                       : std::wstring();
+            const bool open_named =
+                open_name == L"Open" || open_name == L"Abrir";
+            std::printf("[ %s ] the folder preview offers Open\n",
+                        open_button != nullptr && open_named ? "PASS" : "FAIL");
+            check(open_button != nullptr && open_named,
+                  "Quick Look publishes an Open button for the previewed entry");
+            const bool open_requested =
+                open_button != nullptr && invoke(open_button.Get());
+            const bool opened_from_preview =
+                open_requested &&
+                wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_by_id(automation.Get(), window.Get(),
+                                       L"pane.primary.list");
+                        return current != nullptr &&
+                               same_text(read_string(current.Get(), UIA_NamePropertyId),
+                                         folder + L"\\Folder");
+                    },
+                    kActionTimeoutMs, process);
+            std::printf("[ %s ] Open activates the previewed folder\n",
+                        opened_from_preview ? "PASS" : "FAIL");
+            check(opened_from_preview,
+                  "invoking Open in Quick Look opens the previewed entry");
+
+            // Return to the fixture root so the later navigation steps still
+            // start where they expect.
+            ComPtr<IUIAutomationElement> back_from_preview =
+                find_by_id(automation.Get(), window.Get(), L"toolbar.back");
+            if (opened_from_preview && back_from_preview != nullptr &&
+                invoke(back_from_preview.Get())) {
+                wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_by_id(automation.Get(), window.Get(),
+                                       L"pane.primary.list");
+                        return current != nullptr &&
+                               same_text(read_string(current.Get(), UIA_NamePropertyId),
+                                         folder);
+                    },
+                    kActionTimeoutMs, process);
+            }
             PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
             PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
             wait_for_app(

@@ -41,6 +41,8 @@ void QuickLook::ShowEntry(const core::FileEntry& entry, std::wstring full_path,
     selection_summary_ = false;
     selection_includes_folders_ = false;
     close_hovered_ = false;
+    open_hovered_ = false;
+    open_pressed_ = false;
     title_ = entry.name;
     subtitle_ = entry.is_directory ? core::tr(L"Folder") : entry.type_label();
     if (!entry.is_directory) {
@@ -77,6 +79,8 @@ void QuickLook::ShowSelection(std::size_t count, std::uint64_t bytes,
     selection_summary_ = true;
     selection_includes_folders_ = includes_folders;
     close_hovered_ = false;
+    open_hovered_ = false;
+    open_pressed_ = false;
     title_ = core::count_message(count, L"1 item selected", L"{} items selected");
     subtitle_ = core::tr(L"Selection summary");
     path_.clear();
@@ -157,6 +161,8 @@ void QuickLook::Hide() {
     loading_ = false;
     selection_summary_ = false;
     close_hovered_ = false;
+    open_hovered_ = false;
+    open_pressed_ = false;
     title_.clear();
     subtitle_.clear();
     path_.clear();
@@ -211,6 +217,18 @@ D2D1_RECT_F QuickLook::close_rect() const noexcept {
     return close_rect_;
 }
 
+D2D1_RECT_F QuickLook::open_rect() const noexcept {
+    return open_rect_;
+}
+
+bool QuickLook::can_open() const noexcept {
+    return visible_ && !selection_summary_ && !path_.empty();
+}
+
+void QuickLook::SetOpenCallback(std::function<void()> callback) {
+    open_callback_ = std::move(callback);
+}
+
 void QuickLook::Layout(D2D1_RECT_F content) {
     content_ = content;
     const float available_width = std::max(240.0f, rect_width(content_) - 48.0f);
@@ -222,6 +240,8 @@ void QuickLook::Layout(D2D1_RECT_F content) {
     panel_ = D2D1::RectF(left, top, left + width, top + height);
     close_rect_ = D2D1::RectF(panel_.right - 44.0f, panel_.top + 14.0f,
                               panel_.right - 16.0f, panel_.top + 42.0f);
+    open_rect_ = D2D1::RectF(close_rect_.left - 68.0f, close_rect_.top,
+                             close_rect_.left - 10.0f, close_rect_.bottom);
     body_ = D2D1::RectF(panel_.left + 24.0f, panel_.top + 88.0f, panel_.right - 24.0f,
                         panel_.bottom - 56.0f);
 }
@@ -284,7 +304,7 @@ void QuickLook::PaintHeader(Renderer& renderer, const Theme& theme) {
               theme.accent, 1.35f);
 
     const float title_left = tile.right + 14.0f;
-    const float title_right = close_rect_.left - 12.0f;
+    const float title_right = (can_open() ? open_rect_.left : close_rect_.left) - 12.0f;
     renderer.draw_text(ellipsize(renderer, title_, 15.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                                  title_right - title_left),
                        D2D1::RectF(title_left, panel_.top + 17.0f, title_right,
@@ -297,6 +317,25 @@ void QuickLook::PaintHeader(Renderer& renderer, const Theme& theme) {
                                    panel_.top + 60.0f),
                        11.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
                        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+    if (can_open()) {
+        if (open_hovered_ || open_pressed_) {
+            if (ID2D1SolidColorBrush* hover = renderer.brush(theme.hover)) {
+                target->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(open_rect_.left + 1.0f,
+                                                  open_rect_.top + 1.0f,
+                                                  open_rect_.right - 1.0f,
+                                                  open_rect_.bottom - 1.0f),
+                                      7.0f, 7.0f),
+                    hover);
+            }
+        }
+        renderer.draw_text(core::tr(L"Open"), open_rect_, 11.5f,
+                           DWRITE_FONT_WEIGHT_MEDIUM,
+                           open_hovered_ || open_pressed_ ? theme.text : theme.accent,
+                           DWRITE_TEXT_ALIGNMENT_CENTER,
+                           DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
 
     if (close_hovered_) {
         if (ID2D1SolidColorBrush* hover = renderer.brush(theme.hover)) {
@@ -595,7 +634,15 @@ void QuickLook::PaintFooter(Renderer& renderer, const Theme& theme) {
     }
     const float footer_top = panel_.bottom - 40.0f;
     const bool image = kind_ == services::PreviewKind::Image;
-    const float hint_width = image ? 292.0f : 176.0f;
+    const bool openable = can_open();
+    const float hint_width = image ? (openable ? 380.0f : 292.0f)
+                                   : (openable ? 268.0f : 176.0f);
+    const std::wstring hint =
+        image ? (openable ? core::tr(L"Enter to open \u00B7 scroll to zoom \u00B7 "
+                                     L"double-click to fit")
+                          : core::tr(L"Scroll to zoom \u00B7 double-click to fit"))
+              : (openable ? core::tr(L"Enter to open \u00B7 Space / Esc to close")
+                          : core::tr(L"Space / Esc to close"));
     if (!path_.empty()) {
         const float path_right = panel_.right - hint_width;
         renderer.draw_text(
@@ -606,8 +653,7 @@ void QuickLook::PaintFooter(Renderer& renderer, const Theme& theme) {
             DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
     renderer.draw_text(
-        image ? core::tr(L"Scroll to zoom \u00B7 double-click to fit")
-              : core::tr(L"Space / Esc to close"),
+        hint,
         D2D1::RectF(panel_.right - hint_width, footer_top, panel_.right - 24.0f,
                     panel_.bottom - 12.0f),
         10.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
@@ -640,12 +686,21 @@ bool QuickLook::OnMouseMove(float x, float y) {
         close_hovered_ = hovered;
         changed = true;
     }
+    const bool open_hovered = can_open() && contains(open_rect_, x, y);
+    if (open_hovered != open_hovered_) {
+        open_hovered_ = open_hovered;
+        changed = true;
+    }
     return changed;
 }
 
 bool QuickLook::OnMouseDown(float x, float y) {
     if (!visible_ || !contains(content_, x, y)) {
         return false;
+    }
+    if (can_open() && contains(open_rect_, x, y)) {
+        open_pressed_ = true;
+        return true;
     }
     if (contains(close_rect_, x, y) || !contains(panel_, x, y)) {
         Hide();
@@ -660,7 +715,14 @@ bool QuickLook::OnMouseDown(float x, float y) {
     return true;
 }
 
-bool QuickLook::OnMouseUp(float, float) {
+bool QuickLook::OnMouseUp(float x, float y) {
+    if (open_pressed_) {
+        open_pressed_ = false;
+        if (can_open() && contains(open_rect_, x, y) && open_callback_) {
+            open_callback_();
+        }
+        return true;
+    }
     if (!visible_ || !image_dragging_) {
         return false;
     }

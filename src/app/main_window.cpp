@@ -543,6 +543,7 @@ void MainWindow::initialize_callbacks() {
     };
     toolbar_callbacks.path_edited = [this](const std::wstring&) { request_path_completion(); };
     toolbar_.SetCallbacks(std::move(toolbar_callbacks));
+    quick_look_.SetOpenCallback([this] { activate_quick_look(); });
 
     ui::Sidebar::Callbacks sidebar_callbacks;
     sidebar_callbacks.open_path = [this](const std::wstring& path) {
@@ -681,6 +682,22 @@ void MainWindow::close_quick_look() {
     }
     notify_accessibility_structure(L"root");
     invalidate_all();
+}
+
+void MainWindow::activate_quick_look() {
+    if (!quick_look_.can_open()) {
+        return;
+    }
+    ui::FileListView& list = list_for(focused_pane());
+    const std::vector<const core::FileEntry*> entries = list.selected_entries();
+    if (entries.size() != 1 || entries.front() == nullptr) {
+        return;
+    }
+    // Copy the entry because opening may reload the pane and replace the
+    // listing that owns it.
+    const core::FileEntry entry = *entries.front();
+    close_quick_look();
+    open_entry(focused_pane(), entry);
 }
 
 void MainWindow::update_quick_look() {
@@ -1201,6 +1218,15 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
                                    accessibility_bounds(quick_look_.bounds()));
             preview.children.push_back(std::move(body));
         }
+        if (quick_look_.can_open()) {
+            AccessibilityNode open =
+                accessibility_item(L"quicklook.open", core::tr(L"Open"),
+                                   UIA_ButtonControlTypeId,
+                                   accessibility_bounds(quick_look_.open_rect()));
+            open.invokable = true;
+            open.focusable = true;
+            preview.children.push_back(std::move(open));
+        }
         AccessibilityNode close =
             accessibility_item(L"quicklook.close", core::tr(L"Close"), UIA_ButtonControlTypeId,
                                accessibility_bounds(quick_look_.close_rect()));
@@ -1430,6 +1456,12 @@ void MainWindow::accessibility_action(const std::wstring& id,
     if (id == L"quicklook.close") {
         if (action == platform::AccessibilityAction::Invoke) {
             close_quick_look();
+        }
+        return;
+    }
+    if (id == L"quicklook.open") {
+        if (action == platform::AccessibilityAction::Invoke) {
+            activate_quick_look();
         }
         return;
     }
@@ -6254,6 +6286,10 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
     if (quick_look_.visible()) {
         if (key == VK_ESCAPE || key == VK_SPACE) {
             close_quick_look();
+            return;
+        }
+        if (key == VK_RETURN && !modifiers.ctrl && !modifiers.alt) {
+            activate_quick_look();
             return;
         }
         if (key == VK_APPS || (key == VK_F10 && modifiers.shift)) {

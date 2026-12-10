@@ -128,6 +128,7 @@ private:
     void open_quick_look();
     void close_quick_look();
     void update_quick_look();
+    void activate_quick_look();
 
     void go_back();
     void go_forward();

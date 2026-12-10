@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,11 @@ public:
     [[nodiscard]] const std::wstring& text() const noexcept;
     [[nodiscard]] D2D1_RECT_F bounds() const noexcept;
     [[nodiscard]] D2D1_RECT_F close_rect() const noexcept;
+    [[nodiscard]] D2D1_RECT_F open_rect() const noexcept;
+    /// True when exactly one entry is previewed, so it can be opened.
+    [[nodiscard]] bool can_open() const noexcept;
+    /// Called when the Open button is clicked. The app performs the action.
+    void SetOpenCallback(std::function<void()> callback);
 
     void Layout(D2D1_RECT_F content);
     void Paint(Renderer& renderer, const Theme& theme);
@@ -71,6 +77,9 @@ private:
     bool selection_summary_ = false;
     bool selection_includes_folders_ = false;
     bool close_hovered_ = false;
+    bool open_hovered_ = false;
+    bool open_pressed_ = false;
+    std::function<void()> open_callback_;
 
     std::wstring title_;
     std::wstring subtitle_;
@@ -105,6 +114,7 @@ private:
     D2D1_RECT_F content_{};
     D2D1_RECT_F panel_{};
     D2D1_RECT_F close_rect_{};
+    D2D1_RECT_F open_rect_{};
     D2D1_RECT_F body_{};
 };
 
