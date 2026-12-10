@@ -6966,12 +6966,24 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         const D2D1_POINT_2F point =
             D2D1::Point2F(static_cast<float>(client.x) / scale,
                           static_cast<float>(client.y) / scale);
+        if (ui::contains(title_bar_.maximize_rect(), point.x, point.y)) {
+            // Exposing the custom button as the real maximize hit target lets
+            // Windows 11 show its snap layout flyout while hovering here.
+            return HTMAXBUTTON;
+        }
         if (!ui::contains(tab_strip_.bounds(), point) &&
             title_bar_.IsCaptionPoint(point.x, point.y)) {
             return HTCAPTION;
         }
         return HTCLIENT;
     }
+
+    case WM_NCLBUTTONDOWN:
+        if (wparam == HTMAXBUTTON) {
+            ShowWindow(window_, IsZoomed(window_) != FALSE ? SW_RESTORE : SW_MAXIMIZE);
+            return 0;
+        }
+        return DefWindowProcW(window_, message, wparam, lparam);
 
     case WM_NCRBUTTONUP:
         if (wparam == HTCAPTION) {
