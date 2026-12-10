@@ -56,6 +56,35 @@ UF_TEST(settings_roundtrip) {
     UF_CHECK(loaded.favorites[1] == L"D:\\Projects");
 }
 
+UF_TEST(settings_window_position_roundtrip) {
+    TempDirectory temp;
+    const std::wstring path = temp.child(L"settings.ini");
+
+    AppSettings original;
+    original.has_window_position = true;
+    original.window_x = -1720;
+    original.window_y = 140;
+
+    UF_REQUIRE(save_settings(path, original));
+    const AppSettings loaded = load_settings(path);
+
+    UF_CHECK(loaded.has_window_position);
+    UF_CHECK(loaded.window_x == -1720);
+    UF_CHECK(loaded.window_y == 140);
+}
+
+UF_TEST(settings_window_position_clears_stale_keys) {
+    TempDirectory temp;
+    const std::wstring path = temp.child(L"settings.ini");
+    WritePrivateProfileStringW(L"general", L"window_x", L"10", path.c_str());
+    WritePrivateProfileStringW(L"general", L"window_y", L"20", path.c_str());
+
+    AppSettings settings;
+    UF_REQUIRE(save_settings(path, settings));
+    const AppSettings loaded = load_settings(path);
+    UF_CHECK(!loaded.has_window_position);
+}
+
 UF_TEST(settings_folder_views_roundtrip) {
     TempDirectory temp;
     const std::wstring path = temp.child(L"settings.ini");
@@ -102,6 +131,7 @@ UF_TEST(settings_missing_file_returns_defaults) {
     UF_CHECK(settings.sort.key == SortKey::Name);
     UF_CHECK(settings.sort.ascending);
     UF_CHECK(settings.sort.folders_first);
+    UF_CHECK(!settings.has_window_position);
 }
 
 UF_TEST(theme_mode_ids) {

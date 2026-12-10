@@ -371,8 +371,29 @@ bool MainWindow::Create(HINSTANCE instance, std::wstring initial_path, int show_
 
     const int window_width = std::max(320, MulDiv(width_dip, static_cast<int>(system_dpi), 96));
     const int window_height = std::max(240, MulDiv(height_dip, static_cast<int>(system_dpi), 96));
-    const int window_x = work_area.left + std::max(0, (work_width - window_width) / 2);
-    const int window_y = work_area.top + std::max(0, (work_height - window_height) / 2);
+    int window_x = work_area.left + std::max(0, (work_width - window_width) / 2);
+    int window_y = work_area.top + std::max(0, (work_height - window_height) / 2);
+    if (settings_.has_window_position) {
+        // A saved monitor may have been removed or rearranged, so the position
+        // is only kept when it still lands on a monitor and is then clamped
+        // into that monitor's work area.
+        RECT target{ settings_.window_x, settings_.window_y,
+                     settings_.window_x + window_width,
+                     settings_.window_y + window_height };
+        HMONITOR monitor = MonitorFromRect(&target, MONITOR_DEFAULTTONULL);
+        MONITORINFO info{};
+        info.cbSize = sizeof(info);
+        if (monitor != nullptr && GetMonitorInfoW(monitor, &info) != FALSE) {
+            const int work_left = static_cast<int>(info.rcWork.left);
+            const int work_top = static_cast<int>(info.rcWork.top);
+            const int max_x =
+                std::max(work_left, static_cast<int>(info.rcWork.right) - window_width);
+            const int max_y =
+                std::max(work_top, static_cast<int>(info.rcWork.bottom) - window_height);
+            window_x = std::clamp(settings_.window_x, work_left, max_x);
+            window_y = std::clamp(settings_.window_y, work_top, max_y);
+        }
+    }
 
     // A resizable popup frame gives us native resizing, snapping, shadows and
     // taskbar behavior without ever drawing Windows' own caption bar.
@@ -5744,6 +5765,9 @@ void MainWindow::save_settings() {
                 settings_.window_width_dip = MulDiv(width, 96, static_cast<int>(dpi));
                 settings_.window_height_dip = MulDiv(height, 96, static_cast<int>(dpi));
             }
+            settings_.window_x = rect.left;
+            settings_.window_y = rect.top;
+            settings_.has_window_position = true;
         }
     }
     settings_.sort = sort_;

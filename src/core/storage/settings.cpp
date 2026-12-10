@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <limits>
 #include <vector>
 
 namespace uf::core {
@@ -226,6 +227,14 @@ AppSettings load_settings(const std::wstring& path) {
 
     settings.window_width_dip = std::max(0, read_int(path, L"window_width", 0));
     settings.window_height_dip = std::max(0, read_int(path, L"window_height", 0));
+    constexpr int kMissingPosition = std::numeric_limits<int>::min();
+    const int window_x = read_int(path, L"window_x", kMissingPosition);
+    const int window_y = read_int(path, L"window_y", kMissingPosition);
+    if (window_x != kMissingPosition && window_y != kMissingPosition) {
+        settings.window_x = window_x;
+        settings.window_y = window_y;
+        settings.has_window_position = true;
+    }
     settings.maximized = read_bool(path, L"maximized", false);
     return settings;
 }
@@ -289,6 +298,13 @@ bool save_settings(const std::wstring& path, const AppSettings& settings) {
     }
     write_value(path, L"window_width", std::to_wstring(settings.window_width_dip));
     write_value(path, L"window_height", std::to_wstring(settings.window_height_dip));
+    if (settings.has_window_position) {
+        write_value(path, L"window_x", std::to_wstring(settings.window_x));
+        write_value(path, L"window_y", std::to_wstring(settings.window_y));
+    } else {
+        WritePrivateProfileStringW(kSection, L"window_x", nullptr, path.c_str());
+        WritePrivateProfileStringW(kSection, L"window_y", nullptr, path.c_str());
+    }
     write_value(path, L"maximized", settings.maximized ? L"1" : L"0");
 
     // Flush the profile cache now so a crash immediately after a settings change

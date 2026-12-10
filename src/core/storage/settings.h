@@ -44,6 +44,11 @@ struct AppSettings {
     std::vector<FolderView> folder_views;
     int window_width_dip = 0;
     int window_height_dip = 0;
+    /// Normal window position in physical screen pixels, restored only when it
+    /// still intersects a monitor work area.
+    int window_x = 0;
+    int window_y = 0;
+    bool has_window_position = false;
     bool maximized = false;
 };
 
