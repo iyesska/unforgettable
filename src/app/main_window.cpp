@@ -6214,6 +6214,57 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         }
         return;
     }
+    // Quick Look owns the keyboard while it is open. Keys it does not use
+    // dismiss the overlay before the rest of the window sees them, so a
+    // shortcut can never act on the list hidden under the card.
+    if (quick_look_.visible()) {
+        if (key == VK_ESCAPE || key == VK_SPACE) {
+            close_quick_look();
+            return;
+        }
+        if (key == VK_RETURN && !modifiers.ctrl && !modifiers.alt) {
+            activate_quick_look();
+            return;
+        }
+        if (key == VK_APPS || (key == VK_F10 && modifiers.shift)) {
+            close_quick_look();
+            return;
+        }
+        if (!modifiers.ctrl && !modifiers.alt &&
+            (key == VK_OEM_PLUS || key == VK_ADD || key == VK_OEM_MINUS ||
+             key == VK_SUBTRACT || key == '0' || key == VK_NUMPAD0)) {
+            bool zoomed = false;
+            if (key == VK_OEM_PLUS || key == VK_ADD) {
+                zoomed = quick_look_.ZoomIn();
+            } else if (key == VK_OEM_MINUS || key == VK_SUBTRACT) {
+                zoomed = quick_look_.ZoomOut();
+            } else {
+                zoomed = quick_look_.FitImage();
+            }
+            if (zoomed) {
+                invalidate_accessibility();
+                invalidate_all();
+            }
+            return;
+        }
+        if (!modifiers.ctrl && !modifiers.alt && quick_look_.CanScrollText() &&
+            (key == VK_PRIOR || key == VK_NEXT || key == VK_HOME || key == VK_END)) {
+            const float notches = key == VK_PRIOR   ? -8.0f
+                                  : key == VK_NEXT  ? 8.0f
+                                  : key == VK_HOME  ? -1.0e6f
+                                                    : 1.0e6f;
+            if (quick_look_.ScrollText(notches)) {
+                invalidate_all();
+            }
+            return;
+        }
+        close_quick_look();
+    } else if (key == VK_SPACE && !modifiers.ctrl && !modifiers.alt &&
+               focus_ == FocusArea::List) {
+        open_quick_look();
+        return;
+    }
+
     if (key == VK_TAB && !modifiers.ctrl && !modifiers.alt) {
         cycle_focus(modifiers.shift);
         return;
@@ -6283,53 +6334,6 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
         invalidate_all();
         return;
     }
-    if (quick_look_.visible()) {
-        if (key == VK_ESCAPE || key == VK_SPACE) {
-            close_quick_look();
-            return;
-        }
-        if (key == VK_RETURN && !modifiers.ctrl && !modifiers.alt) {
-            activate_quick_look();
-            return;
-        }
-        if (key == VK_APPS || (key == VK_F10 && modifiers.shift)) {
-            close_quick_look();
-            return;
-        }
-        if (!modifiers.ctrl && !modifiers.alt &&
-            (key == VK_OEM_PLUS || key == VK_ADD || key == VK_OEM_MINUS ||
-             key == VK_SUBTRACT || key == '0' || key == VK_NUMPAD0)) {
-            bool zoomed = false;
-            if (key == VK_OEM_PLUS || key == VK_ADD) {
-                zoomed = quick_look_.ZoomIn();
-            } else if (key == VK_OEM_MINUS || key == VK_SUBTRACT) {
-                zoomed = quick_look_.ZoomOut();
-            } else {
-                zoomed = quick_look_.FitImage();
-            }
-            if (zoomed) {
-                invalidate_accessibility();
-                invalidate_all();
-            }
-            return;
-        }
-        if (!modifiers.ctrl && !modifiers.alt && quick_look_.CanScrollText() &&
-            (key == VK_PRIOR || key == VK_NEXT || key == VK_HOME || key == VK_END)) {
-            const float notches = key == VK_PRIOR   ? -8.0f
-                                  : key == VK_NEXT  ? 8.0f
-                                  : key == VK_HOME  ? -1.0e6f
-                                                    : 1.0e6f;
-            if (quick_look_.ScrollText(notches)) {
-                invalidate_all();
-            }
-            return;
-        }
-    } else if (key == VK_SPACE && !modifiers.ctrl && !modifiers.alt &&
-               focus_ == FocusArea::List) {
-        open_quick_look();
-        return;
-    }
-
     if (focus_ == FocusArea::List && !modifiers.ctrl && !modifiers.alt &&
         (key == VK_APPS || (key == VK_F10 && modifiers.shift))) {
         open_context_menu_from_keyboard();

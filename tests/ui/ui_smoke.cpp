@@ -864,6 +864,33 @@ int main(int argc, char** argv) {
                         preview_opened ? "PASS" : "FAIL");
             check(preview_opened,
                   "Quick Look publishes the subtitle and the decoded text preview");
+
+            // A command that does not belong to the preview dismisses it before
+            // acting, so Refresh never leaves a stale card over the new list.
+            PostMessageW(app_window, WM_KEYDOWN, VK_F5, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_F5, 0);
+            const bool command_closed_preview = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    return current != nullptr &&
+                           find_by_id(automation.Get(), current.Get(), L"quicklook") == nullptr;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] a background command dismisses Quick Look\n",
+                        command_closed_preview ? "PASS" : "FAIL");
+            check(command_closed_preview,
+                  "a shortcut outside the preview closes it before acting");
+            PostMessageW(app_window, WM_KEYDOWN, VK_SPACE, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_SPACE, 0);
+            wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    return current != nullptr &&
+                           find_by_id(automation.Get(), current.Get(), L"quicklook") != nullptr;
+                },
+                kActionTimeoutMs, process);
             PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
             PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
             const bool preview_closed = wait_for_app(
