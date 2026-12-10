@@ -384,6 +384,9 @@ private:
     std::wstring pending_select_name_;
     std::wstring pending_rename_name_;
     std::unordered_map<UINT_PTR, std::wstring> active_operations_;
+    /// Clipboard sequence captured when a cut-paste move starts, so a
+    /// successful move clears the clipboard only if it still holds those items.
+    std::unordered_map<UINT_PTR, DWORD> move_clipboard_sequences_;
     std::unordered_map<UINT_PTR, std::wstring> active_edits_;
     UINT_PTR next_operation_id_ = 1;
 

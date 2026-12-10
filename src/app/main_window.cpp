@@ -3473,6 +3473,12 @@ void MainWindow::paste_clipboard(Pane pane) {
     }
 
     rename_history_.Clear();
+    if (move) {
+        // A successful cut-paste should not leave the moved items on the
+        // clipboard, where a second paste would report them as missing. The
+        // sequence guards against clearing anything copied while this ran.
+        move_clipboard_sequences_[operation_id] = clipboard->sequence;
+    }
     active_operations_[operation_id] =
         move ? core::count_message(paths.size(), L"1 item moved.", L"{} items moved.")
              : core::count_message(paths.size(), L"1 item copied.", L"{} items copied.");
@@ -4419,6 +4425,14 @@ void MainWindow::on_file_operation_finished(WPARAM operation_id, LPARAM result) 
     }
 
     const HRESULT hr = static_cast<HRESULT>(result);
+    const auto moved_clipboard =
+        move_clipboard_sequences_.find(static_cast<UINT_PTR>(operation_id));
+    const bool clear_move_clipboard =
+        moved_clipboard != move_clipboard_sequences_.end() && SUCCEEDED(hr) &&
+        GetClipboardSequenceNumber() == moved_clipboard->second;
+    if (moved_clipboard != move_clipboard_sequences_.end()) {
+        move_clipboard_sequences_.erase(moved_clipboard);
+    }
     if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
         show_status_message(core::tr(L"Operation cancelled."));
     } else if (FAILED(hr)) {
@@ -4426,6 +4440,9 @@ void MainWindow::on_file_operation_finished(WPARAM operation_id, LPARAM result) 
                                        platform::format_hresult(hr));
     } else {
         show_status_message(std::move(summary));
+    }
+    if (clear_move_clipboard) {
+        platform::clear_file_clipboard(window_);
     }
     refresh_pane(Pane::Primary);
     if (split_visible_) {
