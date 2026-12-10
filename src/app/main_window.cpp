@@ -6289,6 +6289,22 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
             }
             return;
         }
+        if (!modifiers.ctrl && !modifiers.alt && quick_look_.CanPanImage() &&
+            (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN)) {
+            // The arrow keys scroll the image like a viewport: the picture moves
+            // the opposite way so the pressed direction reveals more content.
+            const float step = modifiers.shift ? 80.0f : 24.0f;
+            const float dx = key == VK_LEFT    ? step
+                             : key == VK_RIGHT ? -step
+                                               : 0.0f;
+            const float dy = key == VK_UP    ? step
+                             : key == VK_DOWN ? -step
+                                              : 0.0f;
+            if (quick_look_.PanImage(dx, dy)) {
+                invalidate_all();
+            }
+            return;
+        }
         if (!modifiers.ctrl && !modifiers.alt && quick_look_.CanScrollText() &&
             (key == VK_PRIOR || key == VK_NEXT || key == VK_HOME || key == VK_END)) {
             const float notches = key == VK_PRIOR   ? -8.0f

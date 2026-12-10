@@ -2960,6 +2960,11 @@ int main(int argc, char** argv) {
                             key_zoomed ? "PASS" : "FAIL");
                 check(key_zoomed, "the plus key raises the reported magnification");
 
+                // While zoomed the arrow keys pan instead of closing the card.
+                PostMessageW(app_window, WM_KEYDOWN, VK_RIGHT, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_RIGHT, 0);
+                PostMessageW(app_window, WM_KEYDOWN, VK_DOWN, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_DOWN, 0);
                 PostMessageW(app_window, WM_KEYDOWN, '0', 0);
                 PostMessageW(app_window, WM_KEYUP, '0', 0);
                 const bool key_reset = wait_for_app(
@@ -2976,9 +2981,30 @@ int main(int argc, char** argv) {
                                        .find(L"115%") == std::wstring::npos;
                     },
                     kActionTimeoutMs, process);
+                std::printf("[ %s ] zoomed arrow keys pan without closing the card\n",
+                            key_reset ? "PASS" : "FAIL");
+                check(key_reset, "the arrows pan the zoomed image and keep the preview");
                 std::printf("[ %s ] zero returns the image to fit\n",
                             key_reset ? "PASS" : "FAIL");
                 check(key_reset, "the zero key resets the image magnification");
+
+                // At fit the arrows are ordinary list commands again, so the
+                // card closes before the key can act on the list underneath.
+                PostMessageW(app_window, WM_KEYDOWN, VK_RIGHT, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_RIGHT, 0);
+                const bool fit_arrow_closed = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        return current != nullptr &&
+                               find_by_id(automation.Get(), current.Get(), L"quicklook") ==
+                                   nullptr;
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] an arrow at fit dismisses the preview\n",
+                            fit_arrow_closed ? "PASS" : "FAIL");
+                check(fit_arrow_closed,
+                      "the preview closes before an unhandled arrow reaches the list");
                 PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
                 PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
                 wait_for_app(

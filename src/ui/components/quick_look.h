@@ -62,6 +62,12 @@ public:
     bool ZoomIn();
     bool ZoomOut();
     bool FitImage();
+    /// True when an image is zoomed beyond fit and can be moved with the
+    /// keyboard or the mouse.
+    [[nodiscard]] bool CanPanImage() const noexcept;
+    /// Moves the image by a viewport-relative offset, clamped so an edge never
+    /// leaves the preview.
+    bool PanImage(float dx, float dy);
 
 private:
     [[nodiscard]] ID2D1Bitmap* EnsureBitmap(Renderer& renderer);

@@ -638,6 +638,21 @@ void QuickLook::ResetImageZoom() {
     image_dragging_ = false;
 }
 
+bool QuickLook::CanPanImage() const noexcept {
+    return visible_ && kind_ == services::PreviewKind::Image && image_zoom_ > 1.0f &&
+           width_ > 0 && height_ > 0;
+}
+
+bool QuickLook::PanImage(float dx, float dy) {
+    if (!CanPanImage()) {
+        return false;
+    }
+    image_offset_x_ += dx;
+    image_offset_y_ += dy;
+    ClampImageOffset();
+    return true;
+}
+
 void QuickLook::PaintFooter(Renderer& renderer, const Theme& theme) {
     ID2D1HwndRenderTarget* target = renderer.target();
     if (target == nullptr) {
