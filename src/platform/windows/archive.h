@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/filesystem/directory_size.h"
 #include "core/filesystem/file_entry.h"
 #include "core/filesystem/search.h"
 
@@ -39,6 +40,13 @@ bool is_nested_archive_path(const std::wstring& path);
 bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileEntry>& entries,
                        std::wstring& error,
                        const std::function<bool()>& is_canceled = {});
+
+/// Recursively totals a folder inside a ZIP archive, including archives nested
+/// inside other archives. Blocking; call from a worker thread. Reparse points
+/// do not exist inside an archive, so every folder is followed.
+[[nodiscard]] core::DirectorySize calculate_archive_directory_size(
+    const std::wstring& virtual_root,
+    const std::function<bool()>& is_canceled = {});
 
 /// Reads up to `max_bytes` of a file inside a ZIP archive, including nested
 /// archives. Blocking; call from a worker thread. Returns false when the entry

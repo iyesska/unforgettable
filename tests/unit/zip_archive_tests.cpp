@@ -1,4 +1,5 @@
 #include "platform/windows/zip_archive.h"
+#include "platform/windows/archive.h"
 
 #include "test_framework.h"
 #include "test_helpers.h"
@@ -370,6 +371,33 @@ std::size_t directory_entries(const std::wstring& path) {
 }
 
 } // namespace
+
+UF_TEST(archive_directory_size_totals_nested_entries) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.write_file(
+        L"bundle.zip", make_zip({ { "docs/a.txt", "aaaa" },
+                                  { "docs/sub/b.txt", "bb" },
+                                  { "docs/sub/c.txt", "c" },
+                                  { "outside.txt", "outside" } })));
+
+    const uf::core::DirectorySize size =
+        uf::platform::calculate_archive_directory_size(temp.child(L"bundle.zip\\docs"));
+    UF_CHECK(size.error_code == ERROR_SUCCESS);
+    UF_CHECK(!size.canceled);
+    UF_CHECK(size.file_count == 3);
+    UF_CHECK(size.directory_count == 1);
+    UF_CHECK(size.bytes == 7);
+}
+
+UF_TEST(archive_directory_size_can_be_canceled) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.write_file(L"bundle.zip", make_zip({ { "docs/a.txt", "aaaa" } })));
+
+    const uf::core::DirectorySize size = uf::platform::calculate_archive_directory_size(
+        temp.child(L"bundle.zip\\docs"), [] { return true; });
+    UF_CHECK(size.canceled);
+    UF_CHECK(size.file_count == 0);
+}
 
 UF_TEST(zip_rewrite_removes_root_entry) {
     TempDirectory temp;

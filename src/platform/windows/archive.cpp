@@ -1602,6 +1602,56 @@ bool enumerate_archive(const std::wstring& virtual_path, std::vector<core::FileE
     return false;
 }
 
+core::DirectorySize calculate_archive_directory_size(
+    const std::wstring& virtual_root, const std::function<bool()>& is_canceled) {
+    core::DirectorySize total;
+    if (virtual_root.empty() || !locate_archive(virtual_root).valid()) {
+        total.error_code = ERROR_PATH_NOT_FOUND;
+        return total;
+    }
+
+    std::vector<std::wstring> pending;
+    pending.push_back(virtual_root);
+    bool root_opened = false;
+
+    while (!pending.empty()) {
+        if (is_canceled && is_canceled()) {
+            total.canceled = true;
+            return total;
+        }
+
+        std::wstring directory = std::move(pending.back());
+        pending.pop_back();
+
+        std::vector<core::FileEntry> entries;
+        std::wstring error;
+        if (!enumerate_archive(directory, entries, error, is_canceled)) {
+            if (is_canceled && is_canceled()) {
+                total.canceled = true;
+                return total;
+            }
+            if (!root_opened) {
+                total.error_code = ERROR_READ_FAULT;
+                return total;
+            }
+            continue;
+        }
+        root_opened = true;
+
+        for (const core::FileEntry& entry : entries) {
+            if (entry.is_directory) {
+                ++total.directory_count;
+                pending.push_back(core::join_path(directory, entry.name));
+            } else {
+                ++total.file_count;
+                total.bytes += entry.size;
+            }
+        }
+    }
+
+    return total;
+}
+
 core::SearchResult SearchArchiveTree(const std::wstring& virtual_root, const std::wstring& query,
                                      const core::SearchOptions& options,
                                      const std::function<bool()>& is_canceled) {
