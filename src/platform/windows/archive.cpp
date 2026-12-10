@@ -1458,6 +1458,10 @@ ArchiveLocation locate_archive(const std::wstring& path) {
     return {};
 }
 
+bool is_zip_archive_path(const std::wstring& path) {
+    return has_zip_extension(core::file_name(path)) && locate_archive(path).valid();
+}
+
 bool enumerate_archive_shell(const std::wstring& virtual_path,
                              std::vector<core::FileEntry>& entries, std::wstring& error,
                              const std::function<bool()>& is_canceled) {

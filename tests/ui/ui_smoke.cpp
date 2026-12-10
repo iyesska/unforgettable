@@ -26,6 +26,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -479,6 +480,97 @@ std::wstring temp_folder_path() {
         .wstring();
 }
 
+void append_u16(std::string& out, std::uint16_t value) {
+    out.push_back(static_cast<char>(value & 0xFF));
+    out.push_back(static_cast<char>((value >> 8) & 0xFF));
+}
+
+void append_u32(std::string& out, std::uint32_t value) {
+    out.push_back(static_cast<char>(value & 0xFF));
+    out.push_back(static_cast<char>((value >> 8) & 0xFF));
+    out.push_back(static_cast<char>((value >> 16) & 0xFF));
+    out.push_back(static_cast<char>((value >> 24) & 0xFF));
+}
+
+std::uint32_t zip_crc32(std::string_view data) {
+    std::uint32_t crc = 0xFFFFFFFFU;
+    for (const unsigned char byte : data) {
+        crc ^= byte;
+        for (int bit = 0; bit < 8; ++bit) {
+            crc = (crc >> 1) ^ (0xEDB88320U & (0U - (crc & 1U)));
+        }
+    }
+    return crc ^ 0xFFFFFFFFU;
+}
+
+/// Writes a small standard ZIP with stored entries, so Quick Look can walk a
+/// real archive during the fixture setup.
+void write_stored_zip(const std::filesystem::path& path,
+                      const std::vector<std::pair<std::string, std::string>>& entries) {
+    struct CentralRecord {
+        std::uint32_t offset = 0;
+        std::uint32_t crc = 0;
+        std::uint32_t size = 0;
+        std::string name;
+    };
+
+    std::string out;
+    std::vector<CentralRecord> central;
+    for (const auto& [name, data] : entries) {
+        CentralRecord record{ static_cast<std::uint32_t>(out.size()), zip_crc32(data),
+                              static_cast<std::uint32_t>(data.size()), name };
+        append_u32(out, 0x04034b50);
+        append_u16(out, 20);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u32(out, record.crc);
+        append_u32(out, record.size);
+        append_u32(out, record.size);
+        append_u16(out, static_cast<std::uint16_t>(name.size()));
+        append_u16(out, 0);
+        out += name;
+        out += data;
+        central.push_back(std::move(record));
+    }
+
+    const std::uint32_t central_offset = static_cast<std::uint32_t>(out.size());
+    for (const CentralRecord& record : central) {
+        append_u32(out, 0x02014b50);
+        append_u16(out, 20);
+        append_u16(out, 20);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u32(out, record.crc);
+        append_u32(out, record.size);
+        append_u32(out, record.size);
+        append_u16(out, static_cast<std::uint16_t>(record.name.size()));
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u16(out, 0);
+        append_u32(out, 0);
+        append_u32(out, record.offset);
+        out += record.name;
+    }
+    const std::uint32_t central_size =
+        static_cast<std::uint32_t>(out.size()) - central_offset;
+    append_u32(out, 0x06054b50);
+    append_u16(out, 0);
+    append_u16(out, 0);
+    append_u16(out, static_cast<std::uint16_t>(central.size()));
+    append_u16(out, static_cast<std::uint16_t>(central.size()));
+    append_u32(out, central_size);
+    append_u32(out, central_offset);
+    append_u16(out, 0);
+
+    std::ofstream file(path, std::ios::binary);
+    file.write(out.data(), static_cast<std::streamsize>(out.size()));
+}
+
 bool create_fixture(const std::wstring& folder, std::wstring& error) {
     std::error_code code;
     std::filesystem::create_directories(folder, code);
@@ -505,6 +597,9 @@ bool create_fixture(const std::wstring& folder, std::wstring& error) {
         std::ofstream file(root / L"beta.txt", std::ios::binary);
         file << "beta\n";
     }
+    // A real ZIP fixture lets Quick Look summarize archive contents.
+    write_stored_zip(root / L"fixture.zip",
+                     { { "note.txt", "Archive preview fixture.\n" } });
     // A preview longer than the card exercises the draggable text scrollbar.
     {
         std::ofstream file(root / L"long.txt", std::ios::binary);
@@ -3013,6 +3108,73 @@ int main(int argc, char** argv) {
                             find_window(automation.Get(), process.id());
                         return current != nullptr &&
                                find_by_id(automation.Get(), current.Get(), L"quicklook") ==
+                                   nullptr;
+                    },
+                    kActionTimeoutMs, process);
+            }
+        }
+
+        // A ZIP preview summarizes its real contents on the worker thread
+        // instead of showing only the shell's archive icon.
+        {
+            ComPtr<IUIAutomationElement> current =
+                find_window(automation.Get(), process.id());
+            ComPtr<IUIAutomationElement> zip_list =
+                current != nullptr
+                    ? find_by_id(automation.Get(), current.Get(), L"pane.primary.list")
+                    : nullptr;
+            ComPtr<IUIAutomationElement> zip_row;
+            if (zip_list != nullptr) {
+                for (const ComPtr<IUIAutomationElement>& row :
+                     children(automation.Get(), zip_list.Get())) {
+                    if (same_text(read_string(row.Get(), UIA_NamePropertyId),
+                                  L"fixture.zip")) {
+                        zip_row = row;
+                        break;
+                    }
+                }
+            }
+            check(zip_row != nullptr && select(zip_row.Get()),
+                  "fixture.zip accepts a selection for its archive preview");
+            if (zip_row != nullptr) {
+                PostMessageW(app_window, WM_KEYDOWN, VK_SPACE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_SPACE, 0);
+                const bool archive_summary = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> window_now =
+                            find_window(automation.Get(), process.id());
+                        ComPtr<IUIAutomationElement> preview =
+                            window_now != nullptr
+                                ? find_by_id(automation.Get(), window_now.Get(), L"quicklook")
+                                : nullptr;
+                        if (preview == nullptr ||
+                            !same_text(read_string(preview.Get(), UIA_NamePropertyId),
+                                       L"fixture.zip")) {
+                            return false;
+                        }
+                        const std::wstring help =
+                            read_string(preview.Get(), UIA_HelpTextPropertyId);
+                        const bool has_file =
+                            help.find(L"1 file") != std::wstring::npos ||
+                            help.find(L"1 archivo") != std::wstring::npos;
+                        const bool uncompressed =
+                            help.find(L"uncompressed") != std::wstring::npos ||
+                            help.find(L"sin comprimir") != std::wstring::npos;
+                        return has_file && uncompressed;
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] a ZIP preview summarizes its contents\n",
+                            archive_summary ? "PASS" : "FAIL");
+                check(archive_summary,
+                      "the archive preview reports its files and uncompressed size");
+                PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> window_now =
+                            find_window(automation.Get(), process.id());
+                        return window_now != nullptr &&
+                               find_by_id(automation.Get(), window_now.Get(), L"quicklook") ==
                                    nullptr;
                     },
                     kActionTimeoutMs, process);

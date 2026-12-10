@@ -301,7 +301,10 @@ void QuickLook::PaintHeader(Renderer& renderer, const Theme& theme) {
     if (ID2D1SolidColorBrush* soft = renderer.brush(theme.accent_soft)) {
         target->FillRoundedRectangle(D2D1::RoundedRect(tile, 9.0f, 9.0f), soft);
     }
-    const Icon icon = selection_summary_ ? Icon::Info : (is_directory_ ? Icon::Folder : Icon::File);
+    const bool container =
+        is_directory_ || kind_ == services::PreviewKind::Archive;
+    const Icon icon = selection_summary_ ? Icon::Info
+                                         : (container ? Icon::Folder : Icon::File);
     draw_icon(renderer, icon, D2D1::RectF(tile.left + 10.0f, tile.top + 10.0f,
                                           tile.right - 10.0f, tile.bottom - 10.0f),
               theme.accent, 1.35f);
@@ -574,7 +577,9 @@ void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
                               ? (is_directory_ ? L"" : core::tr(L"No preview available."))
                               : detail_);
     const bool has_message = !message.empty();
-    draw_icon(renderer, is_directory_ ? Icon::Folder : Icon::File,
+    const bool container =
+        is_directory_ || kind_ == services::PreviewKind::Archive;
+    draw_icon(renderer, container ? Icon::Folder : Icon::File,
               D2D1::RectF(center_x - 28.0f, has_message ? center_y - 70.0f : center_y - 34.0f,
                           center_x + 28.0f,
                           has_message ? center_y - 14.0f : center_y + 34.0f),

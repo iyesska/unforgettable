@@ -375,6 +375,16 @@ std::wstring describe_directory_size(const core::DirectorySize& size) {
            L"  \u00B7  " + core::format_file_size(size.bytes);
 }
 
+std::wstring describe_archive_size(const core::DirectorySize& size) {
+    return core::count_message(static_cast<std::size_t>(size.file_count), L"1 file",
+                               L"{} files") +
+           L"  \u00B7  " +
+           core::count_message(static_cast<std::size_t>(size.directory_count),
+                               L"1 folder", L"{} folders") +
+           L"  \u00B7  " +
+           core::tr(L"{} uncompressed", { core::format_file_size(size.bytes) });
+}
+
 PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t generation,
                             const std::function<bool()>& is_canceled) {
     PreviewResult result;
@@ -393,6 +403,20 @@ PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t 
             result.detail = core::tr(L"This folder could not be read.");
         } else if (!size.canceled) {
             result.detail = describe_directory_size(size);
+        }
+        return result;
+    }
+
+    if (platform::is_zip_archive_path(path)) {
+        // Peeking inside an archive costs a real recursive walk, so it runs on
+        // the preview worker and obeys the same cancellation as folders.
+        result.kind = PreviewKind::Archive;
+        const core::DirectorySize size =
+            platform::calculate_archive_directory_size(path, is_canceled);
+        if (size.error_code != ERROR_SUCCESS) {
+            result.detail = core::tr(L"This archive could not be read.");
+        } else if (!size.canceled) {
+            result.detail = describe_archive_size(size);
         }
         return result;
     }

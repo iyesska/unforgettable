@@ -30,6 +30,11 @@ struct ArchiveLocation {
 /// like archives but point at real directories are treated as normal folders.
 ArchiveLocation locate_archive(const std::wstring& path);
 
+/// True when `path` names a ZIP file rather than a folder or an entry inside
+/// one. Real archive files and archives stored inside another archive both
+/// count; the result does not prove that the archive can be read.
+bool is_zip_archive_path(const std::wstring& path);
+
 /// True when `path` points inside an archive that is itself stored in another
 /// archive, where the Windows shell namespace can't address entries directly.
 bool is_nested_archive_path(const std::wstring& path);

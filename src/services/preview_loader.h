@@ -20,6 +20,7 @@ enum class PreviewKind {
     Image,
     Thumbnail,
     Text,
+    Archive,
     Unavailable,
 };
 

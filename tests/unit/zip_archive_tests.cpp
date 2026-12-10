@@ -399,6 +399,18 @@ UF_TEST(archive_directory_size_can_be_canceled) {
     UF_CHECK(size.file_count == 0);
 }
 
+UF_TEST(archive_path_detection_finds_zip_files_only) {
+    TempDirectory temp;
+    UF_REQUIRE(temp.write_file(L"bundle.zip", make_zip({ { "a.txt", "alpha" } })));
+    UF_REQUIRE(temp.write_file(L"notes.txt", "plain"));
+
+    UF_CHECK(uf::platform::is_zip_archive_path(temp.child(L"bundle.zip")));
+    UF_CHECK(uf::platform::is_zip_archive_path(temp.child(L"bundle.zip\\nested.zip")));
+    UF_CHECK(!uf::platform::is_zip_archive_path(temp.path()));
+    UF_CHECK(!uf::platform::is_zip_archive_path(temp.child(L"notes.txt")));
+    UF_CHECK(!uf::platform::is_zip_archive_path(temp.child(L"bundle.zip\\a.txt")));
+}
+
 UF_TEST(zip_rewrite_removes_root_entry) {
     TempDirectory temp;
     const std::string original =
