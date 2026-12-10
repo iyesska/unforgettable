@@ -2193,9 +2193,21 @@ int main(int argc, char** argv) {
                     children(automation.Get(), sidebar_menu.Get());
                 bool place_actions = place_items.size() >= 7;
                 for (const ComPtr<IUIAutomationElement>& item : place_items) {
-                    place_actions = place_actions && item != nullptr &&
-                                    read_bool(item.Get(), UIA_IsEnabledPropertyId) &&
-                                    !read_string(item.Get(), UIA_NamePropertyId).empty();
+                    if (item == nullptr) {
+                        place_actions = false;
+                        break;
+                    }
+                    const std::wstring name =
+                        read_string(item.Get(), UIA_NamePropertyId);
+                    // Paste is shown disabled when the clipboard has no files.
+                    const bool optional_paste =
+                        name == L"Paste" || name == L"Pegar";
+                    if (name.empty() ||
+                        (!optional_paste &&
+                         !read_bool(item.Get(), UIA_IsEnabledPropertyId))) {
+                        place_actions = false;
+                        break;
+                    }
                 }
                 std::printf("[ %s ] the place menu offers folder actions\n",
                             place_actions ? "PASS" : "FAIL");

@@ -146,6 +146,7 @@ constexpr int kCommandSidebarProperties = 2208;
 constexpr int kCommandSidebarFavoriteUp = 2209;
 constexpr int kCommandSidebarFavoriteDown = 2210;
 constexpr int kCommandSidebarSplit = 2211;
+constexpr int kCommandSidebarPaste = 2212;
 
 constexpr int kCommandTabClose = 2301;
 constexpr int kCommandTabCloseOthers = 2302;
@@ -5096,6 +5097,11 @@ void MainWindow::show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F ancho
                       Icon::External, false, true, false, false, false });
     items.push_back({ kCommandSidebarSplit, core::tr(L"Open in split view"), L"",
                       Icon::Split, false, true, false, false, false });
+    if (!platform::locate_archive(path).valid()) {
+        items.push_back({ kCommandSidebarPaste, core::tr(L"Paste"), L"", Icon::None, false,
+                          IsClipboardFormatAvailable(CF_HDROP) != FALSE, false, false,
+                          false });
+    }
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     const bool favorite = is_favorite(path);
     items.push_back({ favorite ? kCommandSidebarUnfavorite : kCommandSidebarFavorite,
@@ -6057,6 +6063,9 @@ void MainWindow::handle_command(int command) {
         break;
     case kCommandSidebarSplit:
         open_in_split_view(sidebar_context_path_);
+        break;
+    case kCommandSidebarPaste:
+        paste_clipboard_to(Pane::Primary, sidebar_context_path_);
         break;
     case kCommandSidebarFavorite:
         add_favorite(sidebar_context_path_);
