@@ -60,6 +60,7 @@ void QuickLook::ShowEntry(const core::FileEntry& entry, std::wstring full_path,
     kind_ = services::PreviewKind::None;
     text_scroll_ = 0.0f;
     max_text_scroll_ = 0.0f;
+    text_dragging_ = false;
     image_width_ = 0;
     image_height_ = 0;
     width_ = 0;
@@ -105,6 +106,7 @@ void QuickLook::ShowSelection(std::size_t count, std::uint64_t bytes,
     kind_ = services::PreviewKind::None;
     text_scroll_ = 0.0f;
     max_text_scroll_ = 0.0f;
+    text_dragging_ = false;
     image_width_ = 0;
     image_height_ = 0;
     width_ = 0;
@@ -178,6 +180,7 @@ void QuickLook::Hide() {
     bitmap_failed_ = false;
     text_scroll_ = 0.0f;
     max_text_scroll_ = 0.0f;
+    text_dragging_ = false;
     kind_ = services::PreviewKind::None;
 }
 
@@ -484,19 +487,12 @@ void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
             11.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text, DWRITE_TEXT_ALIGNMENT_LEADING,
             DWRITE_PARAGRAPH_ALIGNMENT_NEAR, true);
         renderer.pop_clip();
-        if (max_text_scroll_ > 0.0f && content_height > 0.0f) {
-            const float track_top = card.top + 16.0f;
-            const float thumb_height =
-                std::max(28.0f, view_height * view_height / content_height);
-            const float thumb_top =
-                track_top + (view_height - thumb_height) * (text_scroll_ / max_text_scroll_);
+        D2D1_RECT_F scroll_track{};
+        D2D1_RECT_F scroll_thumb{};
+        if (TextScrollbarRects(scroll_track, scroll_thumb)) {
             if (ID2D1SolidColorBrush* thumb = renderer.brush(theme.text_muted)) {
                 target->FillRoundedRectangle(
-                    D2D1::RoundedRect(
-                        D2D1::RectF(card.right - 13.0f, thumb_top, card.right - 9.0f,
-                                    thumb_top + thumb_height),
-                        2.0f, 2.0f),
-                    thumb);
+                    D2D1::RoundedRect(scroll_thumb, 2.0f, 2.0f), thumb);
             }
         }
         return;
@@ -668,6 +664,32 @@ ID2D1Bitmap* QuickLook::EnsureBitmap(Renderer& renderer) {
     return bitmap_.Get();
 }
 
+bool QuickLook::TextScrollbarRects(D2D1_RECT_F& track, D2D1_RECT_F& thumb) const {
+    if (kind_ != services::PreviewKind::Text || text_.empty() ||
+        max_text_scroll_ <= 0.0f) {
+        return false;
+    }
+    const D2D1_RECT_F inset =
+        D2D1::RectF(body_.left + 18.0f, body_.top + 16.0f, body_.right - 18.0f,
+                    body_.bottom - 14.0f);
+    const float view_height = rect_height(inset);
+    if (view_height <= 1.0f || inset.right <= inset.left) {
+        return false;
+    }
+    const float content_height = view_height + max_text_scroll_;
+    const float thumb_height =
+        std::max(28.0f, view_height * view_height / content_height);
+    const float travel = std::max(0.0f, view_height - thumb_height);
+    const float progress =
+        std::clamp(text_scroll_ / max_text_scroll_, 0.0f, 1.0f);
+    const float thumb_top = inset.top + travel * progress;
+    // The visible thumb stays slim, while the drag target is comfortably wide.
+    track = D2D1::RectF(body_.right - 20.0f, inset.top, body_.right - 4.0f, inset.bottom);
+    thumb = D2D1::RectF(body_.right - 13.0f, thumb_top, body_.right - 9.0f,
+                        thumb_top + thumb_height);
+    return true;
+}
+
 bool QuickLook::OnMouseMove(float x, float y) {
     if (!visible_) {
         return false;
@@ -680,6 +702,21 @@ bool QuickLook::OnMouseMove(float x, float y) {
         image_drag_y_ = y;
         ClampImageOffset();
         changed = true;
+    }
+    if (text_dragging_) {
+        D2D1_RECT_F track{};
+        D2D1_RECT_F thumb{};
+        if (TextScrollbarRects(track, thumb)) {
+            const float thumb_height = rect_height(thumb);
+            const float travel = rect_height(track) - thumb_height;
+            if (travel > 0.0f) {
+                const float top =
+                    std::clamp(y - text_drag_grab_, track.top, track.bottom - thumb_height);
+                text_scroll_ =
+                    std::clamp((top - track.top) / travel, 0.0f, 1.0f) * max_text_scroll_;
+                changed = true;
+            }
+        }
     }
     const bool hovered = contains(close_rect_, x, y);
     if (hovered != close_hovered_) {
@@ -706,6 +743,21 @@ bool QuickLook::OnMouseDown(float x, float y) {
         Hide();
         return true;
     }
+    if (kind_ == services::PreviewKind::Text && CanScrollText()) {
+        D2D1_RECT_F track{};
+        D2D1_RECT_F thumb{};
+        if (TextScrollbarRects(track, thumb) && contains(track, x, y)) {
+            if (contains(thumb, x, y)) {
+                text_dragging_ = true;
+                text_drag_grab_ = y - thumb.top;
+            } else {
+                // Clicking the track pages by roughly one preview viewport.
+                const float page = std::max(1.0f, rect_height(track) / 54.0f);
+                ScrollText(y < thumb.top ? -page : page);
+            }
+            return true;
+        }
+    }
     if (kind_ == services::PreviewKind::Image && image_zoom_ > 1.0f &&
         contains(body_, x, y)) {
         image_dragging_ = true;
@@ -721,6 +773,10 @@ bool QuickLook::OnMouseUp(float x, float y) {
         if (can_open() && contains(open_rect_, x, y) && open_callback_) {
             open_callback_();
         }
+        return true;
+    }
+    if (text_dragging_) {
+        text_dragging_ = false;
         return true;
     }
     if (!visible_ || !image_dragging_) {
@@ -803,6 +859,15 @@ int QuickLook::zoom_percent() const noexcept {
     return kind_ == services::PreviewKind::Image
                ? static_cast<int>(std::lround(image_zoom_ * 100.0f))
                : 100;
+}
+
+int QuickLook::scroll_percent() const noexcept {
+    if (kind_ != services::PreviewKind::Text || max_text_scroll_ <= 0.0f) {
+        return 0;
+    }
+    const float progress =
+        std::clamp(text_scroll_ / max_text_scroll_, 0.0f, 1.0f);
+    return static_cast<int>(std::lround(progress * 100.0f));
 }
 
 bool QuickLook::CanScrollText() const noexcept {

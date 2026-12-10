@@ -505,6 +505,13 @@ bool create_fixture(const std::wstring& folder, std::wstring& error) {
         std::ofstream file(root / L"beta.txt", std::ios::binary);
         file << "beta\n";
     }
+    // A preview longer than the card exercises the draggable text scrollbar.
+    {
+        std::ofstream file(root / L"long.txt", std::ios::binary);
+        for (int line = 1; line <= 80; ++line) {
+            file << "Long preview line " << line << " of the fixture.\n";
+        }
+    }
     {
         std::ofstream file(root / L"Folder" / L"inside.txt", std::ios::binary);
         file << "inside\n";
@@ -904,6 +911,152 @@ int main(int argc, char** argv) {
             std::printf("[ %s ] Escape closes Quick Look\n",
                         preview_closed ? "PASS" : "FAIL");
             check(preview_closed, "the preview overlay leaves the tree after Escape");
+
+            // A long text preview draws a scroll thumb that can be dragged with
+            // the mouse, and UI Automation reports the resulting position.
+            {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                ComPtr<IUIAutomationElement> rows_list =
+                    current != nullptr
+                        ? find_by_id(automation.Get(), current.Get(), L"pane.primary.list")
+                        : nullptr;
+                ComPtr<IUIAutomationElement> long_row;
+                if (rows_list != nullptr) {
+                    for (const ComPtr<IUIAutomationElement>& row :
+                         children(automation.Get(), rows_list.Get())) {
+                        if (same_text(read_string(row.Get(), UIA_NamePropertyId),
+                                      L"long.txt")) {
+                            long_row = row;
+                            break;
+                        }
+                    }
+                }
+                const bool long_selected = long_row != nullptr && select(long_row.Get());
+                check(long_selected,
+                      "long.txt accepts a selection for its scrollable preview");
+                if (long_selected) {
+                    PostMessageW(app_window, WM_KEYDOWN, VK_SPACE, 0);
+                    PostMessageW(app_window, WM_KEYUP, VK_SPACE, 0);
+                    RECT preview_rect{};
+                    const bool scroll_preview_opened = wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> window_now =
+                                find_window(automation.Get(), process.id());
+                            ComPtr<IUIAutomationElement> preview =
+                                window_now != nullptr
+                                    ? find_by_id(automation.Get(), window_now.Get(),
+                                                 L"quicklook")
+                                    : nullptr;
+                            if (preview == nullptr ||
+                                !same_text(read_string(preview.Get(),
+                                                       UIA_NamePropertyId),
+                                           L"long.txt")) {
+                                return false;
+                            }
+                            preview_rect = read_rect(preview.Get());
+                            return preview_rect.right > preview_rect.left &&
+                                   preview_rect.bottom > preview_rect.top;
+                        },
+                        kActionTimeoutMs, process);
+                    std::printf("[ %s ] the long text preview opens\n",
+                                scroll_preview_opened ? "PASS" : "FAIL");
+                    check(scroll_preview_opened,
+                          "the long text publishes a preview to scroll");
+
+                    auto preview_help = [&] {
+                        ComPtr<IUIAutomationElement> window_now =
+                            find_window(automation.Get(), process.id());
+                        ComPtr<IUIAutomationElement> preview =
+                            window_now != nullptr
+                                ? find_by_id(automation.Get(), window_now.Get(),
+                                             L"quicklook")
+                                : nullptr;
+                        return preview != nullptr
+                                   ? read_string(preview.Get(), UIA_HelpTextPropertyId)
+                                   : std::wstring();
+                    };
+                    const auto reports_scroll = [](const std::wstring& help,
+                                                   int percent) {
+                        const std::wstring number = std::to_wstring(percent) + L"%";
+                        return help.find(std::wstring(L"Scrolled ") + number) !=
+                                   std::wstring::npos ||
+                               help.find(std::wstring(L"Desplazado ") + number) !=
+                                   std::wstring::npos;
+                    };
+
+                    PostMessageW(app_window, WM_KEYDOWN, VK_END, 0);
+                    PostMessageW(app_window, WM_KEYUP, VK_END, 0);
+                    const bool end_reached = wait_for_app(
+                        [&] { return reports_scroll(preview_help(), 100); },
+                        kActionTimeoutMs, process);
+                    std::printf("[ %s ] the End key reaches the preview bottom\n",
+                                end_reached ? "PASS" : "FAIL");
+                    check(end_reached, "the preview reports its scroll position");
+
+                    PostMessageW(app_window, WM_KEYDOWN, VK_HOME, 0);
+                    PostMessageW(app_window, WM_KEYUP, VK_HOME, 0);
+                    const bool home_reached = wait_for_app(
+                        [&] {
+                            const std::wstring help = preview_help();
+                            return !reports_scroll(help, 100) &&
+                                   help.find(L"Scrolled ") == std::wstring::npos &&
+                                   help.find(L"Desplazado ") == std::wstring::npos;
+                        },
+                        kActionTimeoutMs, process);
+                    std::printf("[ %s ] the Home key returns to the preview top\n",
+                                home_reached ? "PASS" : "FAIL");
+                    check(home_reached, "the unscrolled preview hides the position");
+
+                    // At the top the thumb starts at the track top, so the
+                    // grab point is always inside it whatever its height.
+                    const UINT window_dpi = GetDpiForWindow(app_window);
+                    const float scale =
+                        static_cast<float>(window_dpi == 0 ? 96 : window_dpi) / 96.0f;
+                    const int track_x =
+                        preview_rect.right - static_cast<int>(36.0f * scale);
+                    const int track_top =
+                        preview_rect.top + static_cast<int>(104.0f * scale);
+                    const int track_bottom =
+                        preview_rect.bottom - static_cast<int>(70.0f * scale);
+                    POINT grab{ track_x, track_top + static_cast<int>(12.0f * scale) };
+                    POINT release{ track_x,
+                                   track_bottom - static_cast<int>(4.0f * scale) };
+                    ScreenToClient(app_window, &grab);
+                    ScreenToClient(app_window, &release);
+                    PostMessageW(app_window, WM_MOUSEMOVE, 0,
+                                 MAKELPARAM(grab.x, grab.y));
+                    PostMessageW(app_window, WM_LBUTTONDOWN, MK_LBUTTON,
+                                 MAKELPARAM(grab.x, grab.y));
+                    const int travel = release.y - grab.y;
+                    for (int step = 1; step <= 6; ++step) {
+                        POINT point{ grab.x, grab.y + travel * step / 6 };
+                        PostMessageW(app_window, WM_MOUSEMOVE, MK_LBUTTON,
+                                     MAKELPARAM(point.x, point.y));
+                    }
+                    PostMessageW(app_window, WM_LBUTTONUP, 0,
+                                 MAKELPARAM(release.x, release.y));
+                    const bool dragged = wait_for_app(
+                        [&] { return reports_scroll(preview_help(), 100); },
+                        kActionTimeoutMs, process);
+                    std::printf("[ %s ] dragging the scrollbar reaches the bottom\n",
+                                dragged ? "PASS" : "FAIL");
+                    check(dragged,
+                          "the preview scrollbar follows the mouse to the end");
+
+                    PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                    PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                    wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> window_now =
+                                find_window(automation.Get(), process.id());
+                            return window_now != nullptr &&
+                                   find_by_id(automation.Get(), window_now.Get(),
+                                              L"quicklook") == nullptr;
+                        },
+                        kActionTimeoutMs, process);
+                }
+            }
 
             // A folder preview reports its recursive size and contents from
             // the worker thread, so a folder is no longer an empty card.
@@ -2233,18 +2386,20 @@ int main(int argc, char** argv) {
                 {
                     ComPtr<IUIAutomationElement> current = find_window(
                         automation.Get(), process.id());
-                    ComPtr<IUIAutomationElement> search_list =
+                    ComPtr<IUIAutomationElement> wildcard_list =
                         current != nullptr
                             ? find_by_id(automation.Get(), current.Get(), L"pane.primary.list")
                             : nullptr;
-                    if (search_list != nullptr) {
-                        const RECT bounds = read_rect(search_list.Get());
-                        POINT point{ (bounds.left + bounds.right) / 2,
-                                     bounds.bottom - 24 };
-                        ScreenToClient(app_window, &point);
-                        const LPARAM position = MAKELPARAM(point.x, point.y);
-                        PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, position);
-                        PostMessageW(app_window, WM_RBUTTONUP, 0, position);
+                    if (wildcard_list != nullptr) {
+                        const RECT wildcard_bounds = read_rect(wildcard_list.Get());
+                        POINT wildcard_point{
+                            (wildcard_bounds.left + wildcard_bounds.right) / 2,
+                            wildcard_bounds.bottom - 24 };
+                        ScreenToClient(app_window, &wildcard_point);
+                        const LPARAM wildcard_position =
+                            MAKELPARAM(wildcard_point.x, wildcard_point.y);
+                        PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, wildcard_position);
+                        PostMessageW(app_window, WM_RBUTTONUP, 0, wildcard_position);
                         ComPtr<IUIAutomationElement> menu;
                         wait_for_app(
                             [&] {

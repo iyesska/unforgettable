@@ -1204,6 +1204,13 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
             }
             preview.help += core::tr(L"Zoom {}%", { std::to_wstring(zoom) });
         }
+        const int scroll = quick_look_.scroll_percent();
+        if (scroll > 0) {
+            if (!preview.help.empty()) {
+                preview.help += L"  \u00B7  ";
+            }
+            preview.help += core::tr(L"Scrolled {}%", { std::to_wstring(scroll) });
+        }
         preview.focusable = true;
         preview.focused = false;
         if (!quick_look_.text().empty()) {
@@ -5774,11 +5781,15 @@ void MainWindow::show_status_message(std::wstring message) {
 
 void MainWindow::handle_mouse_move(float x, float y) {
     if (quick_look_.visible()) {
+        const int scroll_before = quick_look_.scroll_percent();
         bool changed = title_bar_.OnMouseMove(x, y);
         changed = tab_strip_.OnMouseMove(x, y) || changed;
         changed = toolbar_.OnMouseMove(x, y) || changed;
         changed = quick_look_.OnMouseMove(x, y) || changed;
         if (changed) {
+            if (scroll_before != quick_look_.scroll_percent()) {
+                invalidate_accessibility();
+            }
             invalidate_all();
         }
         return;
@@ -5970,8 +5981,12 @@ void MainWindow::paint_tooltip() {
 void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
     hide_tooltip();
     if (quick_look_.visible()) {
+        const int scroll_before = quick_look_.scroll_percent();
         if (quick_look_.OnMouseDown(x, y)) {
             quick_look_click_ = true;
+            if (scroll_before != quick_look_.scroll_percent()) {
+                invalidate_accessibility();
+            }
             invalidate_all();
             return;
         }
@@ -6165,8 +6180,10 @@ void MainWindow::handle_right_click(float x, float y) {
 void MainWindow::handle_mouse_wheel(float x, float y, float delta) {
     if (quick_look_.visible()) {
         const int zoom_before = quick_look_.zoom_percent();
+        const int scroll_before = quick_look_.scroll_percent();
         if (quick_look_.OnMouseWheel(x, y, delta)) {
-            if (zoom_before != quick_look_.zoom_percent()) {
+            if (zoom_before != quick_look_.zoom_percent() ||
+                scroll_before != quick_look_.scroll_percent()) {
                 invalidate_accessibility();
             }
             invalidate_all();
@@ -6255,6 +6272,7 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
                                   : key == VK_HOME  ? -1.0e6f
                                                     : 1.0e6f;
             if (quick_look_.ScrollText(notches)) {
+                invalidate_accessibility();
                 invalidate_all();
             }
             return;

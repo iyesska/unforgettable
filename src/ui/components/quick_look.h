@@ -55,6 +55,9 @@ public:
     bool ScrollText(float notches);
     /// Current image magnification in percent; 100 when the image fits.
     [[nodiscard]] int zoom_percent() const noexcept;
+    /// Rounded scroll position of a scrollable text preview, 0 when unscrolled
+    /// or when the preview does not scroll.
+    [[nodiscard]] int scroll_percent() const noexcept;
     /// Keyboard magnification: steps around the centre or returns to fit.
     bool ZoomIn();
     bool ZoomOut();
@@ -67,6 +70,8 @@ private:
     bool ZoomAt(float anchor_x, float anchor_y, float factor);
     void ClampImageOffset();
     void ResetImageZoom();
+    /// Visible thumb and wider hit track for a scrollable text preview.
+    bool TextScrollbarRects(D2D1_RECT_F& track, D2D1_RECT_F& thumb) const;
     void PaintHeader(Renderer& renderer, const Theme& theme);
     void PaintBody(Renderer& renderer, const Theme& theme);
     void PaintFooter(Renderer& renderer, const Theme& theme);
@@ -96,6 +101,8 @@ private:
     bool image_dragging_ = false;
     float image_drag_x_ = 0.0f;
     float image_drag_y_ = 0.0f;
+    bool text_dragging_ = false;
+    float text_drag_grab_ = 0.0f;
     std::uint64_t summary_bytes_ = 0;
     float text_scroll_ = 0.0f;
     float max_text_scroll_ = 0.0f;
