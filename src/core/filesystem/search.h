@@ -37,6 +37,22 @@ struct SearchResult {
 bool MatchesSearchQuery(std::wstring_view name, std::wstring_view relative,
                         std::wstring_view query);
 
+/// Where a content search hit first appears in decoded text.
+struct ContentMatch {
+    /// Character offset of the first occurrence of any query term, or
+    /// std::wstring::npos when no term appears in the text.
+    std::size_t offset = std::wstring::npos;
+    /// One-based line that contains the match; zero when there is no match.
+    std::size_t line = 0;
+    /// The query term that matched, exactly as typed.
+    std::wstring term;
+};
+
+/// Finds the earliest case-insensitive occurrence of any whitespace-separated
+/// query term. Used by Quick Look to reveal the line that made a content search
+/// match.
+[[nodiscard]] ContentMatch FindContentMatch(std::wstring_view text, std::wstring_view query);
+
 /// True when a file name has an extension or well-known name that the optional
 /// content search indexes.
 [[nodiscard]] bool LooksLikeTextFileName(std::wstring_view name);

@@ -1,6 +1,7 @@
 #include "ui/components/quick_look.h"
 
 #include "core/filesystem/format_utils.h"
+#include "core/filesystem/search.h"
 #include "core/text/localization.h"
 #include "ui/rendering/icons.h"
 #include "ui/ui_geometry.h"
@@ -31,7 +32,8 @@ std::wstring ellipsize(Renderer& renderer, std::wstring text, float size,
 
 } // namespace
 
-void QuickLook::ShowEntry(const core::FileEntry& entry, std::wstring full_path) {
+void QuickLook::ShowEntry(const core::FileEntry& entry, std::wstring full_path,
+                          std::wstring search_query) {
     visible_ = true;
     loading_ = true;
     is_directory_ = entry.is_directory;
@@ -44,6 +46,10 @@ void QuickLook::ShowEntry(const core::FileEntry& entry, std::wstring full_path) 
     }
     subtitle_ += L"  \u00B7  " + core::format_filetime(entry.last_write_ticks);
     path_ = std::move(full_path);
+    search_query_ = std::move(search_query);
+    match_offset_ = std::wstring::npos;
+    reveal_match_ = false;
+    match_announced_ = false;
     detail_.clear();
     text_.clear();
     kind_ = services::PreviewKind::None;
@@ -69,6 +75,10 @@ void QuickLook::ShowSelection(std::size_t count, std::uint64_t bytes) {
     title_ = core::count_message(count, L"1 item selected", L"{} items selected");
     subtitle_ = core::tr(L"Selection summary");
     path_.clear();
+    search_query_.clear();
+    match_offset_ = std::wstring::npos;
+    reveal_match_ = false;
+    match_announced_ = false;
     detail_.clear();
     text_.clear();
     kind_ = services::PreviewKind::None;
@@ -95,6 +105,22 @@ void QuickLook::SetPreview(services::PreviewResult result) {
     text_ = std::move(result.text);
     text_scroll_ = 0.0f;
     max_text_scroll_ = 0.0f;
+    match_offset_ = std::wstring::npos;
+    reveal_match_ = false;
+    if (kind_ == services::PreviewKind::Text && !text_.empty() && !search_query_.empty()) {
+        const core::ContentMatch match = core::FindContentMatch(text_, search_query_);
+        if (match.line > 0) {
+            match_offset_ = match.offset;
+            reveal_match_ = true;
+            if (!match_announced_) {
+                match_announced_ = true;
+                if (!subtitle_.empty()) {
+                    subtitle_ += L"  \u00B7  ";
+                }
+                subtitle_ += core::tr(L"Match on line {}", { std::to_wstring(match.line) });
+            }
+        }
+    }
     image_width_ = result.image_width;
     image_height_ = result.image_height;
     width_ = result.width;
@@ -119,6 +145,10 @@ void QuickLook::Hide() {
     path_.clear();
     detail_.clear();
     text_.clear();
+    search_query_.clear();
+    match_offset_ = std::wstring::npos;
+    reveal_match_ = false;
+    match_announced_ = false;
     pixels_.clear();
     bitmap_.Reset();
     bitmap_failed_ = false;
@@ -133,6 +163,10 @@ bool QuickLook::visible() const noexcept {
 
 const std::wstring& QuickLook::path() const noexcept {
     return path_;
+}
+
+const std::wstring& QuickLook::search_query() const noexcept {
+    return search_query_;
 }
 
 const std::wstring& QuickLook::title() const noexcept {
@@ -317,9 +351,59 @@ void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
         const float content_height = renderer.measure_wrapped_text_height(
             text_, rect_width(inset), 11.5f, DWRITE_FONT_WEIGHT_NORMAL);
         max_text_scroll_ = std::max(0.0f, content_height - view_height);
+
+        std::size_t match_line_start = std::wstring::npos;
+        float match_prefix_height = 0.0f;
+        if (match_offset_ != std::wstring::npos && match_offset_ < text_.size()) {
+            if (match_offset_ == 0) {
+                match_line_start = 0;
+            } else {
+                match_line_start = text_.rfind(L'\n', match_offset_ - 1);
+                match_line_start =
+                    match_line_start == std::wstring::npos ? 0 : match_line_start + 1;
+            }
+            if (match_line_start != 0) {
+                std::wstring_view prefix =
+                    std::wstring_view(text_).substr(0, match_line_start);
+                while (!prefix.empty() &&
+                       (prefix.back() == L'\n' || prefix.back() == L'\r')) {
+                    prefix.remove_suffix(1);
+                }
+                match_prefix_height = renderer.measure_wrapped_text_height(
+                    prefix, rect_width(inset), 11.5f, DWRITE_FONT_WEIGHT_NORMAL);
+            }
+        }
+        if (reveal_match_ && match_line_start != std::wstring::npos) {
+            text_scroll_ = std::clamp(match_prefix_height - view_height * 0.12f, 0.0f,
+                                      max_text_scroll_);
+            reveal_match_ = false;
+        }
         text_scroll_ = std::clamp(text_scroll_, 0.0f, max_text_scroll_);
 
         renderer.push_clip(inset);
+        if (match_line_start != std::wstring::npos) {
+            const std::size_t match_line_end = text_.find(L'\n', match_offset_);
+            std::wstring_view match_line = std::wstring_view(text_).substr(
+                match_line_start,
+                (match_line_end == std::wstring::npos ? text_.size() : match_line_end) -
+                    match_line_start);
+            while (!match_line.empty() && match_line.back() == L'\r') {
+                match_line.remove_suffix(1);
+            }
+            const float line_height = std::max(
+                14.0f, renderer.measure_wrapped_text_height(
+                           match_line, rect_width(inset), 11.5f, DWRITE_FONT_WEIGHT_NORMAL));
+            const float top = inset.top - text_scroll_ + match_prefix_height;
+            const float bottom = top + line_height;
+            if (bottom > inset.top && top < inset.bottom) {
+                if (ID2D1SolidColorBrush* highlight = renderer.brush(theme.accent_soft)) {
+                    target->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(inset.left, top, inset.right, bottom),
+                                          3.0f, 3.0f),
+                        highlight);
+                }
+            }
+        }
         const float draw_height = std::max(content_height, view_height);
         renderer.draw_text(
             text_,

@@ -703,10 +703,13 @@ void MainWindow::update_quick_look() {
 
     const core::FileEntry& entry = *entries.front();
     std::wstring path = entry_full_path(path_for(focused_pane()), entry);
-    if (quick_look_.path() == path) {
+    const std::wstring search_query =
+        search_active_for(focused_pane()) && !tabs_.empty() ? tabs_[active_tab_].search_query
+                                                            : std::wstring();
+    if (quick_look_.path() == path && quick_look_.search_query() == search_query) {
         return;
     }
-    quick_look_.ShowEntry(entry, path);
+    quick_look_.ShowEntry(entry, path, search_query);
     ++preview_generation_;
     if (preview_loader_) {
         preview_loader_->Request(std::move(path), entry.is_directory, preview_generation_);

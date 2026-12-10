@@ -18,13 +18,15 @@ namespace uf::ui {
 /// selected item's shell thumbnail, image, readable text or metadata summary.
 class QuickLook {
 public:
-    void ShowEntry(const core::FileEntry& entry, std::wstring full_path);
+    void ShowEntry(const core::FileEntry& entry, std::wstring full_path,
+                   std::wstring search_query = {});
     void ShowSelection(std::size_t count, std::uint64_t bytes);
     void SetPreview(services::PreviewResult result);
     void Hide();
 
     [[nodiscard]] bool visible() const noexcept;
     [[nodiscard]] const std::wstring& path() const noexcept;
+    [[nodiscard]] const std::wstring& search_query() const noexcept;
     [[nodiscard]] const std::wstring& title() const noexcept;
     [[nodiscard]] const std::wstring& subtitle() const noexcept;
     [[nodiscard]] const std::wstring& detail() const noexcept;
@@ -60,6 +62,10 @@ private:
     std::wstring path_;
     std::wstring detail_;
     std::wstring text_;
+    std::wstring search_query_;
+    std::size_t match_offset_ = std::wstring::npos;
+    bool reveal_match_ = false;
+    bool match_announced_ = false;
     std::uint64_t summary_bytes_ = 0;
     float text_scroll_ = 0.0f;
     float max_text_scroll_ = 0.0f;

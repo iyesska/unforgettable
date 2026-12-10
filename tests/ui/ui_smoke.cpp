@@ -507,6 +507,18 @@ bool create_fixture(const std::wstring& folder, std::wstring& error) {
         std::ofstream file(root / L"Folder" / L"inside.txt", std::ios::binary);
         file << "inside\n";
     }
+    // A unique word on a known line lets the content-search test check that
+    // Quick Look reveals the matching line.
+    {
+        std::ofstream file(root / L"Folder" / L"notes.txt", std::ios::binary);
+        for (int line = 1; line <= 20; ++line) {
+            if (line == 12) {
+                file << "The underground station opens at dawn.\n";
+            } else {
+                file << "Filler line " << line << ".\n";
+            }
+        }
+    }
     // Enough rows to exercise the UI Automation ScrollPattern.
     std::filesystem::create_directories(root / L"Folder" / L"Many", code);
     if (code) {
@@ -1929,6 +1941,316 @@ int main(int argc, char** argv) {
                 std::printf("[ %s ] Escape leaves the search results\n",
                             search_closed ? "PASS" : "FAIL");
                 check(search_closed, "Escape restores the folder after a search");
+            }
+        }
+
+        // Content search matches file bodies. Quick Look reports the first
+        // matching line and scrolls to it, so a long file need not be read by
+        // hand to see why it matched.
+        {
+            const auto open_folder_menu = [&]() {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                ComPtr<IUIAutomationElement> menu;
+                if (current == nullptr) {
+                    return menu;
+                }
+                ComPtr<IUIAutomationElement> list =
+                    find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                if (list == nullptr) {
+                    return menu;
+                }
+                const RECT bounds = read_rect(list.Get());
+                POINT point{ (bounds.left + bounds.right) / 2, bounds.bottom - 24 };
+                ScreenToClient(app_window, &point);
+                const LPARAM position = MAKELPARAM(point.x, point.y);
+                PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, position);
+                PostMessageW(app_window, WM_RBUTTONUP, 0, position);
+                wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> window_now =
+                            find_window(automation.Get(), process.id());
+                        if (window_now == nullptr) {
+                            return false;
+                        }
+                        menu = find_by_id(automation.Get(), window_now.Get(), L"menu");
+                        return menu != nullptr;
+                    },
+                    kActionTimeoutMs, process);
+                return menu;
+            };
+            const auto find_content_toggle = [&](IUIAutomationElement* menu) {
+                ComPtr<IUIAutomationElement> found;
+                if (menu == nullptr) {
+                    return found;
+                }
+                for (const ComPtr<IUIAutomationElement>& item :
+                     children(automation.Get(), menu)) {
+                    const std::wstring name = read_string(item.Get(), UIA_NamePropertyId);
+                    if (name.find(L"Search file contents") != std::wstring::npos ||
+                        name.find(L"Buscar en el contenido") != std::wstring::npos) {
+                        found = item;
+                        break;
+                    }
+                }
+                return found;
+            };
+            const auto content_state = [&](IUIAutomationElement* element) {
+                ComPtr<IUnknown> unknown;
+                ComPtr<IUIAutomationTogglePattern> pattern;
+                if (element == nullptr ||
+                    FAILED(element->GetCurrentPattern(UIA_TogglePatternId, &unknown)) ||
+                    unknown == nullptr) {
+                    return ToggleState_Indeterminate;
+                }
+                unknown.As(&pattern);
+                ToggleState state = ToggleState_Indeterminate;
+                if (pattern == nullptr ||
+                    FAILED(pattern->get_CurrentToggleState(&state))) {
+                    return ToggleState_Indeterminate;
+                }
+                return state;
+            };
+
+            ComPtr<IUIAutomationElement> menu = open_folder_menu();
+            ComPtr<IUIAutomationElement> content_toggle = find_content_toggle(menu.Get());
+            const ToggleState initial_content_state = content_state(content_toggle.Get());
+            bool content_changed = false;
+            if (content_toggle != nullptr && initial_content_state == ToggleState_Off) {
+                ComPtr<IUnknown> unknown;
+                ComPtr<IUIAutomationTogglePattern> pattern;
+                if (SUCCEEDED(content_toggle->GetCurrentPattern(UIA_TogglePatternId, &unknown)) &&
+                    unknown != nullptr) {
+                    unknown.As(&pattern);
+                }
+                content_changed =
+                    pattern != nullptr && SUCCEEDED(pattern->Toggle());
+            }
+            std::printf("[ %s ] the folder menu exposes content search\n",
+                        content_toggle != nullptr ? "PASS" : "FAIL");
+            check(content_toggle != nullptr,
+                  "the folder menu offers a content-search toggle");
+            check(initial_content_state != ToggleState_Indeterminate,
+                  "the content-search toggle reports its state");
+            PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+            wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> window_now =
+                        find_window(automation.Get(), process.id());
+                    return window_now != nullptr &&
+                           find_by_id(automation.Get(), window_now.Get(), L"menu") == nullptr;
+                },
+                kActionTimeoutMs, process);
+
+            menu = open_folder_menu();
+            bool content_search_started = false;
+            if (menu != nullptr) {
+                for (const ComPtr<IUIAutomationElement>& item :
+                     children(automation.Get(), menu.Get())) {
+                    const std::wstring name = read_string(item.Get(), UIA_NamePropertyId);
+                    if (name.find(L"Search subfolders") != std::wstring::npos ||
+                        name.find(L"Buscar en las subcarpetas") != std::wstring::npos) {
+                        content_search_started = invoke(item.Get());
+                        break;
+                    }
+                }
+            }
+            std::printf("[ %s ] content search can start from the folder menu\n",
+                        content_search_started ? "PASS" : "FAIL");
+            check(content_search_started, "the content search action can be invoked");
+
+            bool content_result = false;
+            if (content_search_started) {
+                Sleep(800);
+                for (const wchar_t character : std::wstring(L"underground")) {
+                    PostMessageW(app_window, WM_CHAR, character, 0);
+                    Sleep(40);
+                }
+                bool notes_listed = false;
+                const bool content_found = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> window_now =
+                            find_window(automation.Get(), process.id());
+                        if (window_now == nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> results =
+                            find_by_id(automation.Get(), window_now.Get(),
+                                       L"pane.primary.list");
+                        if (results == nullptr) {
+                            return false;
+                        }
+                        for (const ComPtr<IUIAutomationElement>& row :
+                             children(automation.Get(), results.Get())) {
+                            if (same_text(read_string(row.Get(), UIA_NamePropertyId),
+                                          L"Folder\\notes.txt")) {
+                                notes_listed = true;
+                                return true;
+                            }
+                        }
+                        return false;
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] search finds a file by its content\n",
+                            content_found && notes_listed ? "PASS" : "FAIL");
+                check(content_found && notes_listed,
+                      "content search returns the file whose body matches");
+
+                ComPtr<IUIAutomationElement> notes_row;
+                ComPtr<IUIAutomationElement> results_list;
+                {
+                    ComPtr<IUIAutomationElement> window_now =
+                        find_window(automation.Get(), process.id());
+                    results_list =
+                        window_now != nullptr
+                            ? find_by_id(automation.Get(), window_now.Get(),
+                                         L"pane.primary.list")
+                            : nullptr;
+                    if (results_list != nullptr) {
+                        for (const ComPtr<IUIAutomationElement>& row :
+                             children(automation.Get(), results_list.Get())) {
+                            if (same_text(read_string(row.Get(), UIA_NamePropertyId),
+                                          L"Folder\\notes.txt")) {
+                                notes_row = row;
+                                break;
+                            }
+                        }
+                    }
+                }
+                bool quicklook_opened = false;
+                if (notes_row != nullptr) {
+                    const RECT row_rect = read_rect(notes_row.Get());
+                    POINT row_point{ (row_rect.left + row_rect.right) / 2,
+                                     (row_rect.top + row_rect.bottom) / 2 };
+                    ScreenToClient(app_window, &row_point);
+                    const LPARAM row_position = MAKELPARAM(row_point.x, row_point.y);
+                    PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, row_position);
+                    PostMessageW(app_window, WM_RBUTTONUP, 0, row_position);
+                    ComPtr<IUIAutomationElement> entry_menu;
+                    const bool entry_menu_opened = wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> window_now =
+                                find_window(automation.Get(), process.id());
+                            if (window_now == nullptr) {
+                                return false;
+                            }
+                            entry_menu =
+                                find_by_id(automation.Get(), window_now.Get(), L"menu");
+                            return entry_menu != nullptr;
+                        },
+                        kActionTimeoutMs, process);
+                    if (entry_menu_opened) {
+                        for (const ComPtr<IUIAutomationElement>& item :
+                             children(automation.Get(), entry_menu.Get())) {
+                            const std::wstring name =
+                                read_string(item.Get(), UIA_NamePropertyId);
+                            if (name == L"Quick Look" ||
+                                name == L"Vista r\u00E1pida") {
+                                quicklook_opened = invoke(item.Get());
+                                break;
+                            }
+                        }
+                    }
+                }
+                std::printf("[ %s ] the content result opens Quick Look from its menu\n",
+                            quicklook_opened ? "PASS" : "FAIL");
+                check(quicklook_opened,
+                      "the content-search result exposes Quick Look in its menu");
+                if (quicklook_opened) {
+                    std::wstring preview_help;
+                    const bool match_reported = wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> window_now =
+                                find_window(automation.Get(), process.id());
+                            if (window_now == nullptr) {
+                                return false;
+                            }
+                            ComPtr<IUIAutomationElement> preview = find_by_id(
+                                automation.Get(), window_now.Get(), L"quicklook");
+                            if (preview == nullptr) {
+                                return false;
+                            }
+                            preview_help =
+                                read_string(preview.Get(), UIA_HelpTextPropertyId);
+                            return preview_help.find(L"line 12") != std::wstring::npos ||
+                                   preview_help.find(L"l\u00EDnea 12") != std::wstring::npos;
+                        },
+                        kActionTimeoutMs, process);
+                    std::printf("[ %s ] Quick Look reveals the matching line\n",
+                                match_reported ? "PASS" : "FAIL");
+                    check(match_reported,
+                          "the content-search preview reports the matching line number");
+                    PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                    PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                    wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> window_now =
+                                find_window(automation.Get(), process.id());
+                            return window_now != nullptr &&
+                                   find_by_id(automation.Get(), window_now.Get(),
+                                              L"quicklook") == nullptr;
+                        },
+                        kActionTimeoutMs, process);
+                }
+                PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                std::printf("[ %s ] content search exits with Escape\n",
+                            content_found ? "PASS" : "FAIL");
+                content_result = content_found;
+                wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> window_now =
+                            find_window(automation.Get(), process.id());
+                        ComPtr<IUIAutomationElement> list =
+                            window_now != nullptr
+                                ? find_by_id(automation.Get(), window_now.Get(),
+                                             L"pane.primary.list")
+                                : nullptr;
+                        if (list == nullptr) {
+                            return false;
+                        }
+                        for (const ComPtr<IUIAutomationElement>& row :
+                             children(automation.Get(), list.Get())) {
+                            if (same_text(read_string(row.Get(), UIA_NamePropertyId),
+                                          L"alpha.txt")) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    },
+                    kActionTimeoutMs, process);
+            }
+            check(content_result, "content search completes for the fixture folder");
+
+            if (content_changed) {
+                menu = open_folder_menu();
+                content_toggle = find_content_toggle(menu.Get());
+                const ToggleState state = content_state(content_toggle.Get());
+                if (state == ToggleState_On) {
+                    ComPtr<IUnknown> unknown;
+                    ComPtr<IUIAutomationTogglePattern> pattern;
+                    if (content_toggle != nullptr &&
+                        SUCCEEDED(
+                            content_toggle->GetCurrentPattern(UIA_TogglePatternId, &unknown)) &&
+                        unknown != nullptr) {
+                        unknown.As(&pattern);
+                        if (pattern != nullptr) {
+                            pattern->Toggle();
+                        }
+                    }
+                }
+                PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> window_now =
+                            find_window(automation.Get(), process.id());
+                        return window_now != nullptr &&
+                               find_by_id(automation.Get(), window_now.Get(), L"menu") ==
+                                   nullptr;
+                    },
+                    kActionTimeoutMs, process);
             }
         }
 

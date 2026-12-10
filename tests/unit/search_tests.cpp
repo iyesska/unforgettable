@@ -132,6 +132,29 @@ UF_TEST(search_matcher_handles_names_and_relative_paths) {
     UF_CHECK(!MatchesSearchQuery(L"report.txt", L"docs\\report.txt", L"docs missing"));
 }
 
+UF_TEST(content_match_finds_the_first_matching_line) {
+    const std::wstring text = L"alpha\r\nBRAVO\r\ngamma target\r\ndelta\r\n";
+    const ContentMatch match = FindContentMatch(text, L"target");
+    UF_CHECK(match.offset != std::wstring::npos);
+    UF_CHECK(match.line == 3);
+    UF_CHECK(match.term == L"target");
+    UF_CHECK(text.substr(match.offset, match.term.size()) == L"target");
+
+    const ContentMatch case_insensitive = FindContentMatch(text, L"bravo");
+    UF_CHECK(case_insensitive.line == 2);
+    UF_CHECK(case_insensitive.offset == text.find(L"BRAVO"));
+
+    const ContentMatch earliest = FindContentMatch(text, L"delta gamma");
+    UF_CHECK(earliest.line == 3);
+    UF_CHECK(earliest.term == L"gamma");
+
+    const ContentMatch missing = FindContentMatch(text, L"epsilon");
+    UF_CHECK(missing.offset == std::wstring::npos);
+    UF_CHECK(missing.line == 0);
+    UF_CHECK(FindContentMatch(L"", L"alpha").line == 0);
+    UF_CHECK(FindContentMatch(text, L"   ").line == 0);
+}
+
 UF_TEST(search_finds_text_file_contents) {
     TempDirectory temp;
     UF_REQUIRE(temp.write_file(L"notes.txt", "The pineapple report is ready."));

@@ -62,6 +62,7 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     { L"Search inside this archive", L"Buscar dentro de este archivo comprimido" },
     { L"Search this archive", L"Buscar en este archivo comprimido" },
     { L"Search file contents", L"Buscar en el contenido" },
+    { L"Match on line {}", L"Coincidencia en la línea {}" },
     { L"Content search is on. Text files are scanned in full.",
       L"La búsqueda en contenido está activada. Los archivos de texto se analizan por completo." },
     { L"Content search is off. Names and paths are matched.",

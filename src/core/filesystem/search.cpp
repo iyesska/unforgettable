@@ -365,6 +365,42 @@ bool MatchesSearchQuery(std::wstring_view name, std::wstring_view relative,
     return matches_query(name, relative, query);
 }
 
+ContentMatch FindContentMatch(std::wstring_view text, std::wstring_view query) {
+    ContentMatch match;
+    if (text.empty() || query.empty()) {
+        return match;
+    }
+    std::size_t position = 0;
+    while (position < query.size()) {
+        while (position < query.size() && is_space(query[position])) {
+            ++position;
+        }
+        const std::size_t start = position;
+        while (position < query.size() && !is_space(query[position])) {
+            ++position;
+        }
+        if (start == position) {
+            continue;
+        }
+        const std::wstring_view term = query.substr(start, position - start);
+        const int found = FindStringOrdinal(
+            FIND_FROMSTART, text.data(), static_cast<int>(text.size()), term.data(),
+            static_cast<int>(term.size()), TRUE);
+        if (found >= 0 &&
+            (match.offset == std::wstring::npos ||
+             static_cast<std::size_t>(found) < match.offset)) {
+            match.offset = static_cast<std::size_t>(found);
+            match.term = std::wstring(term);
+        }
+    }
+    if (match.offset == std::wstring::npos) {
+        return match;
+    }
+    match.line = 1 + static_cast<std::size_t>(
+                         std::count(text.begin(), text.begin() + match.offset, L'\n'));
+    return match;
+}
+
 bool LooksLikeTextFileName(std::wstring_view name) {
     return looks_like_text(name);
 }
