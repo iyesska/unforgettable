@@ -542,6 +542,26 @@ void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
                 }
             }
             renderer.pop_clip();
+            if (!thumbnail && image_zoom_ > 1.0f) {
+                const std::wstring label = std::to_wstring(zoom_percent()) + L"%";
+                const float label_width =
+                    renderer.measure_text(label, 10.5f, DWRITE_FONT_WEIGHT_MEDIUM);
+                const D2D1_RECT_F pill =
+                    D2D1::RectF(body_.right - label_width - 32.0f,
+                                body_.bottom - 36.0f, body_.right - 12.0f,
+                                body_.bottom - 12.0f);
+                if (ID2D1SolidColorBrush* fill = renderer.brush(theme.raised)) {
+                    target->FillRoundedRectangle(D2D1::RoundedRect(pill, 12.0f, 12.0f),
+                                                 fill);
+                }
+                if (ID2D1SolidColorBrush* outline = renderer.brush(theme.border_strong)) {
+                    target->DrawRoundedRectangle(D2D1::RoundedRect(pill, 12.0f, 12.0f),
+                                                 outline, 1.0f);
+                }
+                renderer.draw_text(label, pill, 10.5f, DWRITE_FONT_WEIGHT_MEDIUM, theme.text,
+                                   DWRITE_TEXT_ALIGNMENT_CENTER,
+                                   DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            }
             return;
         }
     }
