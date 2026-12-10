@@ -309,6 +309,29 @@ bool is_zip_file(const std::wstring& name) {
                                 static_cast<int>(kZipExtensionLength), TRUE) == CSTR_EQUAL;
 }
 
+/// Resolves a folder, archive folder or network root that the window can open.
+/// A real file resolves to its parent folder.
+std::wstring resolve_openable_folder(const std::wstring& input) {
+    const std::wstring normalized = core::normalize_path(input);
+    if (normalized.empty()) {
+        return {};
+    }
+    if (platform::locate_archive(normalized).valid()) {
+        return normalized;
+    }
+    if (platform::is_network_server_path(normalized)) {
+        return normalized;
+    }
+    const DWORD attributes = GetFileAttributesW(normalized.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        return {};
+    }
+    if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return normalized;
+    }
+    return core::parent_path(normalized);
+}
+
 } // namespace
 
 MainWindow::MainWindow() = default;
@@ -519,6 +542,7 @@ bool MainWindow::initialize(std::wstring& error) {
     SetTimer(window_, kMetricsTimerId, kMetricsIntervalMs, nullptr);
 
     activate_tab(restored_active, false);
+    restore_split_view();
     return true;
 }
 
@@ -1957,35 +1981,14 @@ void MainWindow::initialize_sidebar() {
 }
 
 std::wstring MainWindow::resolve_initial_path() const {
-    auto usable_folder = [](const std::wstring& input) -> std::wstring {
-        const std::wstring normalized = core::normalize_path(input);
-        if (normalized.empty()) {
-            return {};
-        }
-        if (platform::locate_archive(normalized).valid()) {
-            return normalized;
-        }
-        if (platform::is_network_server_path(normalized)) {
-            return normalized;
-        }
-        const DWORD attributes = GetFileAttributesW(normalized.c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES) {
-            return {};
-        }
-        if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-            return normalized;
-        }
-        return core::parent_path(normalized);
-    };
-
     if (!initial_path_.empty()) {
-        const std::wstring path = usable_folder(initial_path_);
+        const std::wstring path = resolve_openable_folder(initial_path_);
         if (!path.empty()) {
             return path;
         }
     }
     if (!settings_.last_path.empty()) {
-        const std::wstring path = usable_folder(settings_.last_path);
+        const std::wstring path = resolve_openable_folder(settings_.last_path);
         if (!path.empty()) {
             return path;
         }
@@ -2438,8 +2441,12 @@ void MainWindow::navigate_secondary_to(std::wstring path, bool add_history) {
 }
 
 void MainWindow::toggle_split() {
+    set_split_visible(!split_visible_, true, true);
+}
+
+void MainWindow::set_split_visible(bool visible, bool announce, bool persist) {
     close_quick_look();
-    split_visible_ = !split_visible_;
+    split_visible_ = visible;
     if (split_visible_) {
         if (secondary_path_.empty()) {
             secondary_path_ = current_path_;
@@ -2458,19 +2465,45 @@ void MainWindow::toggle_split() {
         const bool same = secondary_list_.listing() != nullptr &&
                           core::paths_equal(secondary_list_.listing()->path, secondary_path_);
         start_load_secondary(same);
-        show_status_message(core::tr(L"Split view on. Click a pane to work in it."));
+        if (announce) {
+            show_status_message(core::tr(L"Split view on. Click a pane to work in it."));
+        }
     } else {
         if (secondary_watcher_) {
             secondary_watcher_->Stop();
         }
         active_pane_ = Pane::Primary;
         layout();
-        show_status_message(core::tr(L"Split view off."));
+        if (announce) {
+            show_status_message(core::tr(L"Split view off."));
+        }
     }
     sidebar_.SetCurrentPath(path_for(focused_pane()));
     update_toolbar();
     notify_accessibility_structure(L"root");
     invalidate_all();
+    if (persist) {
+        save_settings();
+    }
+}
+
+void MainWindow::restore_split_view() {
+    if (!persist_session_ || !settings_.split_visible) {
+        return;
+    }
+    // A folder that disappeared while the app was closed makes the saved split
+    // fall back to the primary folder instead of showing an error at launch.
+    std::wstring path = resolve_openable_folder(settings_.split_path);
+    if (path.empty()) {
+        path = current_path_;
+    }
+    if (path.empty()) {
+        return;
+    }
+    secondary_path_ = std::move(path);
+    secondary_history_.Reset(secondary_path_);
+    apply_folder_view(secondary_list_, secondary_path_);
+    set_split_visible(true, false, false);
 }
 
 void MainWindow::apply_folder_view(ui::FileListView& list, const std::wstring& path) {
@@ -5775,6 +5808,8 @@ void MainWindow::save_settings() {
     settings_.sort = sort_;
     settings_.split_ratio_percent = std::clamp(
         static_cast<int>(std::lround(split_ratio_ * 100.0f)), 20, 80);
+    settings_.split_visible = split_visible_;
+    settings_.split_path = split_visible_ ? secondary_path_ : std::wstring{};
     settings_.last_path = current_path_;
     settings_.open_tabs.clear();
     int active_tab = 0;

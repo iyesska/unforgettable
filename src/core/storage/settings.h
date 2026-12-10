@@ -51,6 +51,9 @@ struct AppSettings {
     bool has_window_position = false;
     /// Split-view divider position as a percentage of the content width.
     int split_ratio_percent = 50;
+    /// Reopens split view at launch with `split_path` in the second pane.
+    bool split_visible = false;
+    std::wstring split_path;
     bool maximized = false;
 };
 

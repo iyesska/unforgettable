@@ -117,6 +117,8 @@ private:
     void navigate_primary_to(std::wstring path, bool add_history);
     void navigate_secondary_to(std::wstring path, bool add_history);
     void toggle_split();
+    void set_split_visible(bool visible, bool announce, bool persist);
+    void restore_split_view();
     void apply_folder_view(ui::FileListView& list, const std::wstring& path);
     void remember_folder_view(const std::wstring& path,
                               const ui::FileListView::ColumnWidths& widths);
