@@ -144,12 +144,14 @@ constexpr int kCommandSidebarCopyPath = 2207;
 constexpr int kCommandSidebarProperties = 2208;
 constexpr int kCommandSidebarFavoriteUp = 2209;
 constexpr int kCommandSidebarFavoriteDown = 2210;
+constexpr int kCommandSidebarSplit = 2211;
 
 constexpr int kCommandTabClose = 2301;
 constexpr int kCommandTabCloseOthers = 2302;
 constexpr int kCommandTabCloseRight = 2303;
 constexpr int kCommandTabDuplicate = 2304;
 constexpr int kCommandTabNewWindow = 2305;
+constexpr int kCommandTabSplit = 2306;
 
 constexpr int kCommandNetworkServerBase = 3000;
 constexpr int kCommandNetworkRefresh = 3900;
@@ -3225,6 +3227,17 @@ void MainWindow::open_in_new_tab(const std::wstring& path) {
     activate_tab(active_tab_, false);
 }
 
+void MainWindow::open_in_split_view(const std::wstring& path) {
+    if (path.empty()) {
+        return;
+    }
+    if (!split_visible_) {
+        toggle_split();
+    }
+    navigate_secondary_to(path, true);
+    set_focused_pane(Pane::Secondary);
+}
+
 void MainWindow::reopen_closed_tab() {
     if (closed_tabs_.empty() || tabs_.empty()) {
         return;
@@ -5070,6 +5083,8 @@ void MainWindow::show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F ancho
                       false, true, false, false, false });
     items.push_back({ kCommandSidebarNewWindow, core::tr(L"Open in new window"), L"",
                       Icon::External, false, true, false, false, false });
+    items.push_back({ kCommandSidebarSplit, core::tr(L"Open in split view"), L"",
+                      Icon::Split, false, true, false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     const bool favorite = is_favorite(path);
     items.push_back({ favorite ? kCommandSidebarUnfavorite : kCommandSidebarFavorite,
@@ -5121,6 +5136,8 @@ void MainWindow::show_tab_menu(std::size_t index, D2D1_POINT_2F anchor) {
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     items.push_back({ kCommandTabDuplicate, core::tr(L"Duplicate tab"), L"", Icon::Copy, false,
                       true, false, false, false });
+    items.push_back({ kCommandTabSplit, core::tr(L"Open in split view"), L"", Icon::Split,
+                      false, true, false, false, false });
     items.push_back({ kCommandTabNewWindow, core::tr(L"Open in new window"), L"", Icon::External,
                       false, true, false, false, false });
     show_popup(std::move(items), anchor, false, tab_title(tabs_[index].path), L"");
@@ -5808,11 +5825,7 @@ void MainWindow::handle_command(int command) {
                 entry.is_directory || is_zip_file(entry.name);
             if (container) {
                 const std::wstring path = entry_full_path(context_base_path_, entry);
-                if (!split_visible_) {
-                    toggle_split();
-                }
-                navigate_secondary_to(path, true);
-                set_focused_pane(Pane::Secondary);
+                open_in_split_view(path);
             }
         }
         break;
@@ -6017,6 +6030,9 @@ void MainWindow::handle_command(int command) {
     case kCommandSidebarNewWindow:
         open_new_window(sidebar_context_path_);
         break;
+    case kCommandSidebarSplit:
+        open_in_split_view(sidebar_context_path_);
+        break;
     case kCommandSidebarFavorite:
         add_favorite(sidebar_context_path_);
         break;
@@ -6095,6 +6111,11 @@ void MainWindow::handle_command(int command) {
     case kCommandTabNewWindow:
         if (tab_menu_index_ < tabs_.size()) {
             open_new_window(tabs_[tab_menu_index_].path);
+        }
+        break;
+    case kCommandTabSplit:
+        if (tab_menu_index_ < tabs_.size()) {
+            open_in_split_view(tabs_[tab_menu_index_].path);
         }
         break;
     default:

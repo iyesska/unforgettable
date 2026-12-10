@@ -167,6 +167,9 @@ private:
     void create_new_tab();
     void open_new_window(const std::wstring& folder);
     void open_in_new_tab(const std::wstring& path);
+    /// Shows the second pane and opens `path` there, leaving the primary pane
+    /// on its current folder.
+    void open_in_split_view(const std::wstring& path);
     void reopen_closed_tab();
     void activate_tab(std::size_t index, bool save_current);
     void close_tab(std::size_t index);
