@@ -142,6 +142,8 @@ constexpr int kCommandSidebarUnfavorite = 2205;
 constexpr int kCommandSidebarReveal = 2206;
 constexpr int kCommandSidebarCopyPath = 2207;
 constexpr int kCommandSidebarProperties = 2208;
+constexpr int kCommandSidebarFavoriteUp = 2209;
+constexpr int kCommandSidebarFavoriteDown = 2210;
 
 constexpr int kCommandTabClose = 2301;
 constexpr int kCommandTabCloseOthers = 2302;
@@ -5074,6 +5076,20 @@ void MainWindow::show_sidebar_menu(const std::wstring& path, D2D1_POINT_2F ancho
                       favorite ? core::tr(L"Remove from favorites")
                                : core::tr(L"Add to favorites"),
                       L"", Icon::Star, false, true, false, false, false });
+    if (favorite) {
+        std::size_t index = 0;
+        for (; index < settings_.favorites.size(); ++index) {
+            if (core::paths_equal(settings_.favorites[index], path)) {
+                break;
+            }
+        }
+        const bool can_move_up = index > 0;
+        const bool can_move_down = index + 1 < settings_.favorites.size();
+        items.push_back({ kCommandSidebarFavoriteUp, core::tr(L"Move up"), L"",
+                          Icon::ChevronUp, false, can_move_up, false, false, false });
+        items.push_back({ kCommandSidebarFavoriteDown, core::tr(L"Move down"), L"",
+                          Icon::ChevronDown, false, can_move_down, false, false, false });
+    }
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     items.push_back({ kCommandSidebarReveal, core::tr(L"Show in Explorer"), L"",
                       Icon::External, false, true, false, false, false });
@@ -6007,6 +6023,18 @@ void MainWindow::handle_command(int command) {
     case kCommandSidebarUnfavorite:
         remove_favorite(sidebar_context_path_);
         break;
+    case kCommandSidebarFavoriteUp:
+    case kCommandSidebarFavoriteDown: {
+        const int direction = command == kCommandSidebarFavoriteUp ? -1 : 1;
+        if (core::move_favorite(settings_.favorites, sidebar_context_path_, direction)) {
+            save_settings();
+            initialize_sidebar();
+            show_status_message(direction < 0 ? core::tr(L"Favorite moved up.")
+                                              : core::tr(L"Favorite moved down."));
+            invalidate_all();
+        }
+        break;
+    }
     case kCommandSidebarReveal:
         if (!sidebar_context_path_.empty() &&
             !platform::reveal_in_explorer(sidebar_context_path_)) {

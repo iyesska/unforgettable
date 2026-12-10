@@ -1,5 +1,7 @@
 #include "core/storage/settings.h"
 
+#include "core/filesystem/path_utils.h"
+
 #include <windows.h>
 
 #include <algorithm>
@@ -321,6 +323,28 @@ bool save_settings(const std::wstring& path, const AppSettings& settings) {
     // Flush the profile cache now so a crash immediately after a settings change
     // does not discard the value.
     WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
+    return true;
+}
+
+bool move_favorite(std::vector<std::wstring>& favorites, const std::wstring& path,
+                   int direction) {
+    if (favorites.size() < 2 || direction == 0) {
+        return false;
+    }
+    const auto found = std::find_if(
+        favorites.begin(), favorites.end(),
+        [&path](const std::wstring& favorite) { return paths_equal(favorite, path); });
+    if (found == favorites.end()) {
+        return false;
+    }
+    const std::size_t index = static_cast<std::size_t>(found - favorites.begin());
+    const std::size_t target =
+        direction < 0 ? (index == 0 ? 0 : index - 1)
+                      : (index + 1 < favorites.size() ? index + 1 : index);
+    if (target == index) {
+        return false;
+    }
+    std::swap(favorites[index], favorites[target]);
     return true;
 }
 

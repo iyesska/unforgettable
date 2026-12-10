@@ -166,6 +166,24 @@ UF_TEST(settings_sidebar_width_is_clamped) {
     UF_CHECK(load_settings(path).sidebar_width_dip == 720);
 }
 
+UF_TEST(favorites_move_toward_either_end) {
+    std::vector<std::wstring> favorites = { L"C:\\One", L"D:\\Two", L"E:\\Three" };
+
+    UF_CHECK(move_favorite(favorites, L"d:\\two", -1));
+    UF_CHECK(favorites[0] == L"D:\\Two");
+    UF_CHECK(favorites[1] == L"C:\\One");
+
+    UF_CHECK(move_favorite(favorites, L"D:\\Two", 1));
+    UF_CHECK(favorites[1] == L"D:\\Two");
+    UF_CHECK(favorites[2] == L"E:\\Three");
+
+    UF_CHECK(!move_favorite(favorites, L"C:\\One", -1));
+    UF_CHECK(!move_favorite(favorites, L"E:\\Three", 1));
+    UF_CHECK(!move_favorite(favorites, L"F:\\Missing", 1));
+    UF_CHECK(!move_favorite(favorites, L"D:\\Two", 0));
+    UF_CHECK(favorites.size() == 3);
+}
+
 UF_TEST(theme_mode_ids) {
     ThemeMode mode = ThemeMode::System;
     UF_CHECK(theme_mode_from_id(L"dark", mode));

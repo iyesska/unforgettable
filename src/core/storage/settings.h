@@ -60,6 +60,10 @@ struct AppSettings {
     bool maximized = false;
 };
 
+/// Moves the favorite matching `path` one slot toward the start (direction < 0)
+/// or the end (direction > 0). Returns true only when the order changed.
+bool move_favorite(std::vector<std::wstring>& favorites, const std::wstring& path, int direction);
+
 /// Uses a portable data directory when a file named "unforgettable.portable"
 /// sits next to the executable; otherwise %LOCALAPPDATA%\Unforgettable.
 std::wstring default_settings_path();
