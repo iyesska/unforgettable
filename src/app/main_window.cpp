@@ -1116,6 +1116,7 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
         columns_group.bounds = accessibility_bounds(
             D2D1::RectF(list.bounds().left, list.bounds().top, list.bounds().right,
                         list.bounds().top + ui::kListHeaderHeight));
+        int header_position = 0;
         for (std::size_t column = 0; column < list.column_count(); ++column) {
             if (!list.column_visible(column)) {
                 continue;
@@ -1124,6 +1125,8 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
             header.id = (secondary ? L"pane.secondary.column." : L"pane.primary.column.") +
                         std::to_wstring(column);
             header.name = list.column_label(column);
+            header.position_in_set = ++header_position;
+            header.size_of_set = visible_columns;
             switch (list.column_sort_key(column)) {
             case core::SortKey::Name:
                 header.help = core::tr(L"Sort by name");

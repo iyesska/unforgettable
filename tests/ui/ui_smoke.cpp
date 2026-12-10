@@ -650,16 +650,27 @@ int main(int argc, char** argv) {
                                    : std::vector<ComPtr<IUIAutomationElement>>{};
             bool columns_ready = column_buttons.size() >= 2;
             bool has_name = false;
+            bool positions_ready = !column_buttons.empty();
+            int expected_position = 1;
             for (const ComPtr<IUIAutomationElement>& button : column_buttons) {
                 const std::wstring name = read_string(button.Get(), UIA_NamePropertyId);
                 has_name = has_name || name == L"Name" || name == L"Nombre";
                 columns_ready = columns_ready && !name.empty() &&
                                 read_bool(button.Get(), UIA_IsEnabledPropertyId);
+                positions_ready =
+                    positions_ready &&
+                    read_int(button.Get(), UIA_PositionInSetPropertyId) ==
+                        expected_position &&
+                    read_int(button.Get(), UIA_SizeOfSetPropertyId) ==
+                        static_cast<int>(column_buttons.size());
+                ++expected_position;
             }
             std::printf("[ %s ] visible column headers expose sort buttons\n",
                         columns_ready && has_name ? "PASS" : "FAIL");
             check(columns_ready && has_name,
                   "the Name column and the other visible headers are accessible buttons");
+            check(positions_ready,
+                  "visible column headers report their position in the set");
         }
 
         // The active sort is published as item status, so a screen reader can
@@ -2210,6 +2221,12 @@ int main(int argc, char** argv) {
         // accessible button lists those segments and navigates to any of them.
         RECT original_window{};
         GetWindowRect(app_window, &original_window);
+        WINDOWPLACEMENT original_placement{sizeof(WINDOWPLACEMENT)};
+        const bool placement_known = GetWindowPlacement(app_window, &original_placement) != FALSE;
+        if ((placement_known && original_placement.showCmd == SW_SHOWMAXIMIZED) ||
+            IsZoomed(app_window)) {
+            ShowWindow(app_window, SW_RESTORE);
+        }
         const UINT window_dpi = GetDpiForWindow(app_window);
         const int minimum_width = MulDiv(960, static_cast<int>(window_dpi == 0 ? 96 : window_dpi), 96);
         const int minimum_height = MulDiv(620, static_cast<int>(window_dpi == 0 ? 96 : window_dpi), 96);
@@ -2548,6 +2565,9 @@ int main(int argc, char** argv) {
         SetWindowPos(app_window, nullptr, original_window.left, original_window.top,
                      original_window.right - original_window.left,
                      original_window.bottom - original_window.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (placement_known && original_placement.showCmd == SW_SHOWMAXIMIZED) {
+            ShowWindow(app_window, SW_SHOWMAXIMIZED);
+        }
     }
 
     // Icon-only toolbar buttons and elided text reveal their full value in a
