@@ -188,6 +188,9 @@ private:
     void copy_selected_paths(Pane pane);
     void copy_selection(Pane pane, bool move);
     void paste_clipboard(Pane pane);
+    /// Pastes the shell file clipboard into `destination`, which may be the
+    /// current folder, another folder or a folder inside an open archive.
+    void paste_clipboard_to(Pane pane, std::wstring destination);
     void delete_selection(Pane pane, bool permanent);
     void begin_rename();
     void create_folder(Pane pane);

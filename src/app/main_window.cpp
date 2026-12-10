@@ -105,6 +105,7 @@ constexpr int kCommandContextExtractItems = 2018;
 constexpr int kCommandContextCompress = 2022;
 constexpr int kCommandContextOpenWindow = 2023;
 constexpr int kCommandContextTerminal = 2024;
+constexpr int kCommandContextPasteInto = 2025;
 
 constexpr int kCommandBackgroundRefresh = 2101;
 constexpr int kCommandBackgroundReveal = 2102;
@@ -3457,11 +3458,14 @@ void MainWindow::paste_clipboard(Pane pane) {
         show_status_message(core::tr(L"Exit search to paste items."));
         return;
     }
-    const bool in_archive = pane_in_archive(pane);
-    const std::wstring destination = path_for(pane);
+    paste_clipboard_to(pane, path_for(pane));
+}
+
+void MainWindow::paste_clipboard_to(Pane pane, std::wstring destination) {
     if (destination.empty()) {
         return;
     }
+    const bool in_archive = platform::locate_archive(destination).valid();
     const std::optional<platform::FileClipboard> clipboard =
         platform::read_file_clipboard(window_);
     if (!clipboard) {
@@ -5285,6 +5289,11 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
             items.push_back({ kCommandContextOpenWith, core::tr(L"Open with\u2026"), L"", Icon::External,
                               false, true, false, false, false });
         }
+        if (entry.is_directory && !in_archive && !searching) {
+            items.push_back({ kCommandContextPasteInto, core::tr(L"Paste"), L"", Icon::None,
+                              false, IsClipboardFormatAvailable(CF_HDROP) != FALSE, false,
+                              false, false });
+        }
 
         if (in_archive) {
             items.push_back({ kCommandContextExtractItems, core::tr(L"Extract next to archive"), L"",
@@ -5840,6 +5849,15 @@ void MainWindow::handle_command(int command) {
         if (context_entries_.size() == 1) {
             platform::open_with(
                 window_, entry_full_path(context_base_path_, *context_entries_.front()));
+        }
+        break;
+    case kCommandContextPasteInto:
+        if (context_entries_.size() == 1 &&
+            context_entries_.front()->is_directory &&
+            !platform::locate_archive(context_base_path_).valid()) {
+            paste_clipboard_to(
+                context_pane_,
+                entry_full_path(context_base_path_, *context_entries_.front()));
         }
         break;
     case kCommandContextOpenParent:
