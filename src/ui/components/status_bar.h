@@ -15,6 +15,7 @@ struct StatusInfo {
     std::size_t file_count = 0;
     std::size_t selected_count = 0;
     std::uint64_t selected_bytes = 0;
+    bool selection_includes_folders = false;
     std::uint64_t free_bytes = 0;
     std::uint64_t total_bytes = 0;
     bool has_free_space = false;

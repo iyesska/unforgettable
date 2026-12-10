@@ -2189,6 +2189,7 @@ ui::StatusInfo MainWindow::build_status_info() const {
     }
     info.selected_count = list.selected_count();
     info.selected_bytes = list.selected_bytes();
+    info.selection_includes_folders = list.selected_includes_folders();
     if (pane == Pane::Secondary) {
         info.free_bytes = secondary_free_bytes_;
         info.total_bytes = secondary_total_bytes_;

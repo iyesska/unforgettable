@@ -1854,6 +1854,19 @@ std::uint64_t FileListView::selected_bytes() const {
     return total;
 }
 
+bool FileListView::selected_includes_folders() const {
+    if (!listing_) {
+        return false;
+    }
+    for (std::uint32_t index : selected_) {
+        if (index < listing_->entries->size() &&
+            (*listing_->entries)[index].is_directory) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::vector<const core::FileEntry*> FileListView::selected_entries() const {
     if (cache_dirty_) {
         selected_cache_.clear();

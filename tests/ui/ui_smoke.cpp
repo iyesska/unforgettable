@@ -1224,6 +1224,35 @@ int main(int argc, char** argv) {
                     }
                 }
             }
+            // A selection that mixes files and folders must not present the
+            // files-only byte total as the size of everything selected.
+            ComPtr<IUIAutomationElement> folder_for_status;
+            for (const ComPtr<IUIAutomationElement>& row : rows) {
+                if (same_text(read_string(row.Get(), UIA_NamePropertyId), L"Folder")) {
+                    folder_for_status = row;
+                    break;
+                }
+            }
+            if (folder_for_status != nullptr) {
+                check(add_to_selection(folder_for_status.Get()),
+                      "Folder joins the current selection");
+                const bool status_qualified = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> status =
+                            find_by_id(automation.Get(), window.Get(), L"status");
+                        const std::wstring text =
+                            status != nullptr
+                                ? read_string(status.Get(), UIA_NamePropertyId)
+                                : std::wstring();
+                        return text.find(L"Files only") != std::wstring::npos ||
+                               text.find(L"Solo archivos") != std::wstring::npos;
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] a mixed selection labels its file-only total\n",
+                            status_qualified ? "PASS" : "FAIL");
+                check(status_qualified,
+                      "the status line says when selected bytes exclude folder contents");
+            }
             check(select(beta.Get()),
                   "beta.txt accepts a selection request after Properties");
             wait_for_app([&] { return selected(beta.Get()); }, kActionTimeoutMs, process);

@@ -17,7 +17,11 @@ std::wstring build_left_text(const StatusInfo& info) {
                 core::count_message(info.selected_count, L"1 item selected",
                                     L"{} items selected");
         if (info.selected_bytes > 0) {
-            text += L"  \u00B7  " + core::format_file_size(info.selected_bytes);
+            text += L"  \u00B7  " +
+                    (info.selection_includes_folders
+                         ? core::tr(L"Files only: {}",
+                                    { core::format_file_size(info.selected_bytes) })
+                         : core::format_file_size(info.selected_bytes));
         }
     } else if (info.item_count > 0) {
         text += L"  \u00B7  " +
