@@ -888,6 +888,57 @@ int main(int argc, char** argv) {
                 }
             }
             check(select(folder_row.Get()), "Folder accepts a selection for its preview");
+
+            // The folder menu now offers Quick Look, because the preview can
+            // report the folder's recursive contents.
+            bool folder_menu_has_quick_look = false;
+            if (folder_row != nullptr) {
+                const RECT folder_rect = read_rect(folder_row.Get());
+                POINT folder_point{ (folder_rect.left + folder_rect.right) / 2,
+                                    (folder_rect.top + folder_rect.bottom) / 2 };
+                ScreenToClient(app_window, &folder_point);
+                const LPARAM folder_position =
+                    MAKELPARAM(folder_point.x, folder_point.y);
+                PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, folder_position);
+                PostMessageW(app_window, WM_RBUTTONUP, 0, folder_position);
+                folder_menu_has_quick_look = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        ComPtr<IUIAutomationElement> menu =
+                            current != nullptr
+                                ? find_by_id(automation.Get(), current.Get(), L"menu")
+                                : nullptr;
+                        if (menu == nullptr) {
+                            return false;
+                        }
+                        for (const ComPtr<IUIAutomationElement>& item :
+                             children(automation.Get(), menu.Get())) {
+                            const std::wstring name =
+                                read_string(item.Get(), UIA_NamePropertyId);
+                            if (name == L"Quick Look" || name == L"Vista r\u00E1pida") {
+                                return true;
+                            }
+                        }
+                        return false;
+                    },
+                    kActionTimeoutMs, process);
+                PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        return current != nullptr &&
+                               find_by_id(automation.Get(), current.Get(), L"menu") == nullptr;
+                    },
+                    kActionTimeoutMs, process);
+            }
+            std::printf("[ %s ] the folder menu offers Quick Look\n",
+                        folder_menu_has_quick_look ? "PASS" : "FAIL");
+            check(folder_menu_has_quick_look,
+                  "the folder context menu exposes Quick Look");
+
             PostMessageW(app_window, WM_KEYDOWN, VK_SPACE, 0);
             PostMessageW(app_window, WM_KEYUP, VK_SPACE, 0);
             const bool folder_summary = wait_for_app(

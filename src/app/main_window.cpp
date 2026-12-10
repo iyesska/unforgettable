@@ -4824,7 +4824,7 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                                              : (zip ? core::tr(L"Open archive") : core::tr(L"Open file")),
                           L"Enter", container ? Icon::Folder : Icon::File, false, true, false,
                           false, false });
-        if (!container) {
+        if (!container || entry.is_directory) {
             items.push_back({ kCommandContextQuickLook, core::tr(L"Quick Look"), L"Space", Icon::Info,
                               false, true, false, false, false });
         }
