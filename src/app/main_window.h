@@ -30,6 +30,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace uf::app {
@@ -205,6 +206,11 @@ private:
     void redo_rename();
     bool apply_rename_record(const core::RenameRecord& record, bool undo, std::wstring& error);
     void refresh_after_rename_record(const std::wstring& folder, const std::wstring& select_name);
+    /// Rewrites every place that remembers a folder path after a rename:
+    /// open tabs, both histories, inactive tab snapshots, closed tabs, split
+    /// view, favorites and the rename undo history.
+    void remap_renamed_paths(
+        const std::vector<std::pair<std::wstring, std::wstring>>& renames);
     void on_file_operation_finished(WPARAM operation_id, LPARAM result);
     void on_archive_edit_opened(WPARAM edit_id, LPARAM result);
     void on_archive_edit_saved(WPARAM edit_id, LPARAM result);
@@ -384,6 +390,10 @@ private:
     std::wstring pending_select_name_;
     std::wstring pending_rename_name_;
     std::unordered_map<UINT_PTR, std::wstring> active_operations_;
+    /// Old and new virtual paths of an archive rename, applied when the
+    /// background rewrite reports success.
+    std::unordered_map<UINT_PTR, std::pair<std::wstring, std::wstring>>
+        renamed_operation_paths_;
     /// Clipboard sequence captured when a cut-paste move starts, so a
     /// successful move clears the clipboard only if it still holds those items.
     std::unordered_map<UINT_PTR, DWORD> move_clipboard_sequences_;

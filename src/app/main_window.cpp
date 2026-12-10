@@ -3236,6 +3236,9 @@ void MainWindow::activate_tab(std::size_t index, bool save_current) {
             }
         }
     }
+    // The snapshot describes the previous tab until it is rebuilt, so clients
+    // would read the old folder, rows and path after switching tabs.
+    notify_accessibility_structure(L"root");
     invalidate_all();
 }
 
@@ -4171,6 +4174,9 @@ void MainWindow::rename_entry(Pane pane, const core::FileEntry& entry,
         }
 
         rename_history_.Clear();
+        renamed_operation_paths_[operation_id] = {
+            old_path, core::join_path(core::parent_path(old_path), new_name)
+        };
         active_operations_[operation_id] = core::tr(L"Renamed to \"{}\".", { new_name });
         show_status_message(core::tr(L"Renaming to \"{}\"…", { new_name }));
         if (pane == Pane::Secondary) {
@@ -4188,6 +4194,7 @@ void MainWindow::rename_entry(Pane pane, const core::FileEntry& entry,
         platform::show_operation_error(window_, core::tr(L"The item could not be renamed."), error);
         return;
     }
+    remap_renamed_paths({ { old_path, core::join_path(folder, new_name) } });
 
     bool recorded = false;
     if (entry.name != new_name) {
@@ -4245,6 +4252,8 @@ void MainWindow::batch_rename_entries(Pane pane,
     std::wstring first_error;
     std::vector<std::pair<std::wstring, std::wstring>> applied;
     applied.reserve(plan.items.size());
+    std::vector<std::pair<std::wstring, std::wstring>> renamed_paths;
+    renamed_paths.reserve(plan.items.size());
     for (const core::BatchRenameItem& item : plan.items) {
         if (item.old_name == anchor_name) {
             selected_name = item.new_name;
@@ -4257,11 +4266,16 @@ void MainWindow::batch_rename_entries(Pane pane,
                                   error)) {
             ++renamed;
             applied.emplace_back(item.old_name, item.new_name);
+            renamed_paths.emplace_back(core::join_path(folder, item.old_name),
+                                       core::join_path(folder, item.new_name));
         } else if (first_error.empty()) {
             first_error = std::move(error);
         }
     }
 
+    if (!renamed_paths.empty()) {
+        remap_renamed_paths(renamed_paths);
+    }
     if (!applied.empty()) {
         rename_history_.Push({ folder, std::move(applied) });
     }
@@ -4308,6 +4322,15 @@ void MainWindow::undo_rename() {
         return;
     }
 
+    std::vector<std::pair<std::wstring, std::wstring>> renamed_paths;
+    renamed_paths.reserve(snapshot.items.size());
+    for (const auto& [old_name, new_name] : snapshot.items) {
+        if (old_name != new_name) {
+            renamed_paths.emplace_back(core::join_path(snapshot.folder, new_name),
+                                       core::join_path(snapshot.folder, old_name));
+        }
+    }
+    remap_renamed_paths(renamed_paths);
     rename_history_.CommitUndo();
     refresh_after_rename_record(snapshot.folder, snapshot.items.front().first);
     show_status_message(
@@ -4334,6 +4357,15 @@ void MainWindow::redo_rename() {
         return;
     }
 
+    std::vector<std::pair<std::wstring, std::wstring>> renamed_paths;
+    renamed_paths.reserve(snapshot.items.size());
+    for (const auto& [old_name, new_name] : snapshot.items) {
+        if (old_name != new_name) {
+            renamed_paths.emplace_back(core::join_path(snapshot.folder, old_name),
+                                       core::join_path(snapshot.folder, new_name));
+        }
+    }
+    remap_renamed_paths(renamed_paths);
     rename_history_.CommitRedo();
     refresh_after_rename_record(snapshot.folder, snapshot.items.front().second);
     show_status_message(
@@ -4416,6 +4448,138 @@ void MainWindow::refresh_after_rename_record(const std::wstring& folder,
     }
 }
 
+void MainWindow::remap_renamed_paths(
+    const std::vector<std::pair<std::wstring, std::wstring>>& renames) {
+    if (renames.empty()) {
+        return;
+    }
+
+    bool changed = false;
+    const auto remap_value = [&](std::wstring& value) {
+        bool value_changed = false;
+        for (const auto& [old_path, new_path] : renames) {
+            std::wstring updated = core::remap_path(value, old_path, new_path);
+            if (updated != value) {
+                value = std::move(updated);
+                value_changed = true;
+            }
+        }
+        changed = changed || value_changed;
+        return value_changed;
+    };
+    const auto remap_history = [&](core::NavigationHistory& history) {
+        bool history_changed = false;
+        for (const auto& [old_path, new_path] : renames) {
+            if (history.RemapPaths(old_path, new_path)) {
+                history_changed = true;
+            }
+        }
+        changed = changed || history_changed;
+        return history_changed;
+    };
+
+    // A preview of a file below the renamed folder would keep reading from a
+    // path that no longer exists, so close it before the paths are rewritten.
+    const std::wstring preview_path = quick_look_.path();
+    for (const auto& [old_path, new_path] : renames) {
+        if (!preview_path.empty() &&
+            (core::paths_equal(preview_path, old_path) ||
+             core::path_is_within(preview_path, old_path))) {
+            close_quick_look();
+            break;
+        }
+    }
+
+    bool active_changed = false;
+    if (!current_path_.empty()) {
+        std::wstring updated = current_path_;
+        remap_value(updated);
+        if (updated != current_path_) {
+            current_path_ = std::move(updated);
+            active_changed = true;
+        }
+    }
+
+    for (std::size_t index = 0; index < tabs_.size(); ++index) {
+        TabState& tab = tabs_[index];
+        const bool path_changed = remap_value(tab.path);
+        remap_history(tab.history);
+        if (index == active_tab_) {
+            active_changed = active_changed || path_changed;
+            continue;
+        }
+        if (path_changed) {
+            // The folder moved, so the stored snapshot still names the old
+            // location. Reload the listing when the tab is next activated.
+            tab.view.listing.reset();
+            tab.view.error.clear();
+            tab.loading = false;
+        }
+    }
+    remap_history(history_);
+
+    bool secondary_changed = false;
+    if (!secondary_path_.empty()) {
+        std::wstring updated = secondary_path_;
+        remap_value(updated);
+        if (updated != secondary_path_) {
+            secondary_path_ = std::move(updated);
+            secondary_changed = true;
+        }
+    }
+    remap_history(secondary_history_);
+
+    for (ClosedTab& closed : closed_tabs_) {
+        remap_value(closed.path);
+        remap_history(closed.history);
+    }
+
+    for (const auto& [old_path, new_path] : renames) {
+        rename_history_.RemapPaths(old_path, new_path);
+    }
+
+    bool favorites_changed = false;
+    for (std::wstring& favorite : settings_.favorites) {
+        if (remap_value(favorite)) {
+            favorites_changed = true;
+        }
+    }
+    for (core::FolderView& view : settings_.folder_views) {
+        remap_value(view.path);
+    }
+
+    if (!changed) {
+        return;
+    }
+
+    if (active_changed) {
+        if (!tabs_.empty()) {
+            tabs_[active_tab_].path = current_path_;
+        }
+        if (watcher_) {
+            watcher_->Watch(platform::locate_archive(current_path_).valid()
+                                ? std::wstring{}
+                                : current_path_);
+        }
+        start_load(false);
+    }
+    if (secondary_changed && split_visible_) {
+        if (secondary_watcher_) {
+            secondary_watcher_->Watch(platform::locate_archive(secondary_path_).valid()
+                                          ? std::wstring{}
+                                          : secondary_path_);
+        }
+        start_load_secondary(false);
+    }
+    if (favorites_changed) {
+        initialize_sidebar();
+    }
+    update_tab_strip();
+    update_toolbar();
+    save_settings();
+    invalidate_all();
+}
+
 void MainWindow::on_file_operation_finished(WPARAM operation_id, LPARAM result) {
     std::wstring summary = core::tr(L"The operation finished.");
     const auto pending = active_operations_.find(static_cast<UINT_PTR>(operation_id));
@@ -4425,6 +4589,15 @@ void MainWindow::on_file_operation_finished(WPARAM operation_id, LPARAM result) 
     }
 
     const HRESULT hr = static_cast<HRESULT>(result);
+    const auto renamed_paths =
+        renamed_operation_paths_.find(static_cast<UINT_PTR>(operation_id));
+    const bool remap_after_rename = renamed_paths != renamed_operation_paths_.end() &&
+                                    SUCCEEDED(hr);
+    std::pair<std::wstring, std::wstring> applied_rename;
+    if (renamed_paths != renamed_operation_paths_.end()) {
+        applied_rename = std::move(renamed_paths->second);
+        renamed_operation_paths_.erase(renamed_paths);
+    }
     const auto moved_clipboard =
         move_clipboard_sequences_.find(static_cast<UINT_PTR>(operation_id));
     const bool clear_move_clipboard =
@@ -4443,6 +4616,9 @@ void MainWindow::on_file_operation_finished(WPARAM operation_id, LPARAM result) 
     }
     if (clear_move_clipboard) {
         platform::clear_file_clipboard(window_);
+    }
+    if (remap_after_rename) {
+        remap_renamed_paths({ applied_rename });
     }
     refresh_pane(Pane::Primary);
     if (split_visible_) {

@@ -90,4 +90,17 @@ bool NavigationHistory::JumpTo(std::size_t index) {
     return true;
 }
 
+bool NavigationHistory::RemapPaths(const std::wstring& old_prefix,
+                                   const std::wstring& new_prefix) {
+    bool changed = false;
+    for (std::wstring& entry : entries_) {
+        std::wstring updated = remap_path(entry, old_prefix, new_prefix);
+        if (updated != entry) {
+            entry = std::move(updated);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 } // namespace uf::core

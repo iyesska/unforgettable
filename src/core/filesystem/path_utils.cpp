@@ -262,6 +262,29 @@ bool path_is_within(const std::wstring& child, const std::wstring& parent) {
     return parent.back() == L'\\' || child[parent.size()] == L'\\';
 }
 
+std::wstring remap_path(const std::wstring& path, const std::wstring& old_prefix,
+                        const std::wstring& new_prefix) {
+    if (path.empty() || old_prefix.empty() || new_prefix.empty()) {
+        return path;
+    }
+    if (paths_equal(path, old_prefix)) {
+        return new_prefix;
+    }
+    if (!path_is_within(path, old_prefix)) {
+        return path;
+    }
+
+    std::wstring_view tail(path);
+    tail.remove_prefix(old_prefix.size());
+    while (!tail.empty() && (tail.front() == L'\\' || tail.front() == L'/')) {
+        tail.remove_prefix(1);
+    }
+    if (tail.empty()) {
+        return new_prefix;
+    }
+    return join_path(new_prefix, tail);
+}
+
 std::wstring volume_root_for_path(const std::wstring& canonical_path) {
     if (canonical_path.empty()) {
         return {};

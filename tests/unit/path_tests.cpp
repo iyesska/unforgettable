@@ -71,6 +71,27 @@ UF_TEST(paths_equal_is_case_insensitive_and_ignores_trailing_slash) {
     UF_CHECK(!paths_equal(L"", L"C:\\"));
 }
 
+UF_TEST(remap_path_follows_a_renamed_folder) {
+    UF_CHECK(remap_path(L"C:\\Work\\Old", L"C:\\Work\\Old", L"C:\\Work\\New") ==
+             L"C:\\Work\\New");
+    UF_CHECK(remap_path(L"C:\\Work\\Old\\a.txt", L"C:\\Work\\Old", L"C:\\Work\\New") ==
+             L"C:\\Work\\New\\a.txt");
+    UF_CHECK(remap_path(L"c:\\work\\old\\Sub", L"C:\\Work\\Old", L"C:\\Work\\New") ==
+             L"C:\\Work\\New\\Sub");
+    UF_CHECK(remap_path(L"C:\\Work\\Older\\a.txt", L"C:\\Work\\Old", L"C:\\Work\\New") ==
+             L"C:\\Work\\Older\\a.txt");
+    UF_CHECK(remap_path(L"D:\\Elsewhere", L"C:\\Work\\Old", L"C:\\Work\\New") ==
+             L"D:\\Elsewhere");
+    UF_CHECK(remap_path(L"C:\\Work\\New", L"C:\\Work\\Old", L"C:\\Work\\New") ==
+             L"C:\\Work\\New");
+}
+
+UF_TEST(remap_path_handles_a_drive_root) {
+    UF_CHECK(remap_path(L"C:\\", L"C:\\", L"D:\\Data") == L"D:\\Data");
+    UF_CHECK(remap_path(L"C:\\Users", L"C:\\", L"D:\\Data") == L"D:\\Data\\Users");
+    UF_CHECK(remap_path(L"C:\\Users", L"C:\\", L"D:\\Data\\") == L"D:\\Data\\Users");
+}
+
 UF_TEST(extended_path_prefix) {
     UF_CHECK(to_extended_path(L"C:\\Windows") == L"\\\\?\\C:\\Windows");
     UF_CHECK(to_extended_path(L"\\\\server\\share") == L"\\\\?\\UNC\\server\\share");

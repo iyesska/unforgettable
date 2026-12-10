@@ -31,6 +31,10 @@ public:
     /// Drops the newest redo record.
     void DiscardRedo();
 
+    /// Rewrites the folder of every stored record after a rename, so undoing
+    /// an older rename still finds its files. Returns true on any change.
+    bool RemapPaths(const std::wstring& old_prefix, const std::wstring& new_prefix);
+
     [[nodiscard]] bool CanUndo() const noexcept;
     [[nodiscard]] bool CanRedo() const noexcept;
 

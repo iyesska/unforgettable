@@ -23,6 +23,9 @@ public:
     [[nodiscard]] std::size_t Index() const noexcept;
     /// Jumps to an already visited entry without adding a new one.
     bool JumpTo(std::size_t index);
+    /// Rewrites every entry after a folder rename. Returns true when at least
+    /// one entry changed.
+    bool RemapPaths(const std::wstring& old_prefix, const std::wstring& new_prefix);
 
 private:
     std::vector<std::wstring> entries_;

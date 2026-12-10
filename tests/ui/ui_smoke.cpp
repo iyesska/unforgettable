@@ -1967,6 +1967,168 @@ int main(int argc, char** argv) {
 
     if (native_window != nullptr) {
         const HWND app_window = reinterpret_cast<HWND>(native_window);
+
+        // Renaming a folder from one tab must follow it in every other tab
+        // that had the folder open, including the address and row list.
+        {
+            const std::filesystem::path follow_source =
+                std::filesystem::path(folder) / L"rename-follow";
+            const std::filesystem::path follow_target =
+                std::filesystem::path(folder) / L"rename-follow-renamed";
+            std::error_code follow_cleanup;
+            std::filesystem::remove_all(follow_target, follow_cleanup);
+            std::filesystem::remove_all(follow_source, follow_cleanup);
+            std::filesystem::create_directories(follow_source, follow_cleanup);
+            {
+                std::ofstream file(follow_source / L"inside.txt", std::ios::binary);
+                file << "inside\n";
+            }
+
+            const auto list_now = [&]() -> ComPtr<IUIAutomationElement> {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                return current != nullptr
+                           ? find_by_id(automation.Get(), current.Get(),
+                                        L"pane.primary.list")
+                           : nullptr;
+            };
+            const auto list_shows = [&](const std::wstring& expected) {
+                ComPtr<IUIAutomationElement> list = list_now();
+                return list != nullptr &&
+                       same_text(read_string(list.Get(), UIA_NamePropertyId), expected);
+            };
+            const auto row_exists = [&](const std::wstring& name) {
+                ComPtr<IUIAutomationElement> list = list_now();
+                if (list == nullptr) {
+                    return false;
+                }
+                for (const ComPtr<IUIAutomationElement>& candidate :
+                     children(automation.Get(), list.Get())) {
+                    if (same_text(read_string(candidate.Get(), UIA_NamePropertyId),
+                                  name)) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            const auto find_row = [&](const std::wstring& name) {
+                ComPtr<IUIAutomationElement> row;
+                wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> list = list_now();
+                        if (list == nullptr) {
+                            return false;
+                        }
+                        for (const ComPtr<IUIAutomationElement>& candidate :
+                             children(automation.Get(), list.Get())) {
+                            if (same_text(read_string(candidate.Get(),
+                                                      UIA_NamePropertyId),
+                                          name)) {
+                                row = candidate;
+                                return true;
+                            }
+                        }
+                        return false;
+                    },
+                    kActionTimeoutMs, process);
+                return row;
+            };
+
+            ComPtr<IUIAutomationElement> follow_row = find_row(L"rename-follow");
+            check(follow_row != nullptr,
+                  "a folder created outside the app appears in the list");
+            if (follow_row != nullptr) {
+                ComPtr<IUIAutomationElement> follow_path =
+                    find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+                check(set_value(follow_path.Get(), follow_source.wstring()),
+                      "the address bar opens the new folder");
+                const bool opened = wait_for_app(
+                    [&] { return list_shows(follow_source.wstring()); },
+                    kActionTimeoutMs, process);
+                check(opened, "the new folder opens in the active tab");
+
+                ComPtr<IUIAutomationElement> root_tab =
+                    find_by_id(automation.Get(), window.Get(), L"tab.0");
+                check(invoke(root_tab.Get()),
+                      "the first tab accepts an invoke request");
+                const bool root_back = wait_for_app(
+                    [&] { return list_shows(folder); }, kActionTimeoutMs, process);
+                check(root_back, "the first tab reports the fixture root again");
+
+                // The first tab was inactive while the folder was created, so
+                // its snapshot predates the folder. Refresh it before rename.
+                PostMessageW(app_window, WM_KEYDOWN, VK_F5, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_F5, 0);
+                follow_row = find_row(L"rename-follow");
+                check(follow_row != nullptr,
+                      "the folder is listed in the first tab");
+                if (follow_row != nullptr) {
+                    check(select(follow_row.Get()),
+                          "the folder accepts a selection request");
+                    PostMessageW(app_window, WM_KEYDOWN, VK_F2, 0);
+                    PostMessageW(app_window, WM_KEYUP, VK_F2, 0);
+                    ComPtr<IUIAutomationElement> follow_editor;
+                    const bool follow_editor_ready = wait_for_app(
+                        [&] {
+                            follow_editor =
+                                find_by_id(automation.Get(), window.Get(),
+                                           L"rename.editor");
+                            return follow_editor != nullptr;
+                        },
+                        kActionTimeoutMs, process);
+                    check(follow_editor_ready,
+                          "F2 opens the rename editor for the folder");
+                    if (follow_editor_ready) {
+                        check(set_value(follow_editor.Get(),
+                                        L"rename-follow-renamed"),
+                              "the folder editor accepts the new name");
+                        PostMessageW(app_window, WM_KEYDOWN, VK_RETURN, 0);
+                        PostMessageW(app_window, WM_KEYUP, VK_RETURN, 0);
+                    }
+                }
+                const bool follow_renamed = wait_for_app(
+                    [&] {
+                        return std::filesystem::exists(follow_target / L"inside.txt");
+                    },
+                    kActionTimeoutMs, process);
+                check(follow_renamed,
+                      "renaming a folder on disk moves its contents");
+
+                ComPtr<IUIAutomationElement> follow_tab =
+                    find_by_id(automation.Get(), window.Get(), L"tab.2");
+                check(invoke(follow_tab.Get()),
+                      "the tab inside the folder accepts an invoke request");
+                const bool followed = wait_for_app(
+                    [&] {
+                        return list_shows(follow_target.wstring()) &&
+                               row_exists(L"inside.txt");
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] renaming a folder is followed by the tab inside it\n",
+                            followed ? "PASS" : "FAIL");
+                check(followed, "the tab inside the renamed folder follows it");
+
+                ComPtr<IUIAutomationElement> return_path =
+                    find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+                check(set_value(return_path.Get(), folder),
+                      "the active tab returns to the fixture root");
+                const bool return_ready = wait_for_app(
+                    [&] { return list_shows(folder); }, kActionTimeoutMs, process);
+                check(return_ready, "the fixture root is listed again");
+
+                std::filesystem::remove_all(follow_target, follow_cleanup);
+                wait_for_app(
+                    [&] { return !row_exists(L"rename-follow-renamed"); },
+                    kActionTimeoutMs, process);
+
+                // The focus cycle below starts from the tab strip.
+                ComPtr<IUIAutomationElement> focus_tab =
+                    find_by_id(automation.Get(), window.Get(), L"tab.2");
+                check(invoke(focus_tab.Get()),
+                      "the active tab can be focused through UI Automation");
+            }
+        }
+
         const auto tap_tab = [&] {
             PostMessageW(app_window, WM_KEYDOWN, VK_TAB, 0);
             PostMessageW(app_window, WM_KEYUP, VK_TAB, 0);

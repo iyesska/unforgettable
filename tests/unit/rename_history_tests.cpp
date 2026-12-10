@@ -75,3 +75,15 @@ UF_TEST(rename_history_ignores_empty_records_and_discards_cleanly) {
     history.DiscardRedo();
     UF_CHECK(!history.CanRedo());
 }
+
+UF_TEST(rename_history_remaps_records_inside_a_renamed_folder) {
+    uf::core::RenameHistory history;
+    history.Push(record(L"C:\\work\\Old", L"a.txt", L"b.txt"));
+    history.Push(record(L"C:\\work\\Other", L"c.txt", L"d.txt"));
+    history.CommitUndo();
+
+    UF_CHECK(history.RemapPaths(L"C:\\work\\Old", L"C:\\work\\New"));
+    UF_CHECK(history.UndoRecord()->folder == L"C:\\work\\New");
+    UF_CHECK(history.RedoRecord()->folder == L"C:\\work\\Other");
+    UF_CHECK(!history.RemapPaths(L"C:\\work\\Old", L"C:\\work\\New"));
+}

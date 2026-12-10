@@ -51,6 +51,12 @@ bool paths_equal(const std::wstring& left, const std::wstring& right);
 /// canonical, as returned by normalize_path.
 bool path_is_within(const std::wstring& child, const std::wstring& parent);
 
+/// Rewrites a canonical path after `old_prefix` was renamed to `new_prefix`.
+/// The path is returned unchanged unless it is `old_prefix` itself or a
+/// descendant of it, so unrelated paths keep their exact spelling.
+std::wstring remap_path(const std::wstring& path, const std::wstring& old_prefix,
+                        const std::wstring& new_prefix);
+
 /// Root of the volume containing the path, with a trailing separator.
 std::wstring volume_root_for_path(const std::wstring& canonical_path);
 
