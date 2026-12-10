@@ -3313,7 +3313,14 @@ void MainWindow::activate_tab(std::size_t index, bool save_current) {
     }
 
     if (!loading_) {
-        if (!tab.view.listing && tab.view.error.empty()) {
+        if (tab.search_active) {
+            // Search results belong to the tab. Re-running the stored query
+            // keeps the results in sync with the folder without dropping the
+            // tab back into an unfiltered listing.
+            if (tab.search_query.find_first_not_of(L" \t\r\n") != std::wstring::npos) {
+                start_search(tab.search_query);
+            }
+        } else if (!tab.view.listing && tab.view.error.empty()) {
             start_load(false);
         } else if (tab.view.listing) {
             // The folder may have changed while this tab was inactive, when

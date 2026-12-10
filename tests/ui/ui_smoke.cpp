@@ -2603,6 +2603,89 @@ int main(int argc, char** argv) {
                 check(nested_result,
                       "a match below the current folder appears with its path");
 
+                // A search belongs to its tab. Switching away must not turn the
+                // restored tab into an unfiltered folder listing.
+                int search_tab_index = -1;
+                for (int index = 0; index < 16; ++index) {
+                    const std::wstring tab_id = L"tab." + std::to_wstring(index);
+                    ComPtr<IUIAutomationElement> tab = find_by_id(
+                        automation.Get(), window.Get(), tab_id.c_str());
+                    if (tab != nullptr && selected(tab.Get())) {
+                        search_tab_index = index;
+                        break;
+                    }
+                }
+                bool tab_roundtrip_found = false;
+                if (search_tab_index >= 0) {
+                    const int other_index = search_tab_index == 0 ? 1 : 0;
+                    const std::wstring other_id = L"tab." + std::to_wstring(other_index);
+                    const std::wstring search_id =
+                        L"tab." + std::to_wstring(search_tab_index);
+                    ComPtr<IUIAutomationElement> other_tab = find_by_id(
+                        automation.Get(), window.Get(), other_id.c_str());
+                    ComPtr<IUIAutomationElement> search_tab = find_by_id(
+                        automation.Get(), window.Get(), search_id.c_str());
+                    const bool switched_away =
+                        other_tab != nullptr && select(other_tab.Get());
+                    Sleep(300);
+                    const bool switched_back =
+                        switched_away && search_tab != nullptr &&
+                        select(search_tab.Get());
+                    if (switched_back) {
+                        tab_roundtrip_found = wait_for_app(
+                            [&] {
+                                ComPtr<IUIAutomationElement> current =
+                                    find_window(automation.Get(), process.id());
+                                if (current == nullptr) {
+                                    return false;
+                                }
+                                ComPtr<IUIAutomationElement> results = find_by_id(
+                                    automation.Get(), current.Get(),
+                                    L"pane.primary.list");
+                                if (results == nullptr) {
+                                    return false;
+                                }
+                                for (const ComPtr<IUIAutomationElement>& row :
+                                     children(automation.Get(), results.Get())) {
+                                    if (same_text(
+                                            read_string(row.Get(), UIA_NamePropertyId),
+                                            L"Folder\\inside.txt")) {
+                                        return true;
+                                    }
+                                }
+                                return false;
+                            },
+                            kActionTimeoutMs, process);
+                        // UIA tab selection leaves focus on the tab strip; put it
+                        // back on the result row before the Escape test.
+                        if (tab_roundtrip_found) {
+                            ComPtr<IUIAutomationElement> current =
+                                find_window(automation.Get(), process.id());
+                            ComPtr<IUIAutomationElement> results =
+                                current != nullptr
+                                    ? find_by_id(automation.Get(), current.Get(),
+                                                 L"pane.primary.list")
+                                    : nullptr;
+                            if (results != nullptr) {
+                                for (const ComPtr<IUIAutomationElement>& row :
+                                     children(automation.Get(), results.Get())) {
+                                    if (same_text(
+                                            read_string(row.Get(), UIA_NamePropertyId),
+                                            L"Folder\\inside.txt")) {
+                                        select(row.Get());
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                std::printf(
+                    "[ %s ] switching tabs keeps the search results of the tab\n",
+                    tab_roundtrip_found ? "PASS" : "FAIL");
+                check(tab_roundtrip_found,
+                      "the search query and results survive a tab round-trip");
+
                 PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
                 PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
                 const bool search_closed = wait_for_app(
