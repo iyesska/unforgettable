@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -88,6 +89,9 @@ private:
     std::mutex request_mutex_;
     std::condition_variable request_cv_;
     std::optional<Job> pending_;
+    /// Newest generation the UI asked for; a folder walk stops as soon as it
+    /// no longer matches, so navigating away does not keep scanning.
+    std::atomic<std::uint64_t> latest_generation_{ 0 };
     bool stop_requested_ = false;
 
     std::mutex result_mutex_;

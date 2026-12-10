@@ -877,6 +877,55 @@ int main(int argc, char** argv) {
             std::printf("[ %s ] Escape closes Quick Look\n",
                         preview_closed ? "PASS" : "FAIL");
             check(preview_closed, "the preview overlay leaves the tree after Escape");
+
+            // A folder preview reports its recursive size and contents from
+            // the worker thread, so a folder is no longer an empty card.
+            ComPtr<IUIAutomationElement> folder_row;
+            for (const ComPtr<IUIAutomationElement>& row : rows) {
+                if (same_text(read_string(row.Get(), UIA_NamePropertyId), L"Folder")) {
+                    folder_row = row;
+                    break;
+                }
+            }
+            check(select(folder_row.Get()), "Folder accepts a selection for its preview");
+            PostMessageW(app_window, WM_KEYDOWN, VK_SPACE, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_SPACE, 0);
+            const bool folder_summary = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> preview =
+                        find_by_id(automation.Get(), current.Get(), L"quicklook");
+                    if (preview == nullptr ||
+                        !same_text(read_string(preview.Get(), UIA_NamePropertyId), L"Folder")) {
+                        return false;
+                    }
+                    const std::wstring help =
+                        read_string(preview.Get(), UIA_HelpTextPropertyId);
+                    const bool files = help.find(L"42 files") != std::wstring::npos ||
+                                       help.find(L"42 archivos") != std::wstring::npos;
+                    const bool folders = help.find(L"3 folders") != std::wstring::npos ||
+                                         help.find(L"3 carpetas") != std::wstring::npos;
+                    return files && folders;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] a folder preview reports its recursive size\n",
+                        folder_summary ? "PASS" : "FAIL");
+            check(folder_summary,
+                  "the folder preview publishes its file and folder counts");
+            PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+            wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    return current != nullptr &&
+                           find_by_id(automation.Get(), current.Get(), L"quicklook") == nullptr;
+                },
+                kActionTimeoutMs, process);
         }
 
         {

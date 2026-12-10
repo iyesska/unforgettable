@@ -25,6 +25,8 @@ add_library(unforgettable_core STATIC
     src/core/filesystem/directory_enumerator.h
     src/core/filesystem/directory_listing.cpp
     src/core/filesystem/directory_listing.h
+    src/core/filesystem/directory_size.cpp
+    src/core/filesystem/directory_size.h
     src/core/filesystem/drop_rules.cpp
     src/core/filesystem/drop_rules.h
     src/core/filesystem/file_entry.cpp
@@ -210,6 +212,7 @@ if(UNFORGETTABLE_BUILD_TESTS)
         tests/unit/batch_rename_tests.cpp
         tests/unit/listing_tests.cpp
         tests/unit/enumeration_tests.cpp
+        tests/unit/directory_size_tests.cpp
         tests/unit/filter_tests.cpp
         tests/unit/search_tests.cpp
         tests/unit/format_tests.cpp

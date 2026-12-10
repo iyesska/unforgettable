@@ -1,4 +1,6 @@
 #include "services/preview_loader.h"
+#include "core/filesystem/directory_size.h"
+#include "core/filesystem/format_utils.h"
 #include "core/filesystem/search.h"
 #include "core/text/localization.h"
 
@@ -20,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwctype>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -363,13 +366,31 @@ bool load_shell_image(const std::wstring& path, PreviewResult& result, bool& tim
     return true;
 }
 
-PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t generation) {
+PreviewResult build_preview(std::wstring path, bool is_directory, std::uint64_t generation,
+                            const std::function<bool()>& is_canceled) {
     PreviewResult result;
     result.generation = generation;
     result.path = path;
     result.kind = preview_kind_for(path, is_directory);
 
     if (is_directory) {
+        // A folder preview summarizes its real recursive contents. Archive
+        // folders have no filesystem path and keep the generic folder card.
+        if (!platform::locate_archive(path).valid()) {
+            const core::DirectorySize size = core::calculate_directory_size(path, is_canceled);
+            if (size.error_code != ERROR_SUCCESS) {
+                result.detail = core::tr(L"This folder could not be read.");
+            } else if (!size.canceled) {
+                result.detail = core::count_message(
+                                    static_cast<std::size_t>(size.file_count), L"1 file",
+                                    L"{} files") +
+                                L"  \u00B7  " +
+                                core::count_message(
+                                    static_cast<std::size_t>(size.directory_count),
+                                    L"1 folder", L"{} folders") +
+                                L"  \u00B7  " + core::format_file_size(size.bytes);
+            }
+        }
         return result;
     }
 
@@ -551,6 +572,7 @@ PreviewLoader::~PreviewLoader() {
 }
 
 void PreviewLoader::Request(std::wstring path, bool is_directory, std::uint64_t generation) {
+    latest_generation_.store(generation, std::memory_order_relaxed);
     {
         std::lock_guard lock(request_mutex_);
         pending_ = Job{ std::move(path), is_directory, generation };
@@ -565,6 +587,7 @@ void PreviewLoader::Request(std::wstring path, bool is_directory, std::uint64_t 
 }
 
 void PreviewLoader::Cancel() {
+    latest_generation_.store(0, std::memory_order_relaxed);
     {
         std::lock_guard lock(request_mutex_);
         pending_.reset();
@@ -587,6 +610,7 @@ bool PreviewLoader::TryTake(std::uint64_t generation, PreviewResult& result) {
 }
 
 void PreviewLoader::Stop() {
+    latest_generation_.store(0, std::memory_order_relaxed);
     {
         std::lock_guard lock(request_mutex_);
         stop_requested_ = true;
@@ -613,8 +637,11 @@ void PreviewLoader::Run() {
             pending_.reset();
         }
 
-        PreviewResult result = build_preview(std::move(job.path), job.is_directory,
-                                             job.generation);
+        PreviewResult result = build_preview(
+            std::move(job.path), job.is_directory, job.generation,
+            [this, generation = job.generation] {
+                return latest_generation_.load(std::memory_order_relaxed) != generation;
+            });
         const std::uint64_t generation = result.generation;
         {
             std::lock_guard lock(result_mutex_);
