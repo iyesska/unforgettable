@@ -24,6 +24,7 @@ UF_TEST(settings_roundtrip) {
     original.sort.folders_first = false;
     original.window_width_dip = 1280;
     original.window_height_dip = 800;
+    original.split_ratio_percent = 65;
     original.maximized = true;
     original.open_tabs = { L"C:\\Windows", L"C:\\Users", L"D:\\Projects" };
     original.active_tab = 2;
@@ -45,6 +46,7 @@ UF_TEST(settings_roundtrip) {
     UF_CHECK(!loaded.sort.folders_first);
     UF_CHECK(loaded.window_width_dip == 1280);
     UF_CHECK(loaded.window_height_dip == 800);
+    UF_CHECK(loaded.split_ratio_percent == 65);
     UF_CHECK(loaded.maximized);
     UF_REQUIRE(loaded.open_tabs.size() == 3);
     UF_CHECK(loaded.open_tabs[0] == L"C:\\Windows");
@@ -132,6 +134,15 @@ UF_TEST(settings_missing_file_returns_defaults) {
     UF_CHECK(settings.sort.ascending);
     UF_CHECK(settings.sort.folders_first);
     UF_CHECK(!settings.has_window_position);
+}
+
+UF_TEST(settings_split_ratio_is_clamped) {
+    TempDirectory temp;
+    const std::wstring path = temp.child(L"settings.ini");
+    WritePrivateProfileStringW(L"general", L"split_ratio", L"5", path.c_str());
+    UF_CHECK(load_settings(path).split_ratio_percent == 20);
+    WritePrivateProfileStringW(L"general", L"split_ratio", L"95", path.c_str());
+    UF_CHECK(load_settings(path).split_ratio_percent == 80);
 }
 
 UF_TEST(theme_mode_ids) {

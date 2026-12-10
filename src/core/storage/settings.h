@@ -49,6 +49,8 @@ struct AppSettings {
     int window_x = 0;
     int window_y = 0;
     bool has_window_position = false;
+    /// Split-view divider position as a percentage of the content width.
+    int split_ratio_percent = 50;
     bool maximized = false;
 };
 

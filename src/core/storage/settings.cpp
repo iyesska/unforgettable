@@ -227,6 +227,8 @@ AppSettings load_settings(const std::wstring& path) {
 
     settings.window_width_dip = std::max(0, read_int(path, L"window_width", 0));
     settings.window_height_dip = std::max(0, read_int(path, L"window_height", 0));
+    settings.split_ratio_percent =
+        std::clamp(read_int(path, L"split_ratio", 50), 20, 80);
     constexpr int kMissingPosition = std::numeric_limits<int>::min();
     const int window_x = read_int(path, L"window_x", kMissingPosition);
     const int window_y = read_int(path, L"window_y", kMissingPosition);
@@ -298,6 +300,7 @@ bool save_settings(const std::wstring& path, const AppSettings& settings) {
     }
     write_value(path, L"window_width", std::to_wstring(settings.window_width_dip));
     write_value(path, L"window_height", std::to_wstring(settings.window_height_dip));
+    write_value(path, L"split_ratio", std::to_wstring(settings.split_ratio_percent));
     if (settings.has_window_position) {
         write_value(path, L"window_x", std::to_wstring(settings.window_x));
         write_value(path, L"window_y", std::to_wstring(settings.window_y));

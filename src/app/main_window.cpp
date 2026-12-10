@@ -462,6 +462,8 @@ bool MainWindow::initialize(std::wstring& error) {
     }
 
     apply_theme();
+    split_ratio_ =
+        std::clamp(static_cast<float>(settings_.split_ratio_percent) / 100.0f, 0.2f, 0.8f);
     places_ = platform::load_user_places();
     drives_ = platform::enumerate_drives();
     initialize_sidebar();
@@ -5771,6 +5773,8 @@ void MainWindow::save_settings() {
         }
     }
     settings_.sort = sort_;
+    settings_.split_ratio_percent = std::clamp(
+        static_cast<int>(std::lround(split_ratio_ * 100.0f)), 20, 80);
     settings_.last_path = current_path_;
     settings_.open_tabs.clear();
     int active_tab = 0;
@@ -6121,7 +6125,13 @@ void MainWindow::handle_mouse_up(float x, float y) {
     if (split_visible_) {
         secondary_list_.OnMouseUp(x, y);
     }
+    const bool was_split_dragging = split_dragging_;
     split_dragging_ = false;
+    if (was_split_dragging) {
+        // The divider position is a layout preference, so keep it even if the
+        // session ends without another settings write.
+        save_settings();
+    }
     cancel_drag_candidate();
     notify_accessibility_focus();
     invalidate_all();
