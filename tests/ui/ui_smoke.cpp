@@ -2439,6 +2439,46 @@ int main(int argc, char** argv) {
                 std::printf("[ %s ] double-click returns the image to fit\n",
                             reset ? "PASS" : "FAIL");
                 check(reset, "the image preview resets its magnification");
+
+                PostMessageW(app_window, WM_KEYDOWN, VK_OEM_PLUS, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_OEM_PLUS, 0);
+                const bool key_zoomed = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        ComPtr<IUIAutomationElement> current_preview =
+                            current != nullptr
+                                ? find_by_id(automation.Get(), current.Get(), L"quicklook")
+                                : nullptr;
+                        return current_preview != nullptr &&
+                               read_string(current_preview.Get(),
+                                           UIA_HelpTextPropertyId)
+                                       .find(L"115%") != std::wstring::npos;
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] the keyboard zooms the image\n",
+                            key_zoomed ? "PASS" : "FAIL");
+                check(key_zoomed, "the plus key raises the reported magnification");
+
+                PostMessageW(app_window, WM_KEYDOWN, '0', 0);
+                PostMessageW(app_window, WM_KEYUP, '0', 0);
+                const bool key_reset = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        ComPtr<IUIAutomationElement> current_preview =
+                            current != nullptr
+                                ? find_by_id(automation.Get(), current.Get(), L"quicklook")
+                                : nullptr;
+                        return current_preview != nullptr &&
+                               read_string(current_preview.Get(),
+                                           UIA_HelpTextPropertyId)
+                                       .find(L"115%") == std::wstring::npos;
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] zero returns the image to fit\n",
+                            key_reset ? "PASS" : "FAIL");
+                check(key_reset, "the zero key resets the image magnification");
                 PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
                 PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
                 wait_for_app(

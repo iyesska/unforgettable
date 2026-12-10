@@ -49,11 +49,16 @@ public:
     bool ScrollText(float notches);
     /// Current image magnification in percent; 100 when the image fits.
     [[nodiscard]] int zoom_percent() const noexcept;
+    /// Keyboard magnification: steps around the centre or returns to fit.
+    bool ZoomIn();
+    bool ZoomOut();
+    bool FitImage();
 
 private:
     [[nodiscard]] ID2D1Bitmap* EnsureBitmap(Renderer& renderer);
     [[nodiscard]] float ImageFitScale() const noexcept;
     [[nodiscard]] D2D1_RECT_F ImageRect() const;
+    bool ZoomAt(float anchor_x, float anchor_y, float factor);
     void ClampImageOffset();
     void ResetImageZoom();
     void PaintHeader(Renderer& renderer, const Theme& theme);

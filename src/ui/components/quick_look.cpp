@@ -645,12 +645,52 @@ bool QuickLook::OnDoubleClick(float x, float y) {
         return false;
     }
     if (image_zoom_ > 1.0f) {
-        ResetImageZoom();
-        return true;
+        return FitImage();
     }
-    image_zoom_ = 2.0f;
-    image_offset_x_ = 0.0f;
-    image_offset_y_ = 0.0f;
+    const float center_x = (body_.left + body_.right) * 0.5f;
+    const float center_y = (body_.top + body_.bottom) * 0.5f;
+    return ZoomAt(center_x, center_y, 2.0f);
+}
+
+bool QuickLook::ZoomIn() {
+    if (kind_ != services::PreviewKind::Image) {
+        return false;
+    }
+    return ZoomAt((body_.left + body_.right) * 0.5f, (body_.top + body_.bottom) * 0.5f,
+                  1.15f);
+}
+
+bool QuickLook::ZoomOut() {
+    if (kind_ != services::PreviewKind::Image) {
+        return false;
+    }
+    return ZoomAt((body_.left + body_.right) * 0.5f, (body_.top + body_.bottom) * 0.5f,
+                  1.0f / 1.15f);
+}
+
+bool QuickLook::FitImage() {
+    if (kind_ != services::PreviewKind::Image || image_zoom_ <= 1.0f) {
+        return false;
+    }
+    ResetImageZoom();
+    return true;
+}
+
+bool QuickLook::ZoomAt(float anchor_x, float anchor_y, float factor) {
+    if (kind_ != services::PreviewKind::Image || width_ == 0 || height_ == 0 ||
+        factor <= 0.0f) {
+        return false;
+    }
+    const float next = std::clamp(image_zoom_ * factor, 1.0f, 8.0f);
+    if (next == image_zoom_) {
+        return false;
+    }
+    const float center_x = (body_.left + body_.right) * 0.5f;
+    const float center_y = (body_.top + body_.bottom) * 0.5f;
+    const float ratio = next / image_zoom_;
+    image_offset_x_ = image_offset_x_ * ratio + (anchor_x - center_x) * (1.0f - ratio);
+    image_offset_y_ = image_offset_y_ * ratio + (anchor_y - center_y) * (1.0f - ratio);
+    image_zoom_ = next;
     ClampImageOffset();
     return true;
 }
@@ -663,21 +703,7 @@ bool QuickLook::OnMouseWheel(float x, float y, float delta) {
         if (delta == 0.0f) {
             return false;
         }
-        const float factor = delta > 0.0f ? 1.15f : 1.0f / 1.15f;
-        const float next = std::clamp(image_zoom_ * factor, 1.0f, 8.0f);
-        if (next == image_zoom_) {
-            return false;
-        }
-        const float center_x = (body_.left + body_.right) * 0.5f;
-        const float center_y = (body_.top + body_.bottom) * 0.5f;
-        const float cursor_x = x - center_x;
-        const float cursor_y = y - center_y;
-        const float ratio = next / image_zoom_;
-        image_offset_x_ = image_offset_x_ * ratio + cursor_x * (1.0f - ratio);
-        image_offset_y_ = image_offset_y_ * ratio + cursor_y * (1.0f - ratio);
-        image_zoom_ = next;
-        ClampImageOffset();
-        return true;
+        return ZoomAt(x, y, delta > 0.0f ? 1.15f : 1.0f / 1.15f);
     }
     return ScrollText(-delta / 120.0f);
 }

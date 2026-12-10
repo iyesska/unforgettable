@@ -6255,6 +6255,23 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
             close_quick_look();
             return;
         }
+        if (!modifiers.ctrl && !modifiers.alt &&
+            (key == VK_OEM_PLUS || key == VK_ADD || key == VK_OEM_MINUS ||
+             key == VK_SUBTRACT || key == '0' || key == VK_NUMPAD0)) {
+            bool zoomed = false;
+            if (key == VK_OEM_PLUS || key == VK_ADD) {
+                zoomed = quick_look_.ZoomIn();
+            } else if (key == VK_OEM_MINUS || key == VK_SUBTRACT) {
+                zoomed = quick_look_.ZoomOut();
+            } else {
+                zoomed = quick_look_.FitImage();
+            }
+            if (zoomed) {
+                invalidate_accessibility();
+                invalidate_all();
+            }
+            return;
+        }
         if (!modifiers.ctrl && !modifiers.alt && quick_look_.CanScrollText() &&
             (key == VK_PRIOR || key == VK_NEXT || key == VK_HOME || key == VK_END)) {
             const float notches = key == VK_PRIOR   ? -8.0f
