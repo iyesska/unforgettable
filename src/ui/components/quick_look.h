@@ -39,14 +39,23 @@ public:
 
     bool OnMouseMove(float x, float y);
     bool OnMouseDown(float x, float y);
-    /// Scrolls a long text preview. Returns true when the offset changed.
+    bool OnMouseUp(float x, float y);
+    bool OnDoubleClick(float x, float y);
+    /// Scrolls a long text preview or zooms an image. Returns true when the
+    /// offset or the zoom changed.
     bool OnMouseWheel(float x, float y, float delta);
     [[nodiscard]] bool CanScrollText() const noexcept;
     /// Moves a long text preview by wheel notches; negative scrolls up.
     bool ScrollText(float notches);
+    /// Current image magnification in percent; 100 when the image fits.
+    [[nodiscard]] int zoom_percent() const noexcept;
 
 private:
     [[nodiscard]] ID2D1Bitmap* EnsureBitmap(Renderer& renderer);
+    [[nodiscard]] float ImageFitScale() const noexcept;
+    [[nodiscard]] D2D1_RECT_F ImageRect() const;
+    void ClampImageOffset();
+    void ResetImageZoom();
     void PaintHeader(Renderer& renderer, const Theme& theme);
     void PaintBody(Renderer& renderer, const Theme& theme);
     void PaintFooter(Renderer& renderer, const Theme& theme);
@@ -66,6 +75,12 @@ private:
     std::size_t match_offset_ = std::wstring::npos;
     bool reveal_match_ = false;
     bool match_announced_ = false;
+    float image_zoom_ = 1.0f;
+    float image_offset_x_ = 0.0f;
+    float image_offset_y_ = 0.0f;
+    bool image_dragging_ = false;
+    float image_drag_x_ = 0.0f;
+    float image_drag_y_ = 0.0f;
     std::uint64_t summary_bytes_ = 0;
     float text_scroll_ = 0.0f;
     float max_text_scroll_ = 0.0f;

@@ -7,6 +7,7 @@
 #include "ui/ui_geometry.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string_view>
 #include <utility>
 
@@ -50,6 +51,7 @@ void QuickLook::ShowEntry(const core::FileEntry& entry, std::wstring full_path,
     match_offset_ = std::wstring::npos;
     reveal_match_ = false;
     match_announced_ = false;
+    ResetImageZoom();
     detail_.clear();
     text_.clear();
     kind_ = services::PreviewKind::None;
@@ -79,6 +81,7 @@ void QuickLook::ShowSelection(std::size_t count, std::uint64_t bytes) {
     match_offset_ = std::wstring::npos;
     reveal_match_ = false;
     match_announced_ = false;
+    ResetImageZoom();
     detail_.clear();
     text_.clear();
     kind_ = services::PreviewKind::None;
@@ -149,6 +152,7 @@ void QuickLook::Hide() {
     match_offset_ = std::wstring::npos;
     reveal_match_ = false;
     match_announced_ = false;
+    ResetImageZoom();
     pixels_.clear();
     bitmap_.Reset();
     bitmap_failed_ = false;
@@ -438,11 +442,12 @@ void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
             bitmap_failed_ = true;
         } else {
             const bool thumbnail = kind_ == services::PreviewKind::Thumbnail;
-            const float max_width = rect_width(body_) - 16.0f;
-            const float max_height = rect_height(body_) - 16.0f;
-            float scale = std::min(max_width / static_cast<float>(width_),
-                                   max_height / static_cast<float>(height_));
+            D2D1_RECT_F destination{};
             if (thumbnail) {
+                const float max_width = rect_width(body_) - 16.0f;
+                const float max_height = rect_height(body_) - 16.0f;
+                float scale = std::min(max_width / static_cast<float>(width_),
+                                       max_height / static_cast<float>(height_));
                 scale = std::min(scale, 210.0f / static_cast<float>(std::max(width_, height_)));
                 const D2D1_RECT_F tile = D2D1::RectF(
                     (body_.left + body_.right) * 0.5f - 118.0f,
@@ -456,15 +461,15 @@ void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
                     target->DrawRoundedRectangle(D2D1::RoundedRect(tile, 18.0f, 18.0f),
                                                  border, 1.0f);
                 }
+                const float draw_width = static_cast<float>(width_) * scale;
+                const float draw_height = static_cast<float>(height_) * scale;
+                const float left = (body_.left + body_.right) * 0.5f - draw_width * 0.5f;
+                const float top = (body_.top + body_.bottom) * 0.5f - draw_height * 0.5f;
+                destination = D2D1::RectF(left, top, left + draw_width, top + draw_height);
             } else {
-                scale = std::min(scale, 1.0f);
+                destination = ImageRect();
             }
-            const float draw_width = static_cast<float>(width_) * scale;
-            const float draw_height = static_cast<float>(height_) * scale;
-            const float left = (body_.left + body_.right) * 0.5f - draw_width * 0.5f;
-            const float top = (body_.top + body_.bottom) * 0.5f - draw_height * 0.5f;
-            const D2D1_RECT_F destination =
-                D2D1::RectF(left, top, left + draw_width, top + draw_height);
+            renderer.push_clip(body_);
             target->DrawBitmap(bitmap, destination, 1.0f,
                                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             if (!thumbnail) {
@@ -472,6 +477,7 @@ void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
                     target->DrawRectangle(destination, border, 1.0f);
                 }
             }
+            renderer.pop_clip();
             return;
         }
     }
@@ -499,6 +505,55 @@ void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
     }
 }
 
+float QuickLook::ImageFitScale() const noexcept {
+    if (width_ == 0 || height_ == 0 || body_.right <= body_.left ||
+        body_.bottom <= body_.top) {
+        return 0.0f;
+    }
+    const float max_width = std::max(1.0f, rect_width(body_) - 16.0f);
+    const float max_height = std::max(1.0f, rect_height(body_) - 16.0f);
+    return std::min({ max_width / static_cast<float>(width_),
+                      max_height / static_cast<float>(height_), 1.0f });
+}
+
+D2D1_RECT_F QuickLook::ImageRect() const {
+    const float scale = ImageFitScale() * image_zoom_;
+    if (scale <= 0.0f) {
+        return {};
+    }
+    const float draw_width = static_cast<float>(width_) * scale;
+    const float draw_height = static_cast<float>(height_) * scale;
+    const float center_x = (body_.left + body_.right) * 0.5f + image_offset_x_;
+    const float center_y = (body_.top + body_.bottom) * 0.5f + image_offset_y_;
+    return D2D1::RectF(center_x - draw_width * 0.5f, center_y - draw_height * 0.5f,
+                       center_x + draw_width * 0.5f, center_y + draw_height * 0.5f);
+}
+
+void QuickLook::ClampImageOffset() {
+    if (image_zoom_ <= 1.0f || kind_ != services::PreviewKind::Image || width_ == 0 ||
+        height_ == 0) {
+        image_offset_x_ = 0.0f;
+        image_offset_y_ = 0.0f;
+        return;
+    }
+    const float scale = ImageFitScale() * image_zoom_;
+    const float max_offset_x = std::max(
+        0.0f, (static_cast<float>(width_) * scale - std::max(1.0f, rect_width(body_) - 16.0f)) *
+                  0.5f);
+    const float max_offset_y = std::max(
+        0.0f, (static_cast<float>(height_) * scale - std::max(1.0f, rect_height(body_) - 16.0f)) *
+                  0.5f);
+    image_offset_x_ = std::clamp(image_offset_x_, -max_offset_x, max_offset_x);
+    image_offset_y_ = std::clamp(image_offset_y_, -max_offset_y, max_offset_y);
+}
+
+void QuickLook::ResetImageZoom() {
+    image_zoom_ = 1.0f;
+    image_offset_x_ = 0.0f;
+    image_offset_y_ = 0.0f;
+    image_dragging_ = false;
+}
+
 void QuickLook::PaintFooter(Renderer& renderer, const Theme& theme) {
     ID2D1HwndRenderTarget* target = renderer.target();
     if (target == nullptr) {
@@ -510,8 +565,10 @@ void QuickLook::PaintFooter(Renderer& renderer, const Theme& theme) {
                          1.0f);
     }
     const float footer_top = panel_.bottom - 40.0f;
+    const bool image = kind_ == services::PreviewKind::Image;
+    const float hint_width = image ? 292.0f : 176.0f;
     if (!path_.empty()) {
-        const float path_right = panel_.right - 176.0f;
+        const float path_right = panel_.right - hint_width;
         renderer.draw_text(
             ellipsize(renderer, path_, 10.5f, DWRITE_FONT_WEIGHT_NORMAL,
                       path_right - panel_.left - 24.0f),
@@ -519,11 +576,13 @@ void QuickLook::PaintFooter(Renderer& renderer, const Theme& theme) {
             10.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
             DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
-    renderer.draw_text(core::tr(L"Space / Esc to close"),
-                       D2D1::RectF(panel_.right - 176.0f, footer_top, panel_.right - 24.0f,
-                                   panel_.bottom - 12.0f),
-                       10.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
-                       DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    renderer.draw_text(
+        image ? core::tr(L"Scroll to zoom \u00B7 double-click to fit")
+              : core::tr(L"Space / Esc to close"),
+        D2D1::RectF(panel_.right - hint_width, footer_top, panel_.right - 24.0f,
+                    panel_.bottom - 12.0f),
+        10.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
+        DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 }
 
 ID2D1Bitmap* QuickLook::EnsureBitmap(Renderer& renderer) {
@@ -538,12 +597,21 @@ bool QuickLook::OnMouseMove(float x, float y) {
     if (!visible_) {
         return false;
     }
-    const bool hovered = contains(close_rect_, x, y);
-    if (hovered == close_hovered_) {
-        return false;
+    bool changed = false;
+    if (image_dragging_) {
+        image_offset_x_ += x - image_drag_x_;
+        image_offset_y_ += y - image_drag_y_;
+        image_drag_x_ = x;
+        image_drag_y_ = y;
+        ClampImageOffset();
+        changed = true;
     }
-    close_hovered_ = hovered;
-    return true;
+    const bool hovered = contains(close_rect_, x, y);
+    if (hovered != close_hovered_) {
+        close_hovered_ = hovered;
+        changed = true;
+    }
+    return changed;
 }
 
 bool QuickLook::OnMouseDown(float x, float y) {
@@ -552,7 +620,38 @@ bool QuickLook::OnMouseDown(float x, float y) {
     }
     if (contains(close_rect_, x, y) || !contains(panel_, x, y)) {
         Hide();
+        return true;
     }
+    if (kind_ == services::PreviewKind::Image && image_zoom_ > 1.0f &&
+        contains(body_, x, y)) {
+        image_dragging_ = true;
+        image_drag_x_ = x;
+        image_drag_y_ = y;
+    }
+    return true;
+}
+
+bool QuickLook::OnMouseUp(float, float) {
+    if (!visible_ || !image_dragging_) {
+        return false;
+    }
+    image_dragging_ = false;
+    return true;
+}
+
+bool QuickLook::OnDoubleClick(float x, float y) {
+    if (!visible_ || kind_ != services::PreviewKind::Image || width_ == 0 ||
+        height_ == 0 || !contains(body_, x, y)) {
+        return false;
+    }
+    if (image_zoom_ > 1.0f) {
+        ResetImageZoom();
+        return true;
+    }
+    image_zoom_ = 2.0f;
+    image_offset_x_ = 0.0f;
+    image_offset_y_ = 0.0f;
+    ClampImageOffset();
     return true;
 }
 
@@ -560,7 +659,33 @@ bool QuickLook::OnMouseWheel(float x, float y, float delta) {
     if (!visible_ || !contains(body_, x, y)) {
         return false;
     }
+    if (kind_ == services::PreviewKind::Image && width_ > 0 && height_ > 0) {
+        if (delta == 0.0f) {
+            return false;
+        }
+        const float factor = delta > 0.0f ? 1.15f : 1.0f / 1.15f;
+        const float next = std::clamp(image_zoom_ * factor, 1.0f, 8.0f);
+        if (next == image_zoom_) {
+            return false;
+        }
+        const float center_x = (body_.left + body_.right) * 0.5f;
+        const float center_y = (body_.top + body_.bottom) * 0.5f;
+        const float cursor_x = x - center_x;
+        const float cursor_y = y - center_y;
+        const float ratio = next / image_zoom_;
+        image_offset_x_ = image_offset_x_ * ratio + cursor_x * (1.0f - ratio);
+        image_offset_y_ = image_offset_y_ * ratio + cursor_y * (1.0f - ratio);
+        image_zoom_ = next;
+        ClampImageOffset();
+        return true;
+    }
     return ScrollText(-delta / 120.0f);
+}
+
+int QuickLook::zoom_percent() const noexcept {
+    return kind_ == services::PreviewKind::Image
+               ? static_cast<int>(std::lround(image_zoom_ * 100.0f))
+               : 100;
 }
 
 bool QuickLook::CanScrollText() const noexcept {

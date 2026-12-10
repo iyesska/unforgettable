@@ -16,7 +16,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <filesystem>
 #include <fstream>
@@ -518,6 +520,47 @@ bool create_fixture(const std::wstring& folder, std::wstring& error) {
                 file << "Filler line " << line << ".\n";
             }
         }
+    }
+    // A tiny real bitmap lets the Quick Look zoom test send a wheel event and
+    // read the resulting magnification through UI Automation.
+    {
+        constexpr int kImageWidth = 8;
+        constexpr int kImageHeight = 8;
+        constexpr int kRowBytes = ((kImageWidth * 3 + 3) / 4) * 4;
+        constexpr std::uint32_t kPixelBytes =
+            static_cast<std::uint32_t>(kRowBytes * kImageHeight);
+        unsigned char header[54]{};
+        header[0] = 'B';
+        header[1] = 'M';
+        const std::uint32_t file_size = 54U + kPixelBytes;
+        std::memcpy(header + 2, &file_size, 4);
+        const std::uint32_t pixel_offset = 54U;
+        std::memcpy(header + 10, &pixel_offset, 4);
+        const std::uint32_t info_size = 40U;
+        std::memcpy(header + 14, &info_size, 4);
+        const std::int32_t bitmap_width = kImageWidth;
+        std::memcpy(header + 18, &bitmap_width, 4);
+        const std::int32_t bitmap_height = kImageHeight;
+        std::memcpy(header + 22, &bitmap_height, 4);
+        const std::uint16_t planes = 1;
+        std::memcpy(header + 26, &planes, 2);
+        const std::uint16_t bits_per_pixel = 24;
+        std::memcpy(header + 28, &bits_per_pixel, 2);
+        std::memcpy(header + 34, &kPixelBytes, 4);
+        std::vector<unsigned char> pixels(kPixelBytes, 0);
+        for (int y = 0; y < kImageHeight; ++y) {
+            for (int x = 0; x < kImageWidth; ++x) {
+                const std::size_t index =
+                    static_cast<std::size_t>(y * kRowBytes + x * 3);
+                pixels[index] = static_cast<unsigned char>(0x30 + x * 0x10);
+                pixels[index + 1] = static_cast<unsigned char>(0x60 + y * 0x10);
+                pixels[index + 2] = 0xC0;
+            }
+        }
+        std::ofstream file(root / L"pixel.bmp", std::ios::binary);
+        file.write(reinterpret_cast<const char*>(header), 54);
+        file.write(reinterpret_cast<const char*>(pixels.data()),
+                   static_cast<std::streamsize>(pixels.size()));
     }
     // Enough rows to exercise the UI Automation ScrollPattern.
     std::filesystem::create_directories(root / L"Folder" / L"Many", code);
@@ -2248,6 +2291,162 @@ int main(int argc, char** argv) {
                             find_window(automation.Get(), process.id());
                         return window_now != nullptr &&
                                find_by_id(automation.Get(), window_now.Get(), L"menu") ==
+                                   nullptr;
+                    },
+                    kActionTimeoutMs, process);
+            }
+        }
+
+        // Images zoom with the wheel and pan with the mouse. UI Automation
+        // reports the magnification so the preview is usable without sight.
+        {
+            ComPtr<IUIAutomationElement> window_now =
+                find_window(automation.Get(), process.id());
+            ComPtr<IUIAutomationElement> image_list =
+                window_now != nullptr
+                    ? find_by_id(automation.Get(), window_now.Get(), L"pane.primary.list")
+                    : nullptr;
+            ComPtr<IUIAutomationElement> image_row;
+            if (image_list != nullptr) {
+                for (const ComPtr<IUIAutomationElement>& row :
+                     children(automation.Get(), image_list.Get())) {
+                    if (same_text(read_string(row.Get(), UIA_NamePropertyId),
+                                  L"pixel.bmp")) {
+                        image_row = row;
+                        break;
+                    }
+                }
+            }
+            bool image_preview_opened = false;
+            if (image_row != nullptr) {
+                const RECT row_rect = read_rect(image_row.Get());
+                POINT row_point{ (row_rect.left + row_rect.right) / 2,
+                                 (row_rect.top + row_rect.bottom) / 2 };
+                ScreenToClient(app_window, &row_point);
+                const LPARAM row_position = MAKELPARAM(row_point.x, row_point.y);
+                PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, row_position);
+                PostMessageW(app_window, WM_RBUTTONUP, 0, row_position);
+                ComPtr<IUIAutomationElement> entry_menu;
+                if (wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> current =
+                                find_window(automation.Get(), process.id());
+                            if (current == nullptr) {
+                                return false;
+                            }
+                            entry_menu =
+                                find_by_id(automation.Get(), current.Get(), L"menu");
+                            return entry_menu != nullptr;
+                        },
+                        kActionTimeoutMs, process)) {
+                    for (const ComPtr<IUIAutomationElement>& item :
+                         children(automation.Get(), entry_menu.Get())) {
+                        const std::wstring name =
+                            read_string(item.Get(), UIA_NamePropertyId);
+                        if (name == L"Quick Look" || name == L"Vista r\u00E1pida") {
+                            image_preview_opened = invoke(item.Get());
+                            break;
+                        }
+                    }
+                }
+            }
+            std::printf("[ %s ] the image preview opens from the file menu\n",
+                        image_preview_opened ? "PASS" : "FAIL");
+            check(image_preview_opened, "the image exposes Quick Look in its menu");
+
+            if (image_preview_opened) {
+                ComPtr<IUIAutomationElement> preview;
+                std::wstring preview_help;
+                const bool image_ready = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        preview = find_by_id(automation.Get(), current.Get(), L"quicklook");
+                        if (preview == nullptr) {
+                            return false;
+                        }
+                        preview_help = read_string(preview.Get(), UIA_HelpTextPropertyId);
+                        return preview_help.find(L"8 \u00D7 8") != std::wstring::npos;
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] the image preview reports its dimensions\n",
+                            image_ready ? "PASS" : "FAIL");
+                check(image_ready, "the image preview publishes its pixel dimensions");
+
+                bool zoomed = false;
+                if (image_ready) {
+                    const RECT preview_rect = read_rect(preview.Get());
+                    const POINT screen_center{
+                        (preview_rect.left + preview_rect.right) / 2,
+                        (preview_rect.top + preview_rect.bottom) / 2
+                    };
+                    PostMessageW(app_window, WM_MOUSEWHEEL,
+                                 MAKEWPARAM(0, WHEEL_DELTA),
+                                 MAKELPARAM(screen_center.x, screen_center.y));
+                    zoomed = wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> current =
+                                find_window(automation.Get(), process.id());
+                            ComPtr<IUIAutomationElement> current_preview =
+                                current != nullptr
+                                    ? find_by_id(automation.Get(), current.Get(),
+                                                 L"quicklook")
+                                    : nullptr;
+                            if (current_preview == nullptr) {
+                                return false;
+                            }
+                            const std::wstring help =
+                                read_string(current_preview.Get(),
+                                            UIA_HelpTextPropertyId);
+                            return help.find(L"115%") != std::wstring::npos;
+                        },
+                        kActionTimeoutMs, process);
+                }
+                std::printf("[ %s ] the wheel zooms the image\n",
+                            zoomed ? "PASS" : "FAIL");
+                check(zoomed, "the image preview reports the zoomed magnification");
+
+                bool reset = false;
+                if (zoomed) {
+                    const RECT preview_rect = read_rect(preview.Get());
+                    POINT client_point{ (preview_rect.left + preview_rect.right) / 2,
+                                        (preview_rect.top + preview_rect.bottom) / 2 };
+                    ScreenToClient(app_window, &client_point);
+                    PostMessageW(app_window, WM_LBUTTONDBLCLK, MK_LBUTTON,
+                                 MAKELPARAM(client_point.x, client_point.y));
+                    reset = wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> current =
+                                find_window(automation.Get(), process.id());
+                            ComPtr<IUIAutomationElement> current_preview =
+                                current != nullptr
+                                    ? find_by_id(automation.Get(), current.Get(),
+                                                 L"quicklook")
+                                    : nullptr;
+                            if (current_preview == nullptr) {
+                                return false;
+                            }
+                            const std::wstring help =
+                                read_string(current_preview.Get(),
+                                            UIA_HelpTextPropertyId);
+                            return help.find(L"115%") == std::wstring::npos;
+                        },
+                        kActionTimeoutMs, process);
+                }
+                std::printf("[ %s ] double-click returns the image to fit\n",
+                            reset ? "PASS" : "FAIL");
+                check(reset, "the image preview resets its magnification");
+                PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        return current != nullptr &&
+                               find_by_id(automation.Get(), current.Get(), L"quicklook") ==
                                    nullptr;
                     },
                     kActionTimeoutMs, process);

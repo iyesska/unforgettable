@@ -1175,6 +1175,13 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
             }
             preview.help += quick_look_.detail();
         }
+        const int zoom = quick_look_.zoom_percent();
+        if (zoom > 100) {
+            if (!preview.help.empty()) {
+                preview.help += L"  \u00B7  ";
+            }
+            preview.help += core::tr(L"Zoom {}%", { std::to_wstring(zoom) });
+        }
         preview.focusable = true;
         preview.focused = false;
         if (!quick_look_.text().empty()) {
@@ -6017,6 +6024,7 @@ void MainWindow::handle_mouse_down(float x, float y, ui::Modifiers modifiers) {
 void MainWindow::handle_mouse_up(float x, float y) {
     if (quick_look_click_) {
         quick_look_click_ = false;
+        quick_look_.OnMouseUp(x, y);
         invalidate_all();
         return;
     }
@@ -6118,7 +6126,11 @@ void MainWindow::handle_right_click(float x, float y) {
 
 void MainWindow::handle_mouse_wheel(float x, float y, float delta) {
     if (quick_look_.visible()) {
+        const int zoom_before = quick_look_.zoom_percent();
         if (quick_look_.OnMouseWheel(x, y, delta)) {
+            if (zoom_before != quick_look_.zoom_percent()) {
+                invalidate_accessibility();
+            }
             invalidate_all();
         }
         return;
@@ -7071,6 +7083,13 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
             return 0;
         }
         const D2D1_POINT_2F point = client_to_dip(lparam);
+        if (quick_look_.visible()) {
+            if (quick_look_.OnDoubleClick(point.x, point.y)) {
+                invalidate_accessibility();
+                invalidate_all();
+            }
+            return 0;
+        }
         if (ui::contains(tab_strip_.bounds(), point)) {
             set_focus_area(FocusArea::Tabs);
             tab_strip_.OnDoubleClick(point.x, point.y);
