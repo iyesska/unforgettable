@@ -20,7 +20,7 @@ class QuickLook {
 public:
     void ShowEntry(const core::FileEntry& entry, std::wstring full_path,
                    std::wstring search_query = {});
-    void ShowSelection(std::size_t count, std::uint64_t bytes);
+    void ShowSelection(std::size_t count, std::uint64_t bytes, bool includes_folders);
     void SetPreview(services::PreviewResult result);
     void Hide();
 
@@ -69,6 +69,7 @@ private:
     bool loading_ = false;
     bool is_directory_ = false;
     bool selection_summary_ = false;
+    bool selection_includes_folders_ = false;
     bool close_hovered_ = false;
 
     std::wstring title_;

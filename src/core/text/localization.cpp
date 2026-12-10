@@ -139,6 +139,9 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     { L"This preview took too long to load.", L"Esta vista previa tardó demasiado en cargarse." },
     { L"This preview could not be shown.", L"No se pudo mostrar la vista previa." },
     { L"Space / Esc to close", L"Espacio / Esc para cerrar" },
+    { L"Files only: {}", L"Solo archivos: {}" },
+    { L"Folder contents aren't included.", L"No se incluye el contenido de las carpetas." },
+    { L"Total size: {}", L"Tamaño total: {}" },
 
     // Appearance menu.
     { L"APPEARANCE", L"APARIENCIA" },

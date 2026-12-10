@@ -691,7 +691,12 @@ void MainWindow::update_quick_look() {
         return;
     }
     if (entries.size() > 1) {
-        quick_look_.ShowSelection(entries.size(), list.selected_bytes());
+        const bool includes_folders =
+            std::any_of(entries.begin(), entries.end(),
+                        [](const core::FileEntry* entry) {
+                            return entry != nullptr && entry->is_directory;
+                        });
+        quick_look_.ShowSelection(entries.size(), list.selected_bytes(), includes_folders);
         ++preview_generation_;
         if (preview_loader_) {
             preview_loader_->Cancel();

@@ -39,6 +39,7 @@ void QuickLook::ShowEntry(const core::FileEntry& entry, std::wstring full_path,
     loading_ = true;
     is_directory_ = entry.is_directory;
     selection_summary_ = false;
+    selection_includes_folders_ = false;
     close_hovered_ = false;
     title_ = entry.name;
     subtitle_ = entry.is_directory ? core::tr(L"Folder") : entry.type_label();
@@ -68,11 +69,13 @@ void QuickLook::ShowEntry(const core::FileEntry& entry, std::wstring full_path,
     summary_bytes_ = 0;
 }
 
-void QuickLook::ShowSelection(std::size_t count, std::uint64_t bytes) {
+void QuickLook::ShowSelection(std::size_t count, std::uint64_t bytes,
+                              bool includes_folders) {
     visible_ = true;
     loading_ = false;
     is_directory_ = false;
     selection_summary_ = true;
+    selection_includes_folders_ = includes_folders;
     close_hovered_ = false;
     title_ = core::count_message(count, L"1 item selected", L"{} items selected");
     subtitle_ = core::tr(L"Selection summary");
@@ -83,6 +86,17 @@ void QuickLook::ShowSelection(std::size_t count, std::uint64_t bytes) {
     match_announced_ = false;
     ResetImageZoom();
     detail_.clear();
+    if (includes_folders) {
+        // selected_bytes only sums files, so never present it as the total.
+        if (bytes > 0) {
+            detail_ = core::tr(L"Files only: {}",
+                               { core::format_file_size(bytes) }) +
+                      L"\n";
+        }
+        detail_ += core::tr(L"Folder contents aren't included.");
+    } else {
+        detail_ = core::tr(L"Total size: {}", { core::format_file_size(bytes) });
+    }
     text_.clear();
     kind_ = services::PreviewKind::None;
     text_scroll_ = 0.0f;
@@ -311,6 +325,21 @@ void QuickLook::PaintBody(Renderer& renderer, const Theme& theme) {
     }
 
     if (selection_summary_) {
+        if (selection_includes_folders_) {
+            const float center_x = (body_.left + body_.right) * 0.5f;
+            const float center_y = (body_.top + body_.bottom) * 0.5f;
+            draw_icon(renderer, Icon::Folder,
+                      D2D1::RectF(center_x - 28.0f, center_y - 66.0f, center_x + 28.0f,
+                                  center_y - 10.0f),
+                      theme.text_muted, 1.1f);
+            renderer.draw_text(detail_,
+                               D2D1::RectF(body_.left + 24.0f, center_y + 2.0f,
+                                           body_.right - 24.0f, center_y + 70.0f),
+                               11.5f, DWRITE_FONT_WEIGHT_NORMAL, theme.text_muted,
+                               DWRITE_TEXT_ALIGNMENT_CENTER,
+                               DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+            return;
+        }
         const std::wstring hero = core::format_file_size(summary_bytes_);
         const float center_y = (body_.top + body_.bottom) * 0.5f;
         renderer.draw_text(hero, D2D1::RectF(body_.left, center_y - 34.0f, body_.right,

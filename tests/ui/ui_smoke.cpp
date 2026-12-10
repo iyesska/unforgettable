@@ -1048,6 +1048,43 @@ int main(int argc, char** argv) {
             check(both_selected, "both files report themselves as selected");
             if (both_selected) {
                 const HWND app_window = reinterpret_cast<HWND>(native_window);
+                PostMessageW(app_window, WM_KEYDOWN, VK_SPACE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_SPACE, 0);
+                const bool multi_summary = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        ComPtr<IUIAutomationElement> preview =
+                            current != nullptr
+                                ? find_by_id(automation.Get(), current.Get(), L"quicklook")
+                                : nullptr;
+                        if (preview == nullptr) {
+                            return false;
+                        }
+                        const std::wstring help =
+                            read_string(preview.Get(), UIA_HelpTextPropertyId);
+                        return help.find(L"Total size") != std::wstring::npos ||
+                               help.find(L"Tamaño total") != std::wstring::npos;
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] a multi-selection reports its total size\n",
+                            multi_summary ? "PASS" : "FAIL");
+                check(multi_summary,
+                      "the selection summary publishes its byte total");
+                PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        return current != nullptr &&
+                               find_by_id(automation.Get(), current.Get(), L"quicklook") ==
+                                   nullptr;
+                    },
+                    kActionTimeoutMs, process);
+            }
+            if (both_selected) {
+                const HWND app_window = reinterpret_cast<HWND>(native_window);
                 PostMessageW(app_window, WM_KEYDOWN, VK_APPS, 0);
                 PostMessageW(app_window, WM_KEYUP, VK_APPS, 0);
                 ComPtr<IUIAutomationElement> multi_menu;
