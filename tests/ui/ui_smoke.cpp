@@ -3345,6 +3345,47 @@ int main(int argc, char** argv) {
                 check(nested_result,
                       "a match below the current folder appears with its path");
 
+                // A recursive search watches the whole tree, so a file created
+                // in a subfolder appears without another query or a manual
+                // refresh.
+                const std::filesystem::path watched_file =
+                    std::filesystem::path(folder) / L"Folder" / L"Many" /
+                    L"inside-watched.txt";
+                {
+                    std::ofstream file(watched_file, std::ios::binary);
+                    file << "watched";
+                }
+                const bool watched_result = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> results =
+                            find_by_id(automation.Get(), current.Get(),
+                                       L"pane.primary.list");
+                        if (results == nullptr) {
+                            return false;
+                        }
+                        for (const ComPtr<IUIAutomationElement>& row :
+                             children(automation.Get(), results.Get())) {
+                            if (same_text(read_string(row.Get(), UIA_NamePropertyId),
+                                          L"Folder\\Many\\inside-watched.txt")) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    },
+                    kActionTimeoutMs, process);
+                std::printf(
+                    "[ %s ] a deep file appears in an active search automatically\n",
+                    watched_result ? "PASS" : "FAIL");
+                check(watched_result,
+                      "a recursive search refreshes when a subfolder changes");
+                std::error_code watched_error;
+                std::filesystem::remove(watched_file, watched_error);
+
                 // A search belongs to its tab. Switching away must not turn the
                 // restored tab into an unfiltered folder listing.
                 int search_tab_index = -1;

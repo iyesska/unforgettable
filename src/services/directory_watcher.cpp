@@ -33,13 +33,14 @@ DirectoryWatcher::~DirectoryWatcher() {
     }
 }
 
-void DirectoryWatcher::Watch(std::wstring path) {
+void DirectoryWatcher::Watch(std::wstring path, bool recursive) {
     {
         std::lock_guard lock(mutex_);
-        if (path == requested_path_) {
+        if (path == requested_path_ && recursive == requested_recursive_) {
             return;
         }
         requested_path_ = std::move(path);
+        requested_recursive_ = recursive;
     }
     if (wake_event_ != nullptr) {
         SetEvent(wake_event_);
@@ -70,22 +71,26 @@ void DirectoryWatcher::Run() {
     overlapped.hEvent = io_event;
 
     std::wstring current_path;
+    bool current_recursive = false;
     HANDLE directory = INVALID_HANDLE_VALUE;
     bool armed = false;
 
     for (;;) {
         std::wstring requested;
+        bool recursive = false;
         bool stop = false;
         {
             std::lock_guard lock(mutex_);
             stop = stop_requested_;
             requested = requested_path_;
+            recursive = requested_recursive_;
         }
         if (stop) {
             break;
         }
 
-        if (requested != current_path || directory == INVALID_HANDLE_VALUE) {
+        if (requested != current_path || recursive != current_recursive ||
+            directory == INVALID_HANDLE_VALUE) {
             if (armed) {
                 CancelIoEx(directory, &overlapped);
                 DWORD ignored = 0;
@@ -98,6 +103,7 @@ void DirectoryWatcher::Run() {
                 directory = INVALID_HANDLE_VALUE;
             }
             current_path = requested;
+            current_recursive = recursive;
             if (current_path.empty()) {
                 WaitForSingleObject(wake_event_, INFINITE);
                 continue;
@@ -105,7 +111,8 @@ void DirectoryWatcher::Run() {
             directory = open_directory(current_path);
             if (directory != INVALID_HANDLE_VALUE) {
                 armed = ReadDirectoryChangesW(directory, buffer.data(),
-                                              static_cast<DWORD>(buffer.size()), FALSE,
+                                              static_cast<DWORD>(buffer.size()),
+                                              current_recursive ? TRUE : FALSE,
                                               kNotifyFilter, nullptr, &overlapped, nullptr) != FALSE;
             }
             if (!armed) {
@@ -152,7 +159,8 @@ void DirectoryWatcher::Run() {
         }
 
         armed = ReadDirectoryChangesW(directory, buffer.data(), static_cast<DWORD>(buffer.size()),
-                                      FALSE, kNotifyFilter, nullptr, &overlapped, nullptr) != FALSE;
+                                      current_recursive ? TRUE : FALSE, kNotifyFilter, nullptr,
+                                      &overlapped, nullptr) != FALSE;
         if (!armed) {
             // Retry after a pause; the directory may be temporarily locked.
             WaitForSingleObject(wake_event_, 500);

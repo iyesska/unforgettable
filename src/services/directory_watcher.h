@@ -20,8 +20,10 @@ public:
     DirectoryWatcher(const DirectoryWatcher&) = delete;
     DirectoryWatcher& operator=(const DirectoryWatcher&) = delete;
 
-    /// Switches the watched directory. Passing the active path again is a no-op.
-    void Watch(std::wstring path);
+    /// Switches the watched directory. Passing the active path and mode again
+    /// is a no-op. A recursive watch reports changes anywhere below the folder,
+    /// which keeps a recursive search's results current.
+    void Watch(std::wstring path, bool recursive = false);
     void Stop();
 
 private:
@@ -32,6 +34,7 @@ private:
     std::thread worker_;
     std::mutex mutex_;
     std::wstring requested_path_;
+    bool requested_recursive_ = false;
     bool stop_requested_ = false;
     HANDLE wake_event_ = nullptr;
 };

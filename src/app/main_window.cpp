@@ -2665,8 +2665,9 @@ void MainWindow::start_load(bool keep_listing) {
     TabState& tab = tabs_[active_tab_];
     tab.path = current_path_;
     if (watcher_) {
-        watcher_->Watch(platform::locate_archive(current_path_).valid() ? std::wstring{}
-                                                                        : current_path_);
+        const bool in_archive = platform::locate_archive(current_path_).valid();
+        watcher_->Watch(in_archive ? std::wstring{} : current_path_,
+                        !in_archive && tab.search_active);
     }
     if (!keep_listing) {
         file_list_.SetListing(nullptr);
@@ -3113,8 +3114,13 @@ void MainWindow::refresh_pane(Pane pane) {
         return;
     }
     if (!tabs_.empty() && tabs_[active_tab_].search_active) {
-        if (!tabs_[active_tab_].search_running) {
-            start_search(tabs_[active_tab_].search_query);
+        // A watcher notification can arrive between opening the search field
+        // and typing the first character. Refreshing with an empty query used
+        // to call start_search, which ended the search box instead of leaving
+        // it open for the pending query.
+        const TabState& tab = tabs_[active_tab_];
+        if (!tab.search_running && !tab.search_query.empty()) {
+            start_search(tab.search_query);
         }
         return;
     }
@@ -3289,7 +3295,9 @@ void MainWindow::activate_tab(std::size_t index, bool save_current) {
     TabState& tab = tabs_[active_tab_];
     current_path_ = tab.path;
     if (watcher_) {
-        watcher_->Watch(current_path_);
+        const bool in_archive = platform::locate_archive(current_path_).valid();
+        watcher_->Watch(in_archive ? std::wstring{} : current_path_,
+                        !in_archive && tab.search_active);
     }
     history_ = tab.history;
     loading_ = tab.loading;
@@ -4765,9 +4773,10 @@ void MainWindow::remap_renamed_paths(
             tabs_[active_tab_].path = current_path_;
         }
         if (watcher_) {
-            watcher_->Watch(platform::locate_archive(current_path_).valid()
-                                ? std::wstring{}
-                                : current_path_);
+            const bool in_archive = platform::locate_archive(current_path_).valid();
+            watcher_->Watch(in_archive ? std::wstring{} : current_path_,
+                            !in_archive && !tabs_.empty() &&
+                                tabs_[active_tab_].search_active);
         }
         start_load(false);
     }
@@ -5051,6 +5060,10 @@ void MainWindow::start_search(std::wstring query) {
         return;
     }
     tab.search_root = current_path_;
+    if (watcher_) {
+        const bool in_archive = platform::locate_archive(tab.search_root).valid();
+        watcher_->Watch(in_archive ? std::wstring{} : tab.search_root, !in_archive);
+    }
     tab.search_running = true;
     file_list_.SetEmptyMessage({}, {});
     file_list_.SetLoading(true);
