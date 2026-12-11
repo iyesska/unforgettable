@@ -6900,6 +6900,17 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
             }
             return;
         }
+        if (!modifiers.ctrl && !modifiers.alt &&
+            (key == VK_UP || key == VK_DOWN)) {
+            // Moving the selection keeps the preview in step with the list:
+            // the next or previous item replaces the card instead of closing
+            // it, so a folder can be browsed without pressing Space each time.
+            ui::FileListView& list = list_for(focused_pane());
+            if (list.has_selection() && list.OnKeyDown(key, modifiers)) {
+                invalidate_all();
+            }
+            return;
+        }
         close_quick_look();
     } else if (key == VK_SPACE && !modifiers.ctrl && !modifiers.alt &&
                focus_ == FocusArea::List) {

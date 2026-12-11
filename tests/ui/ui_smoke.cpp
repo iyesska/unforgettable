@@ -967,6 +967,44 @@ int main(int argc, char** argv) {
             check(preview_opened,
                   "Quick Look publishes the subtitle and the decoded text preview");
 
+            // The arrow keys move through the list and the preview follows
+            // the selection instead of dismissing the card.
+            if (preview_opened) {
+                const auto preview_title = [&]() -> std::wstring {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return {};
+                    }
+                    ComPtr<IUIAutomationElement> preview =
+                        find_by_id(automation.Get(), current.Get(), L"quicklook");
+                    return preview != nullptr
+                               ? read_string(preview.Get(), UIA_NamePropertyId)
+                               : std::wstring();
+                };
+                PostMessageW(app_window, WM_KEYDOWN, VK_DOWN, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_DOWN, 0);
+                const bool preview_followed = wait_for_app(
+                    [&] {
+                        const std::wstring title = preview_title();
+                        return !title.empty() && !same_text(title, L"alpha.txt");
+                    },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] Down previews the next item\n",
+                            preview_followed ? "PASS" : "FAIL");
+                check(preview_followed,
+                      "Down moves the selection and Quick Look follows it");
+                PostMessageW(app_window, WM_KEYDOWN, VK_UP, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_UP, 0);
+                const bool preview_returned = wait_for_app(
+                    [&] { return same_text(preview_title(), L"alpha.txt"); },
+                    kActionTimeoutMs, process);
+                std::printf("[ %s ] Up returns the preview to the previous item\n",
+                            preview_returned ? "PASS" : "FAIL");
+                check(preview_returned,
+                      "Up moves the selection back and Quick Look follows it");
+            }
+
             // A command that does not belong to the preview dismisses it before
             // acting, so Refresh never leaves a stale card over the new list.
             PostMessageW(app_window, WM_KEYDOWN, VK_F5, 0);
