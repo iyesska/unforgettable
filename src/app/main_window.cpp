@@ -7278,6 +7278,15 @@ void MainWindow::handle_sys_key_down(UINT key, ui::Modifiers modifiers) {
         key == VK_RETURN) {
         close_quick_look();
     }
+    // Back, forward, parent and Properties run against the folder on screen.
+    // An open address editor still shows the folder that was left behind, so it
+    // is cancelled first instead of leaving stale text focused over the new
+    // listing. Alt+D keeps the editor and selects the current path again.
+    if (key != 'D' && toolbar_.IsEditing() &&
+        (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_RETURN)) {
+        toolbar_.DismissActiveEditing();
+        toolbar_.SetCaretVisible(false);
+    }
     switch (key) {
     case VK_LEFT:
         go_back();

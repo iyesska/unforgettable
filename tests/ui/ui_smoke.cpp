@@ -1099,6 +1099,94 @@ int main(int argc, char** argv) {
                     kActionTimeoutMs, process);
             }
 
+            // Back is a navigation command even while the address editor is
+            // open. It must cancel the edit, otherwise the old folder's text
+            // stays focused over the listing that already moved back.
+            {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                ComPtr<IUIAutomationElement> folder_entry;
+                if (current != nullptr) {
+                    for (const ComPtr<IUIAutomationElement>& row :
+                         children(automation.Get(), list.Get())) {
+                        if (same_text(read_string(row.Get(), UIA_NamePropertyId),
+                                      L"Folder")) {
+                            folder_entry = row;
+                            break;
+                        }
+                    }
+                }
+                check(select(folder_entry.Get()), "Folder accepts a selection for the back check");
+                PostMessageW(app_window, WM_KEYDOWN, VK_RETURN, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_RETURN, 0);
+                const std::wstring folder_path = folder + L"\\Folder";
+                const bool folder_opened = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> window_now =
+                            find_window(automation.Get(), process.id());
+                        ComPtr<IUIAutomationElement> list_now =
+                            window_now != nullptr
+                                ? find_by_id(automation.Get(), window_now.Get(),
+                                             L"pane.primary.list")
+                                : nullptr;
+                        return list_now != nullptr &&
+                               same_text(read_string(list_now.Get(), UIA_NamePropertyId),
+                                         folder_path);
+                    },
+                    kActionTimeoutMs, process);
+                check(folder_opened, "Folder opens for the address editor check");
+                if (folder_opened) {
+                    keybd_event(VK_CONTROL, 0, 0, 0);
+                    PostMessageW(app_window, WM_KEYDOWN, 'L', 0);
+                    PostMessageW(app_window, WM_KEYUP, 'L', 0);
+                    keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0);
+                    const bool editor_opened = wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> window_now =
+                                find_window(automation.Get(), process.id());
+                            ComPtr<IUIAutomationElement> path =
+                                window_now != nullptr
+                                    ? find_by_id(automation.Get(), window_now.Get(),
+                                                 L"toolbar.path")
+                                    : nullptr;
+                            return path != nullptr && keyboard_focused(path.Get());
+                        },
+                        kActionTimeoutMs, process);
+                    check(editor_opened, "Ctrl+L focuses the address editor");
+                    if (editor_opened) {
+                        keybd_event(VK_MENU, 0, 0, 0);
+                        PostMessageW(app_window, WM_SYSKEYDOWN, VK_LEFT, 0);
+                        PostMessageW(app_window, WM_SYSKEYUP, VK_LEFT, 0);
+                        keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+                        const bool back_cancelled_editor = wait_for_app(
+                            [&] {
+                                ComPtr<IUIAutomationElement> window_now =
+                                    find_window(automation.Get(), process.id());
+                                if (window_now == nullptr) {
+                                    return false;
+                                }
+                                ComPtr<IUIAutomationElement> list_now =
+                                    find_by_id(automation.Get(), window_now.Get(),
+                                               L"pane.primary.list");
+                                ComPtr<IUIAutomationElement> path =
+                                    find_by_id(automation.Get(), window_now.Get(),
+                                               L"toolbar.path");
+                                return list_now != nullptr &&
+                                       same_text(read_string(list_now.Get(),
+                                                             UIA_NamePropertyId),
+                                                 folder) &&
+                                       path != nullptr && !keyboard_focused(path.Get());
+                            },
+                            kActionTimeoutMs, process);
+                        std::printf(
+                            "[ %s ] Alt+Left cancels the address editor before navigating\n",
+                            back_cancelled_editor ? "PASS" : "FAIL");
+                        check(back_cancelled_editor,
+                              "the address editor closes and the list goes back");
+                    }
+                }
+            }
+
             // A long text preview draws a scroll thumb that can be dragged with
             // the mouse, and UI Automation reports the resulting position.
             {
