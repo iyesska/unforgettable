@@ -7,11 +7,13 @@ namespace uf::core {
 
 /// Filters a drag source list for a drop into `destination`.
 ///
-/// Sources that already live in the destination are dropped as no-ops. The
-/// whole drop is rejected (empty result) when an item would be moved into
-/// itself or into one of its descendants.
+/// A move into the item's own folder is a no-op, so those sources are dropped.
+/// A copy is allowed: the shell gives it an Explorer-style "- Copy" name. The
+/// whole drop is still rejected (empty result) when an item would be copied or
+/// moved into itself or into one of its descendants.
 std::vector<std::wstring> filter_drop_sources(const std::vector<std::wstring>& sources,
-                                              const std::wstring& destination);
+                                              const std::wstring& destination,
+                                              bool allow_same_folder = false);
 
 /// Whether a drop between these locations should default to a move. Windows
 /// uses a move inside one volume and a copy across volumes.

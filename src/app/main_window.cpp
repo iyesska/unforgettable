@@ -1867,8 +1867,11 @@ void MainWindow::on_files_dropped(std::vector<std::wstring> sources,
     invalidate_all();
 
     const bool in_archive = platform::locate_archive(destination).valid();
+    // A copy dropped back into the item's own folder is valid; the shell
+    // generates an Explorer-style "- Copy" name. A same-folder move is a
+    // no-op and stays filtered out.
     const std::vector<std::wstring> accepted =
-        core::filter_drop_sources(sources, destination);
+        core::filter_drop_sources(sources, destination, !move);
     if (accepted.empty()) {
         return;
     }

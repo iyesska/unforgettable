@@ -358,6 +358,7 @@ public:
         allowed_ = *effect;
         cached_destination_.clear();
         cached_accepted_.clear();
+        cached_allow_same_folder_ = false;
         cached_default_move_ = false;
         Update(key_state, point, effect);
 
@@ -388,6 +389,7 @@ public:
         sources_.clear();
         cached_destination_.clear();
         cached_accepted_.clear();
+        cached_allow_same_folder_ = false;
         return S_OK;
     }
 
@@ -400,12 +402,13 @@ public:
             sources_ = paths_from_data_object(data_object);
             cached_destination_.clear();
             cached_accepted_.clear();
+            cached_allow_same_folder_ = false;
         }
 
         const std::wstring destination = callbacks_.resolve_target != nullptr
                                              ? callbacks_.resolve_target(POINT{ point.x, point.y })
                                              : std::wstring();
-        RefreshCache(destination);
+        RefreshCache(destination, ResolvesToCopy(key_state, destination));
 
         if (cached_accepted_.empty()) {
             *effect = DROPEFFECT_NONE;
@@ -458,17 +461,34 @@ private:
         return (allowed & DROPEFFECT_COPY) != 0 ? DROPEFFECT_COPY : DROPEFFECT_MOVE;
     }
 
-    void RefreshCache(const std::wstring& destination) {
-        if (destination == cached_destination_) {
+    /// Whether this drag would copy rather than move. A same-folder copy is
+    /// valid and gets an Explorer-style "- Copy" name, while a same-folder
+    /// move is a no-op. The decision only depends on the modifiers and the
+    /// drag source, so it can be made before filtering the destination.
+    bool ResolvesToCopy(DWORD key_state, const std::wstring& destination) const {
+        if (locate_archive(destination).valid()) {
+            return true;
+        }
+        const DWORD effect =
+            ResolveEffect(key_state, allowed_,
+                          core::drop_defaults_to_move(sources_, destination));
+        return (effect & DROPEFFECT_MOVE) == 0;
+    }
+
+    void RefreshCache(const std::wstring& destination, bool allow_same_folder) {
+        if (destination == cached_destination_ &&
+            allow_same_folder == cached_allow_same_folder_) {
             return;
         }
         cached_destination_ = destination;
+        cached_allow_same_folder_ = allow_same_folder;
         cached_accepted_.clear();
         cached_default_move_ = false;
         if (destination.empty()) {
             return;
         }
-        cached_accepted_ = core::filter_drop_sources(sources_, destination);
+        cached_accepted_ =
+            core::filter_drop_sources(sources_, destination, allow_same_folder);
         cached_default_move_ =
             !cached_accepted_.empty() &&
             core::drop_defaults_to_move(cached_accepted_, destination);
@@ -478,7 +498,7 @@ private:
         const std::wstring destination = callbacks_.resolve_target != nullptr
                                              ? callbacks_.resolve_target(POINT{ point.x, point.y })
                                              : std::wstring();
-        RefreshCache(destination);
+        RefreshCache(destination, ResolvesToCopy(key_state, destination));
 
         if (cached_accepted_.empty()) {
             *effect = DROPEFFECT_NONE;
@@ -509,6 +529,7 @@ private:
     std::wstring hover_;
     std::wstring cached_destination_;
     std::vector<std::wstring> cached_accepted_;
+    bool cached_allow_same_folder_ = false;
     bool cached_default_move_ = false;
 };
 

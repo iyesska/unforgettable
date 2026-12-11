@@ -16,6 +16,19 @@ UF_TEST(drop_keeps_items_from_other_folders) {
     UF_CHECK(accepted[0] == L"C:\\Temp\\note.txt");
 }
 
+UF_TEST(drop_keeps_same_folder_items_when_the_drop_copies) {
+    const auto accepted =
+        filter_drop_sources({ L"C:\\Users\\iyesska\\note.txt" }, L"C:\\Users\\iyesska", true);
+    UF_REQUIRE(accepted.size() == 1);
+    UF_CHECK(accepted[0] == L"C:\\Users\\iyesska\\note.txt");
+}
+
+UF_TEST(drop_rejects_a_folder_into_itself_even_when_the_drop_copies) {
+    UF_CHECK(filter_drop_sources({ L"C:\\Temp\\Folder" }, L"C:\\Temp\\Folder", true).empty());
+    UF_CHECK(
+        filter_drop_sources({ L"C:\\Temp\\Folder" }, L"C:\\Temp\\Folder\\Nested", true).empty());
+}
+
 UF_TEST(drop_rejects_folder_into_itself) {
     UF_CHECK(
         filter_drop_sources({ L"C:\\Temp\\Folder" }, L"C:\\Temp\\Folder\\Nested").empty());

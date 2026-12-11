@@ -7,7 +7,8 @@
 namespace uf::core {
 
 std::vector<std::wstring> filter_drop_sources(const std::vector<std::wstring>& sources,
-                                              const std::wstring& destination) {
+                                              const std::wstring& destination,
+                                              bool allow_same_folder) {
     std::vector<std::wstring> accepted;
     if (destination.empty()) {
         return accepted;
@@ -22,7 +23,7 @@ std::vector<std::wstring> filter_drop_sources(const std::vector<std::wstring>& s
         if (paths_equal(source, destination) || path_is_within(destination, source)) {
             return {};
         }
-        if (paths_equal(parent_path(source), destination)) {
+        if (!allow_same_folder && paths_equal(parent_path(source), destination)) {
             continue;
         }
 
