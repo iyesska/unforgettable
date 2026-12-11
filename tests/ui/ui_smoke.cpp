@@ -459,6 +459,17 @@ void press_alt_key(HWND window, UINT key) {
     keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
 }
 
+// A posted key is read with GetKeyState when the window dispatches it, so the
+// modifier must stay down until after the posted message has been handled.
+void press_ctrl_key(HWND window, UINT key) {
+    keybd_event(VK_CONTROL, 0, 0, 0);
+    Sleep(60);
+    PostMessageW(window, WM_KEYDOWN, key, 0);
+    PostMessageW(window, WM_KEYUP, key, 0);
+    Sleep(80);
+    keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0);
+}
+
 bool any_child_focused(IUIAutomation* automation, IUIAutomationElement* element) {
     if (element == nullptr) {
         return false;
@@ -1145,10 +1156,7 @@ int main(int argc, char** argv) {
                     kActionTimeoutMs, process);
                 check(folder_opened, "Folder opens for the address editor check");
                 if (folder_opened) {
-                    keybd_event(VK_CONTROL, 0, 0, 0);
-                    PostMessageW(app_window, WM_KEYDOWN, 'L', 0);
-                    PostMessageW(app_window, WM_KEYUP, 'L', 0);
-                    keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0);
+                    press_ctrl_key(app_window, 'L');
                     const bool editor_opened = wait_for_app(
                         [&] {
                             ComPtr<IUIAutomationElement> window_now =
