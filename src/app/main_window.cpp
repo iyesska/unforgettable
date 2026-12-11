@@ -7287,6 +7287,24 @@ void MainWindow::handle_sys_key_down(UINT key, ui::Modifiers modifiers) {
         toolbar_.DismissActiveEditing();
         toolbar_.SetCaretVisible(false);
     }
+    // The inline rename editor is a text field like the address editor, but a
+    // navigation command must not silently throw away the typed name when it
+    // changes the folder. Commit it first, exactly like clicking outside the
+    // list, and keep the rename's pending selection from landing in the folder
+    // the command navigates to.
+    if (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == 'D' ||
+        key == VK_RETURN) {
+        if (ui::FileListView& list = list_for(focused_pane()); list.IsRenaming()) {
+            list.CommitRename();
+            if (key == VK_LEFT || key == VK_RIGHT || key == VK_UP) {
+                if (focused_pane() == Pane::Secondary) {
+                    secondary_pending_select_name_.clear();
+                } else {
+                    pending_select_name_.clear();
+                }
+            }
+        }
+    }
     switch (key) {
     case VK_LEFT:
         go_back();

@@ -447,6 +447,18 @@ bool keyboard_focused(IUIAutomationElement* element) {
     return read_bool(element, UIA_HasKeyboardFocusPropertyId);
 }
 
+// Synthetic Alt chords must keep the modifier down while the posted system-key
+// message is dispatched through TranslateMessage. Releasing it too early makes
+// the window see a plain key, and a letter chord can also become a WM_CHAR.
+void press_alt_key(HWND window, UINT key) {
+    keybd_event(VK_MENU, 0, 0, 0);
+    Sleep(60);
+    PostMessageW(window, WM_SYSKEYDOWN, key, 0);
+    PostMessageW(window, WM_SYSKEYUP, key, 0);
+    Sleep(80);
+    keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+}
+
 bool any_child_focused(IUIAutomation* automation, IUIAutomationElement* element) {
     if (element == nullptr) {
         return false;
@@ -1060,10 +1072,7 @@ int main(int argc, char** argv) {
                 kActionTimeoutMs, process);
             check(preview_reopened, "Quick Look reopens for the Alt shortcut check");
             if (preview_reopened) {
-                keybd_event(VK_MENU, 0, 0, 0);
-                PostMessageW(app_window, WM_SYSKEYDOWN, 'D', 0);
-                PostMessageW(app_window, WM_SYSKEYUP, 'D', 0);
-                keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+                press_alt_key(app_window, 'D');
                 const bool alt_edit_closed_preview = wait_for_app(
                     [&] {
                         ComPtr<IUIAutomationElement> current =
@@ -1154,10 +1163,7 @@ int main(int argc, char** argv) {
                         kActionTimeoutMs, process);
                     check(editor_opened, "Ctrl+L focuses the address editor");
                     if (editor_opened) {
-                        keybd_event(VK_MENU, 0, 0, 0);
-                        PostMessageW(app_window, WM_SYSKEYDOWN, VK_LEFT, 0);
-                        PostMessageW(app_window, WM_SYSKEYUP, VK_LEFT, 0);
-                        keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+                        press_alt_key(app_window, VK_LEFT);
                         const bool back_cancelled_editor = wait_for_app(
                             [&] {
                                 ComPtr<IUIAutomationElement> window_now =
@@ -1184,6 +1190,120 @@ int main(int argc, char** argv) {
                         check(back_cancelled_editor,
                               "the address editor closes and the list goes back");
                     }
+                }
+            }
+
+            // A system-key command commits a pending rename instead of silently
+            // discarding the name when the command changes the folder.
+            {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                ComPtr<IUIAutomationElement> list_now =
+                    current != nullptr
+                        ? find_by_id(automation.Get(), current.Get(), L"pane.primary.list")
+                        : nullptr;
+                ComPtr<IUIAutomationElement> alpha_row;
+                if (list_now != nullptr) {
+                    for (const ComPtr<IUIAutomationElement>& row :
+                         children(automation.Get(), list_now.Get())) {
+                        if (same_text(read_string(row.Get(), UIA_NamePropertyId),
+                                      L"alpha.txt")) {
+                            alpha_row = row;
+                            break;
+                        }
+                    }
+                }
+                check(select(alpha_row.Get()), "alpha.txt accepts a selection for the Alt rename check");
+                PostMessageW(app_window, WM_KEYDOWN, VK_F2, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_F2, 0);
+                ComPtr<IUIAutomationElement> rename_editor;
+                const bool editor_ready = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> window_now =
+                            find_window(automation.Get(), process.id());
+                        rename_editor =
+                            window_now != nullptr
+                                ? find_by_id(automation.Get(), window_now.Get(),
+                                             L"rename.editor")
+                                : nullptr;
+                        return rename_editor != nullptr;
+                    },
+                    kActionTimeoutMs, process);
+                check(editor_ready, "F2 opens the rename editor for the Alt check");
+                if (editor_ready) {
+                    check(set_value(rename_editor.Get(), L"alt-committed.txt"),
+                          "the rename editor accepts the Alt check name");
+                    press_alt_key(app_window, VK_RIGHT);
+                    const bool committed = wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> window_now =
+                                find_window(automation.Get(), process.id());
+                            if (window_now == nullptr) {
+                                return false;
+                            }
+                            ComPtr<IUIAutomationElement> list_again =
+                                find_by_id(automation.Get(), window_now.Get(),
+                                           L"pane.primary.list");
+                            ComPtr<IUIAutomationElement> editor =
+                                find_by_id(automation.Get(), window_now.Get(),
+                                           L"rename.editor");
+                            return editor == nullptr && list_again != nullptr &&
+                                   same_text(read_string(list_again.Get(),
+                                                         UIA_NamePropertyId),
+                                             folder + L"\\Folder") &&
+                                   std::filesystem::exists(
+                                       std::filesystem::path(folder) /
+                                       L"alt-committed.txt");
+                        },
+                        kActionTimeoutMs, process);
+                    std::printf("[ %s ] an Alt navigation commits a pending rename\n",
+                                committed ? "PASS" : "FAIL");
+                    check(committed,
+                          "Alt+Right renames the file before it navigates");
+                    press_alt_key(app_window, VK_LEFT);
+                    wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> window_now =
+                                find_window(automation.Get(), process.id());
+                            ComPtr<IUIAutomationElement> list_again =
+                                window_now != nullptr
+                                    ? find_by_id(automation.Get(), window_now.Get(),
+                                                 L"pane.primary.list")
+                                    : nullptr;
+                            return list_again != nullptr &&
+                                   same_text(read_string(list_again.Get(),
+                                                         UIA_NamePropertyId),
+                                             folder);
+                        },
+                        kActionTimeoutMs, process);
+                    std::error_code restore_error;
+                    std::filesystem::rename(std::filesystem::path(folder) /
+                                                L"alt-committed.txt",
+                                            std::filesystem::path(folder) / L"alpha.txt",
+                                            restore_error);
+                    wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> window_now =
+                                find_window(automation.Get(), process.id());
+                            ComPtr<IUIAutomationElement> list_again =
+                                window_now != nullptr
+                                    ? find_by_id(automation.Get(), window_now.Get(),
+                                                 L"pane.primary.list")
+                                    : nullptr;
+                            if (list_again == nullptr) {
+                                return false;
+                            }
+                            for (const ComPtr<IUIAutomationElement>& row :
+                                 children(automation.Get(), list_again.Get())) {
+                                if (same_text(read_string(row.Get(),
+                                                          UIA_NamePropertyId),
+                                              L"alpha.txt")) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        },
+                        kActionTimeoutMs, process);
                 }
             }
 
