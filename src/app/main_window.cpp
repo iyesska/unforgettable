@@ -3206,9 +3206,9 @@ void MainWindow::open_new_window(const std::wstring& folder) {
         executable.resize(executable.size() * 2);
     }
 
-    std::wstring command_line = L"\"" + executable + L"\" --child";
+    std::wstring command_line = core::quote_path_argument(executable) + L" --child";
     if (!folder.empty()) {
-        command_line += L" \"" + folder + L"\"";
+        command_line += L" " + core::quote_path_argument(folder);
     }
 
     STARTUPINFOW startup{};

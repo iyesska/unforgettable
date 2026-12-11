@@ -40,6 +40,10 @@ std::wstring parent_path(const std::wstring& canonical_path);
 
 std::wstring join_path(const std::wstring& base, std::wstring_view child);
 
+/// Quote a path as a single Windows command-line argument. Trailing
+/// separators are doubled so a drive or share root cannot escape the quote.
+std::wstring quote_path_argument(std::wstring_view path);
+
 std::wstring file_name(const std::wstring& path);
 
 bool is_root_path(const std::wstring& path);

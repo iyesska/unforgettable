@@ -214,6 +214,23 @@ std::wstring join_path(const std::wstring& base, std::wstring_view child) {
     return result;
 }
 
+std::wstring quote_path_argument(std::wstring_view path) {
+    std::wstring quoted;
+    quoted.reserve(path.size() + 4);
+    quoted.push_back(L'"');
+    quoted.append(path);
+    // Windows command-line parsing treats a backslash before the closing quote
+    // as escaping it. Drive and share roots end with a separator, so each
+    // trailing backslash is doubled to keep the argument intact.
+    std::size_t trailing = 0;
+    while (trailing < path.size() && path[path.size() - 1 - trailing] == L'\\') {
+        ++trailing;
+    }
+    quoted.append(trailing, L'\\');
+    quoted.push_back(L'"');
+    return quoted;
+}
+
 std::wstring file_name(const std::wstring& path) {
     if (path.empty() || is_root_path(path)) {
         return path;

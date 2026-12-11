@@ -3,6 +3,7 @@
 #include "core/filesystem/path_utils.h"
 
 #include <windows.h>
+#include <shellapi.h>
 
 using namespace uf::core;
 
@@ -63,6 +64,25 @@ UF_TEST(join_path_avoids_duplicate_separator) {
     UF_CHECK(join_path(L"C:\\Users", L"Public") == L"C:\\Users\\Public");
     UF_CHECK(join_path(L"C:\\Users\\", L"Public") == L"C:\\Users\\Public");
     UF_CHECK(join_path(L"C:\\", L"Users") == L"C:\\Users");
+}
+
+UF_TEST(quote_path_argument_keeps_a_root_separator) {
+    int count = 0;
+    LPWSTR* arguments =
+        CommandLineToArgvW((L"app.exe " + quote_path_argument(L"C:\\")).c_str(), &count);
+    UF_CHECK(arguments != nullptr && count == 2);
+    if (arguments != nullptr && count == 2) {
+        UF_CHECK(std::wstring(arguments[1]) == L"C:\\");
+    }
+    LocalFree(arguments);
+
+    arguments = CommandLineToArgvW(
+        (L"app.exe " + quote_path_argument(L"C:\\Windows\\")).c_str(), &count);
+    UF_CHECK(arguments != nullptr && count == 2);
+    if (arguments != nullptr && count == 2) {
+        UF_CHECK(std::wstring(arguments[1]) == L"C:\\Windows\\");
+    }
+    LocalFree(arguments);
 }
 
 UF_TEST(paths_equal_is_case_insensitive_and_ignores_trailing_slash) {
