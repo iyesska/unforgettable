@@ -183,6 +183,7 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     { L"Reset column widths", L"Restablecer anchos de columna" },
     { L"Open settings folder", L"Abrir carpeta de ajustes" },
     { L"Open releases page", L"Abrir la p\u00E1gina de versiones" },
+    { L"LAYOUT", L"DISE\u00D1O" },
     { L"LANGUAGE", L"IDIOMA" },
     { L"System language", L"Idioma del sistema" },
     { L"English", L"Inglés" },

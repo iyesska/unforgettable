@@ -36,6 +36,7 @@ UF_TEST(localization_spanish_strings) {
     set_language(Language::Spanish);
     UF_CHECK(tr(L"Open folder") == L"Abrir carpeta");
     UF_CHECK(tr(L"Quick Look") == L"Vista rápida");
+    UF_CHECK(tr(L"LAYOUT") == L"DISEÑO");
     UF_CHECK(tr(L"Nothing to undo.") == L"No hay nada que deshacer.");
     UF_CHECK(tr(L"Reading folder.") == L"Leyendo la carpeta.");
     UF_CHECK(tr(L"Password-protected entries aren't supported.") ==
