@@ -1801,8 +1801,9 @@ std::wstring MainWindow::drop_target_at(POINT screen) {
     if (ui::contains(tab_strip_.bounds(), point.x, point.y)) {
         const int index = tab_strip_.TabIndexAt(point.x, point.y);
         if (index >= 0 && static_cast<std::size_t>(index) < tabs_.size()) {
+            const std::size_t tab_index = static_cast<std::size_t>(index);
             drop_tab_index_ = index;
-            target = tabs_[static_cast<std::size_t>(index)].path;
+            target = tab_index == active_tab_ ? current_path_ : tabs_[tab_index].path;
         }
     } else if (ui::contains(sidebar_.bounds(), point.x, point.y)) {
         target = sidebar_.PathAt(point.x, point.y);
