@@ -7270,6 +7270,14 @@ void MainWindow::handle_sys_key_down(UINT key, ui::Modifiers modifiers) {
     if (!modifiers.alt) {
         return;
     }
+    // Quick Look owns the keyboard while it is open. Alt combinations are
+    // commands like Back, Edit path and Properties, so the preview has to leave
+    // before they run; otherwise an editor or property sheet appears under a
+    // stale card.
+    if (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == 'D' ||
+        key == VK_RETURN) {
+        close_quick_look();
+    }
     switch (key) {
     case VK_LEFT:
         go_back();

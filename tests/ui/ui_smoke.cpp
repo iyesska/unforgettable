@@ -1045,6 +1045,60 @@ int main(int argc, char** argv) {
                         preview_closed ? "PASS" : "FAIL");
             check(preview_closed, "the preview overlay leaves the tree after Escape");
 
+            // Alt combinations go through the system-key path. Alt+D must
+            // dismiss the card before the address editor takes focus instead of
+            // leaving the preview under an active editor.
+            PostMessageW(app_window, WM_KEYDOWN, VK_SPACE, 0);
+            PostMessageW(app_window, WM_KEYUP, VK_SPACE, 0);
+            const bool preview_reopened = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    return current != nullptr &&
+                           find_by_id(automation.Get(), current.Get(), L"quicklook") != nullptr;
+                },
+                kActionTimeoutMs, process);
+            check(preview_reopened, "Quick Look reopens for the Alt shortcut check");
+            if (preview_reopened) {
+                keybd_event(VK_MENU, 0, 0, 0);
+                PostMessageW(app_window, WM_SYSKEYDOWN, 'D', 0);
+                PostMessageW(app_window, WM_SYSKEYUP, 'D', 0);
+                keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+                const bool alt_edit_closed_preview = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr ||
+                            find_by_id(automation.Get(), current.Get(), L"quicklook") !=
+                                nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> path =
+                            find_by_id(automation.Get(), current.Get(), L"toolbar.path");
+                        return path != nullptr && keyboard_focused(path.Get());
+                    },
+                    kActionTimeoutMs, process);
+                std::printf(
+                    "[ %s ] an Alt command dismisses Quick Look before it acts\n",
+                    alt_edit_closed_preview ? "PASS" : "FAIL");
+                check(alt_edit_closed_preview,
+                      "Alt+D closes the preview and focuses the address editor");
+                PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
+                wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> path =
+                            find_by_id(automation.Get(), current.Get(), L"toolbar.path");
+                        return path != nullptr && !keyboard_focused(path.Get());
+                    },
+                    kActionTimeoutMs, process);
+            }
+
             // A long text preview draws a scroll thumb that can be dragged with
             // the mouse, and UI Automation reports the resulting position.
             {
