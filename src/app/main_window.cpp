@@ -3468,7 +3468,11 @@ void MainWindow::copy_or_move_selection_to(Pane pane, bool move) {
     }
 
     const std::wstring source_folder = path_for(pane);
-    std::vector<std::wstring> sources;
+    struct Candidate {
+        std::wstring path;
+        bool directory = false;
+    };
+    std::vector<Candidate> sources;
     sources.reserve(entries.size());
     for (const core::FileEntry* entry : entries) {
         if (entry == nullptr) {
@@ -3478,11 +3482,12 @@ void MainWindow::copy_or_move_selection_to(Pane pane, bool move) {
         if (path.empty()) {
             continue;
         }
-        const bool duplicate = std::ranges::any_of(sources, [&](const std::wstring& existing) {
-            return core::paths_equal(existing, path);
-        });
+        const bool duplicate =
+            std::ranges::any_of(sources, [&](const Candidate& existing) {
+                return core::paths_equal(existing.path, path);
+            });
         if (!duplicate) {
-            sources.push_back(path);
+            sources.push_back({ path, entry->is_directory });
         }
     }
     if (sources.empty()) {
@@ -3498,18 +3503,9 @@ void MainWindow::copy_or_move_selection_to(Pane pane, bool move) {
 
     std::vector<std::wstring> accepted;
     accepted.reserve(sources.size());
-    for (const std::wstring& source : sources) {
-        const DWORD attributes = GetFileAttributesW(core::to_extended_path(source).c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES) {
-            platform::show_operation_error(
-                window_, core::tr(L"Some items could not be found."),
-                core::tr(L"\"{}\" is no longer available. Nothing was changed.",
-                         { core::file_name(source) }));
-            return;
-        }
-        const bool directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        if (core::paths_equal(source, destination) ||
-            (directory && is_path_within(destination, source))) {
+    for (const Candidate& source : sources) {
+        if (core::paths_equal(source.path, destination) ||
+            (source.directory && is_path_within(destination, source.path))) {
             platform::show_operation_error(
                 window_,
                 move ? core::tr(L"A folder can't be moved into itself.")
@@ -3517,10 +3513,10 @@ void MainWindow::copy_or_move_selection_to(Pane pane, bool move) {
                 core::tr(L"Choose a different destination and try again."));
             return;
         }
-        if (move && core::paths_equal(core::parent_path(source), destination)) {
+        if (move && core::paths_equal(core::parent_path(source.path), destination)) {
             continue;
         }
-        accepted.push_back(source);
+        accepted.push_back(source.path);
     }
     if (accepted.empty()) {
         show_status_message(core::tr(L"The items are already in this folder."));
