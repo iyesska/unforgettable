@@ -237,6 +237,8 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     { L"Move tab left", L"Mover pesta\u00F1a a la izquierda" },
     { L"Move tab right", L"Mover pesta\u00F1a a la derecha" },
     { L"Duplicate tab", L"Duplicar pesta\u00F1a" },
+    { L"Undo rename", L"Deshacer cambio de nombre" },
+    { L"Redo rename", L"Rehacer cambio de nombre" },
     { L"New folder", L"Nueva carpeta" },
     { L"New folder ({})", L"Nueva carpeta ({})" },
     { L"New text file", L"Nuevo archivo de texto" },

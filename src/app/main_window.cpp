@@ -127,6 +127,8 @@ constexpr int kCommandBackgroundExtractAllTo = 2116;
 constexpr int kCommandBackgroundExtractAll = 2112;
 constexpr int kCommandBackgroundTerminal = 2117;
 constexpr int kCommandBackgroundProperties = 2118;
+constexpr int kCommandBackgroundUndo = 2119;
+constexpr int kCommandBackgroundRedo = 2120;
 
 constexpr int kCommandHiddenCrumbBase = 2500;
 constexpr int kCommandEditAddress = 2600;
@@ -4591,8 +4593,12 @@ bool MainWindow::apply_rename_record(const core::RenameRecord& record, bool undo
             return false;
         }
         const std::wstring target = core::join_path(record.folder, target_name);
-        if (GetFileAttributesW(core::to_extended_path(target).c_str()) !=
-            INVALID_FILE_ATTRIBUTES) {
+        // Windows resolves names case-insensitively, so a rename that only
+        // changes case finds its own file at the target path. That is a valid
+        // rename, not a collision; anything else that exists is rejected.
+        if (!core::paths_equal(source, target) &&
+            GetFileAttributesW(core::to_extended_path(target).c_str()) !=
+                INVALID_FILE_ATTRIBUTES) {
             error = core::tr(L"\"{}\" already exists.", { target_name });
             return false;
         }
@@ -5574,6 +5580,13 @@ void MainWindow::show_background_menu(Pane pane, D2D1_POINT_2F anchor) {
 
     const bool can_paste = IsClipboardFormatAvailable(CF_HDROP) != FALSE;
     const bool searching = search_active_for(pane);
+    if (rename_history_.CanUndo() || rename_history_.CanRedo()) {
+        items.push_back({ kCommandBackgroundUndo, core::tr(L"Undo rename"), L"Ctrl+Z",
+                          Icon::None, false, rename_history_.CanUndo(), false, false, false });
+        items.push_back({ kCommandBackgroundRedo, core::tr(L"Redo rename"), L"Ctrl+Y",
+                          Icon::None, false, rename_history_.CanRedo(), false, false, false });
+        items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    }
     if (!searching) {
         items.push_back({ kCommandBackgroundNewFolder, core::tr(L"New folder"), L"Ctrl+Shift+N", Icon::Folder,
                           false, true, false, false, false });
@@ -6089,6 +6102,12 @@ void MainWindow::handle_command(int command) {
         break;
     case kCommandBackgroundRefresh:
         refresh_pane(context_pane_);
+        break;
+    case kCommandBackgroundUndo:
+        undo_rename();
+        break;
+    case kCommandBackgroundRedo:
+        redo_rename();
         break;
     case kCommandBackgroundTerminal:
         open_terminal(context_base_path_);

@@ -4304,6 +4304,147 @@ int main(int argc, char** argv) {
             }
         }
 
+        // A rename that only changes letter case is a valid rename, so undo
+        // must restore the previous spelling instead of claiming that the old
+        // name already exists. The folder menu exposes the same history.
+        {
+            const auto find_row_exact =
+                [&](const std::wstring& name) -> ComPtr<IUIAutomationElement> {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                if (current == nullptr) {
+                    return {};
+                }
+                ComPtr<IUIAutomationElement> list =
+                    find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                if (list == nullptr) {
+                    return {};
+                }
+                for (const ComPtr<IUIAutomationElement>& row :
+                     children(automation.Get(), list.Get())) {
+                    if (read_string(row.Get(), UIA_NamePropertyId) == name) {
+                        return row;
+                    }
+                }
+                return {};
+            };
+
+            ComPtr<IUIAutomationElement> beta_row;
+            const bool beta_ready = wait_for_app(
+                [&] {
+                    beta_row = find_row_exact(L"beta.txt");
+                    return beta_row != nullptr;
+                },
+                kActionTimeoutMs, process);
+            check(beta_ready, "the fixture root exposes beta.txt for the case test");
+
+            bool case_renamed = false;
+            if (beta_ready) {
+                check(select(beta_row.Get()),
+                      "beta.txt accepts a selection for the case test");
+                PostMessageW(app_window, WM_KEYDOWN, VK_F2, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_F2, 0);
+                ComPtr<IUIAutomationElement> case_editor;
+                const bool case_editor_ready = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        case_editor =
+                            find_by_id(automation.Get(), current.Get(), L"rename.editor");
+                        return case_editor != nullptr;
+                    },
+                    kActionTimeoutMs, process);
+                check(case_editor_ready,
+                      "F2 opens the rename editor for the case test");
+                if (case_editor_ready) {
+                    check(set_value(case_editor.Get(), L"BETA.TXT"),
+                          "the rename editor accepts a case-only name");
+                    PostMessageW(app_window, WM_KEYDOWN, VK_RETURN, 0);
+                    PostMessageW(app_window, WM_KEYUP, VK_RETURN, 0);
+                    case_renamed = wait_for_app(
+                        [&] { return find_row_exact(L"BETA.TXT") != nullptr; },
+                        kActionTimeoutMs, process);
+                }
+            }
+            std::printf("[ %s ] a case-only rename shows the new spelling\n",
+                        case_renamed ? "PASS" : "FAIL");
+            check(case_renamed, "renaming only the case updates the row");
+
+            bool menu_opened = false;
+            ComPtr<IUIAutomationElement> undo_item;
+            ComPtr<IUIAutomationElement> redo_item;
+            if (case_renamed) {
+                ComPtr<IUIAutomationElement> current =
+                    find_window(automation.Get(), process.id());
+                ComPtr<IUIAutomationElement> list =
+                    current != nullptr
+                        ? find_by_id(automation.Get(), current.Get(), L"pane.primary.list")
+                        : nullptr;
+                if (list != nullptr) {
+                    const RECT bounds = read_rect(list.Get());
+                    POINT point{ (bounds.left + bounds.right) / 2, bounds.bottom - 24 };
+                    ScreenToClient(app_window, &point);
+                    const LPARAM position = MAKELPARAM(point.x, point.y);
+                    PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, position);
+                    PostMessageW(app_window, WM_RBUTTONUP, 0, position);
+                    menu_opened = wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> now =
+                                find_window(automation.Get(), process.id());
+                            if (now == nullptr) {
+                                return false;
+                            }
+                            ComPtr<IUIAutomationElement> menu =
+                                find_by_id(automation.Get(), now.Get(), L"menu");
+                            if (menu == nullptr) {
+                                return false;
+                            }
+                            for (const ComPtr<IUIAutomationElement>& item :
+                                 children(automation.Get(), menu.Get())) {
+                                const std::wstring name =
+                                    read_string(item.Get(), UIA_NamePropertyId);
+                                if (name == L"Undo rename" ||
+                                    name == L"Deshacer cambio de nombre") {
+                                    undo_item = item;
+                                } else if (name == L"Redo rename" ||
+                                           name == L"Rehacer cambio de nombre") {
+                                    redo_item = item;
+                                }
+                            }
+                            return undo_item != nullptr && redo_item != nullptr;
+                        },
+                        kActionTimeoutMs, process);
+                }
+            }
+            std::printf("[ %s ] the folder menu offers Undo and Redo rename\n",
+                        menu_opened ? "PASS" : "FAIL");
+            check(menu_opened,
+                  "the folder menu exposes the rename history after a rename");
+            const bool undo_enabled =
+                undo_item != nullptr &&
+                read_bool(undo_item.Get(), UIA_IsEnabledPropertyId);
+            const bool redo_disabled =
+                redo_item != nullptr &&
+                !read_bool(redo_item.Get(), UIA_IsEnabledPropertyId);
+            check(undo_enabled, "Undo rename is enabled for the latest rename");
+            check(redo_disabled, "Redo rename is disabled before anything is undone");
+
+            const bool undo_invoked = undo_enabled && invoke(undo_item.Get());
+            check(undo_invoked, "Undo rename accepts an invoke request");
+            const bool undone = undo_invoked && wait_for_app(
+                [&] {
+                    return find_row_exact(L"beta.txt") != nullptr &&
+                           find_row_exact(L"BETA.TXT") == nullptr;
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] Undo rename restores a case-only rename\n",
+                        undone ? "PASS" : "FAIL");
+            check(undone, "the previous spelling returns after Undo rename");
+        }
+
         // Relative address input resolves against the current folder instead of
         // the process working directory.
         ComPtr<IUIAutomationElement> relative_path =
