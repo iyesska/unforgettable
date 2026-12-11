@@ -106,6 +106,8 @@ constexpr int kCommandContextCompress = 2022;
 constexpr int kCommandContextOpenWindow = 2023;
 constexpr int kCommandContextTerminal = 2024;
 constexpr int kCommandContextPasteInto = 2025;
+constexpr int kCommandContextCopyTo = 2026;
+constexpr int kCommandContextMoveTo = 2027;
 
 constexpr int kCommandBackgroundRefresh = 2101;
 constexpr int kCommandBackgroundReveal = 2102;
@@ -3454,6 +3456,100 @@ void MainWindow::copy_selection(Pane pane, bool move) {
              : core::count_message(paths.size(), L"1 item copied.", L"{} items copied."));
 }
 
+void MainWindow::copy_or_move_selection_to(Pane pane, bool move) {
+    if (pane_in_archive(pane)) {
+        show_status_message(core::tr(
+            L"Copy and cut aren't available inside archives. Use Extract here instead."));
+        return;
+    }
+    const std::vector<const core::FileEntry*> entries = list_for(pane).selected_entries();
+    if (entries.empty()) {
+        return;
+    }
+
+    const std::wstring source_folder = path_for(pane);
+    std::vector<std::wstring> sources;
+    sources.reserve(entries.size());
+    for (const core::FileEntry* entry : entries) {
+        if (entry == nullptr) {
+            continue;
+        }
+        const std::wstring path = entry_full_path(source_folder, *entry);
+        if (path.empty()) {
+            continue;
+        }
+        const bool duplicate = std::ranges::any_of(sources, [&](const std::wstring& existing) {
+            return core::paths_equal(existing, path);
+        });
+        if (!duplicate) {
+            sources.push_back(path);
+        }
+    }
+    if (sources.empty()) {
+        return;
+    }
+
+    std::wstring destination;
+    if (!platform::pick_folder(window_, core::tr(L"Select a destination folder"),
+                               source_folder, destination) ||
+        destination.empty()) {
+        return;
+    }
+
+    std::vector<std::wstring> accepted;
+    accepted.reserve(sources.size());
+    for (const std::wstring& source : sources) {
+        const DWORD attributes = GetFileAttributesW(core::to_extended_path(source).c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) {
+            platform::show_operation_error(
+                window_, core::tr(L"Some items could not be found."),
+                core::tr(L"\"{}\" is no longer available. Nothing was changed.",
+                         { core::file_name(source) }));
+            return;
+        }
+        const bool directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if (core::paths_equal(source, destination) ||
+            (directory && is_path_within(destination, source))) {
+            platform::show_operation_error(
+                window_,
+                move ? core::tr(L"A folder can't be moved into itself.")
+                     : core::tr(L"A folder can't be copied into itself."),
+                core::tr(L"Choose a different destination and try again."));
+            return;
+        }
+        if (move && core::paths_equal(core::parent_path(source), destination)) {
+            continue;
+        }
+        accepted.push_back(source);
+    }
+    if (accepted.empty()) {
+        show_status_message(core::tr(L"The items are already in this folder."));
+        return;
+    }
+
+    const UINT_PTR operation_id = next_operation_id_++;
+    std::wstring error;
+    const bool started =
+        move ? platform::move_items(window_, accepted, destination, operation_id, error)
+             : platform::copy_items(window_, accepted, destination, operation_id, error);
+    if (!started) {
+        platform::show_operation_error(
+            window_,
+            move ? core::tr(L"The items could not be moved.")
+                 : core::tr(L"The items could not be copied."),
+            error);
+        return;
+    }
+
+    rename_history_.Clear();
+    active_operations_[operation_id] =
+        move ? core::count_message(accepted.size(), L"1 item moved.", L"{} items moved.")
+             : core::count_message(accepted.size(), L"1 item copied.", L"{} items copied.");
+    show_status_message(
+        move ? core::count_message(accepted.size(), L"Moving 1 item…", L"Moving {} items…")
+             : core::count_message(accepted.size(), L"Copying 1 item…", L"Copying {} items…"));
+}
+
 void MainWindow::paste_clipboard(Pane pane) {
     if (search_active_for(pane)) {
         show_status_message(core::tr(L"Exit search to paste items."));
@@ -5339,6 +5435,10 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                               false, false, false });
             items.push_back({ kCommandContextCopy, core::tr(L"Copy"), L"Ctrl+C", Icon::Copy, false, true,
                               false, false, false });
+            items.push_back({ kCommandContextCopyTo, core::tr(L"Copy to…"), L"", Icon::Folder,
+                              false, true, false, false, false });
+            items.push_back({ kCommandContextMoveTo, core::tr(L"Move to…"), L"", Icon::Folder,
+                              false, true, false, false, false });
             items.push_back({ kCommandContextRename, core::tr(L"Rename"), L"F2", Icon::Pencil, false,
                               !searching || single, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
@@ -5382,6 +5482,10 @@ void MainWindow::show_context_menu(D2D1_POINT_2F anchor) {
                               false, false, false });
             items.push_back({ kCommandContextCopy, core::tr(L"Copy"), L"Ctrl+C", Icon::Copy, false, true,
                               false, false, false });
+            items.push_back({ kCommandContextCopyTo, core::tr(L"Copy to…"), L"", Icon::Folder,
+                              false, true, false, false, false });
+            items.push_back({ kCommandContextMoveTo, core::tr(L"Move to…"), L"", Icon::Folder,
+                              false, true, false, false, false });
             items.push_back({ kCommandContextRename, core::tr(L"Batch rename\u2026"), L"F2", Icon::Pencil,
                               false, !searching, false, false, false });
             items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
@@ -5917,6 +6021,12 @@ void MainWindow::handle_command(int command) {
         break;
     case kCommandContextCopy:
         copy_selection(context_pane_, false);
+        break;
+    case kCommandContextCopyTo:
+        copy_or_move_selection_to(context_pane_, false);
+        break;
+    case kCommandContextMoveTo:
+        copy_or_move_selection_to(context_pane_, true);
         break;
     case kCommandContextRename:
         set_focused_pane(context_pane_);

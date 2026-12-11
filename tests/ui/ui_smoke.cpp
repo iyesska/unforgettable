@@ -1559,6 +1559,13 @@ int main(int argc, char** argv) {
                             folder_actions ? "PASS" : "FAIL");
                 check(folder_actions,
                       "a folder row exposes open in window and Terminal");
+                const bool transfer_actions =
+                    row_has(L"Copy to\u2026", L"Copiar en\u2026") &&
+                    row_has(L"Move to\u2026", L"Mover a\u2026");
+                std::printf("[ %s ] the folder menu offers copy and move destinations\n",
+                            transfer_actions ? "PASS" : "FAIL");
+                check(transfer_actions,
+                      "a folder row exposes Copy to and Move to");
                 PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
                 PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
                 const bool menu_closed = wait_for_app(

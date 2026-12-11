@@ -187,6 +187,9 @@ private:
     void on_completion_result();
     void copy_selected_paths(Pane pane);
     void copy_selection(Pane pane, bool move);
+    /// Asks for a destination folder and copies or moves the selection there,
+    /// without going through the clipboard.
+    void copy_or_move_selection_to(Pane pane, bool move);
     void paste_clipboard(Pane pane);
     /// Pastes the shell file clipboard into `destination`, which may be the
     /// current folder, another folder or a folder inside an open archive.
