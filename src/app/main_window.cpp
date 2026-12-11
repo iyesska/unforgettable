@@ -8135,6 +8135,19 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         on_archive_edit_saved(wparam, lparam);
         return 0;
 
+    case WM_QUERYENDSESSION:
+        // Windows asks every top-level window before sign-out or shutdown. In
+        // that path the process can be terminated without a WM_CLOSE, so the
+        // session and window geometry are saved here before answering yes.
+        save_settings();
+        return TRUE;
+
+    case WM_ENDSESSION:
+        if (wparam != FALSE) {
+            save_settings();
+        }
+        return 0;
+
     case WM_CLOSE:
         save_settings();
         DestroyWindow(window_);
