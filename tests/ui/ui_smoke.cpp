@@ -2601,6 +2601,24 @@ int main(int argc, char** argv) {
                 kActionTimeoutMs, process);
             check(in_subfolder, "the subfolder is listed before the tab menu opens");
 
+            ComPtr<IUIAutomationElement> active_tab_node =
+                find_by_id(automation.Get(), window.Get(), L"tab.2");
+            const std::wstring tab_label =
+                active_tab_node != nullptr
+                    ? read_string(active_tab_node.Get(), UIA_NamePropertyId)
+                    : std::wstring();
+            const std::wstring tab_help =
+                active_tab_node != nullptr
+                    ? read_string(active_tab_node.Get(), UIA_HelpTextPropertyId)
+                    : std::wstring();
+            const bool tab_label_current =
+                active_tab_node != nullptr && tab_label == L"Folder" &&
+                same_text(tab_help, folder + L"\\Folder");
+            std::printf("[ %s ] the active tab announces the folder on screen\n",
+                        tab_label_current ? "PASS" : "FAIL");
+            check(tab_label_current,
+                  "the active tab reports its current folder to UI Automation");
+
             ComPtr<IUIAutomationElement> menu;
             bool menu_opened = false;
             ComPtr<IUIAutomationElement> tab_two =

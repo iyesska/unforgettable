@@ -945,10 +945,12 @@ platform::AccessibilityNode MainWindow::build_accessibility_tree() const {
     tabs.focusable = true;
     const std::size_t tab_count = std::min(tabs_.size(), tab_strip_.tab_count());
     for (std::size_t index = 0; index < tab_count; ++index) {
+        const std::wstring& tab_path =
+            index == active_tab_ ? current_path_ : tabs_[index].path;
         AccessibilityNode tab;
         tab.id = L"tab." + std::to_wstring(index);
-        tab.name = tab_title(tabs_[index].path);
-        tab.help = tabs_[index].path;
+        tab.name = tab_title(tab_path);
+        tab.help = tab_path;
         tab.control_type = UIA_TabItemControlTypeId;
         tab.bounds = accessibility_bounds(tab_strip_.tab_rect(index));
         tab.offscreen = offscreen_in(tab.bounds, tabs.bounds);
