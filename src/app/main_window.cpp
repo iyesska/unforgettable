@@ -5246,6 +5246,10 @@ void MainWindow::show_tab_menu(std::size_t index, D2D1_POINT_2F anchor) {
     if (index >= tabs_.size()) {
         return;
     }
+    // The active tab's live path and view are only copied into its TabState
+    // when the tab is stored, so menu actions must store it before reading
+    // tab paths; otherwise they act on the folder the tab last left.
+    store_active_tab();
     tab_menu_index_ = index;
     const bool has_others = tabs_.size() > 1;
     const bool has_right = index + 1 < tabs_.size();

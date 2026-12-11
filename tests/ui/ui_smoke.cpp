@@ -2578,6 +2578,173 @@ int main(int argc, char** argv) {
             }
         }
 
+        // The tab menu must act on the folder the active tab is showing now,
+        // not the folder it had when its state was last stored.
+        {
+            ComPtr<IUIAutomationElement> path_field =
+                find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+            check(set_value(path_field.Get(), folder + L"\\Folder"),
+                  "the active tab navigates into a subfolder for the menu test");
+            const bool in_subfolder = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> list =
+                        find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                    return list != nullptr &&
+                           same_text(read_string(list.Get(), UIA_NamePropertyId),
+                                     folder + L"\\Folder");
+                },
+                kActionTimeoutMs, process);
+            check(in_subfolder, "the subfolder is listed before the tab menu opens");
+
+            ComPtr<IUIAutomationElement> menu;
+            bool menu_opened = false;
+            ComPtr<IUIAutomationElement> tab_two =
+                find_by_id(automation.Get(), window.Get(), L"tab.2");
+            if (tab_two != nullptr) {
+                const RECT bounds = read_rect(tab_two.Get());
+                POINT point{ (bounds.left + bounds.right) / 2,
+                             (bounds.top + bounds.bottom) / 2 };
+                ScreenToClient(app_window, &point);
+                const LPARAM position = MAKELPARAM(point.x, point.y);
+                PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, position);
+                PostMessageW(app_window, WM_RBUTTONUP, 0, position);
+                menu_opened = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        menu = find_by_id(automation.Get(), current.Get(), L"menu");
+                        return menu != nullptr;
+                    },
+                    kActionTimeoutMs, process);
+            }
+            std::printf("[ %s ] right-clicking the active tab opens its menu\n",
+                        menu_opened ? "PASS" : "FAIL");
+            check(menu_opened, "the active tab opens its menu from a right-click");
+
+            ComPtr<IUIAutomationElement> duplicate_item;
+            if (menu != nullptr) {
+                for (const ComPtr<IUIAutomationElement>& item :
+                     children(automation.Get(), menu.Get())) {
+                    const std::wstring name = read_string(item.Get(), UIA_NamePropertyId);
+                    if (name == L"Duplicate tab" || name == L"Duplicar pesta\u00F1a") {
+                        duplicate_item = item;
+                        break;
+                    }
+                }
+            }
+            const bool duplicate_invoked =
+                duplicate_item != nullptr && invoke(duplicate_item.Get());
+            check(duplicate_invoked, "Duplicate tab accepts an invoke request");
+            const bool duplicated = duplicate_invoked && wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> duplicate =
+                        find_by_id(automation.Get(), current.Get(), L"tab.3");
+                    ComPtr<IUIAutomationElement> list =
+                        find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                    return duplicate != nullptr && selected(duplicate.Get()) &&
+                           list != nullptr &&
+                           same_text(read_string(list.Get(), UIA_NamePropertyId),
+                                     folder + L"\\Folder");
+                },
+                kActionTimeoutMs, process);
+            std::printf("[ %s ] Duplicate tab keeps the tab's current folder\n",
+                        duplicated ? "PASS" : "FAIL");
+            check(duplicated, "the duplicated tab opens the folder on screen");
+
+            if (duplicated) {
+                ComPtr<IUIAutomationElement> tab_three =
+                    find_by_id(automation.Get(), window.Get(), L"tab.3");
+                ComPtr<IUIAutomationElement> close_menu;
+                bool close_menu_opened = false;
+                if (tab_three != nullptr) {
+                    const RECT bounds = read_rect(tab_three.Get());
+                    POINT point{ (bounds.left + bounds.right) / 2,
+                                 (bounds.top + bounds.bottom) / 2 };
+                    ScreenToClient(app_window, &point);
+                    const LPARAM position = MAKELPARAM(point.x, point.y);
+                    PostMessageW(app_window, WM_RBUTTONDOWN, MK_RBUTTON, position);
+                    PostMessageW(app_window, WM_RBUTTONUP, 0, position);
+                    close_menu_opened = wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> current =
+                                find_window(automation.Get(), process.id());
+                            if (current == nullptr) {
+                                return false;
+                            }
+                            close_menu =
+                                find_by_id(automation.Get(), current.Get(), L"menu");
+                            return close_menu != nullptr;
+                        },
+                        kActionTimeoutMs, process);
+                }
+                ComPtr<IUIAutomationElement> close_item;
+                if (close_menu != nullptr) {
+                    for (const ComPtr<IUIAutomationElement>& item :
+                         children(automation.Get(), close_menu.Get())) {
+                        const std::wstring name =
+                            read_string(item.Get(), UIA_NamePropertyId);
+                        if (name == L"Close tab" || name == L"Cerrar pesta\u00F1a") {
+                            close_item = item;
+                            break;
+                        }
+                    }
+                }
+                const bool closed = close_item != nullptr && invoke(close_item.Get()) &&
+                                    wait_for_app(
+                                        [&] {
+                                            ComPtr<IUIAutomationElement> current =
+                                                find_window(automation.Get(), process.id());
+                                            if (current == nullptr) {
+                                                return false;
+                                            }
+                                            ComPtr<IUIAutomationElement> gone =
+                                                find_by_id(automation.Get(), current.Get(),
+                                                           L"tab.3");
+                                            ComPtr<IUIAutomationElement> back =
+                                                find_by_id(automation.Get(), current.Get(),
+                                                           L"tab.2");
+                                            return gone == nullptr && back != nullptr &&
+                                                   selected(back.Get());
+                                        },
+                                        kActionTimeoutMs, process);
+                check(closed && close_menu_opened,
+                      "the duplicate closes and the previous tab stays active");
+
+                path_field = find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+                check(set_value(path_field.Get(), folder),
+                      "the active tab returns to the fixture root");
+                const bool back_at_root = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> list =
+                            find_by_id(automation.Get(), current.Get(),
+                                       L"pane.primary.list");
+                        return list != nullptr &&
+                               same_text(read_string(list.Get(), UIA_NamePropertyId),
+                                         folder);
+                    },
+                    kActionTimeoutMs, process);
+                check(back_at_root, "the fixture root returns after the duplicate test");
+            }
+        }
+
         // Right-clicking the column header opens the sort and column menu.
         {
             ComPtr<IUIAutomationElement> header_list =
