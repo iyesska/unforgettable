@@ -157,6 +157,8 @@ constexpr int kCommandTabDuplicate = 2304;
 constexpr int kCommandTabNewWindow = 2305;
 constexpr int kCommandTabSplit = 2306;
 constexpr int kCommandTabReopen = 2307;
+constexpr int kCommandTabMoveLeft = 2308;
+constexpr int kCommandTabMoveRight = 2309;
 
 constexpr int kCommandNetworkServerBase = 3000;
 constexpr int kCommandNetworkRefresh = 3900;
@@ -5246,6 +5248,11 @@ void MainWindow::show_tab_menu(std::size_t index, D2D1_POINT_2F anchor) {
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
     items.push_back({ kCommandTabReopen, core::tr(L"Reopen closed tab"), L"Ctrl+Shift+T",
                       Icon::Refresh, false, !closed_tabs_.empty(), false, false, false });
+    items.push_back({ kCommandTabMoveLeft, core::tr(L"Move tab left"), L"Ctrl+Shift+Page Up",
+                      Icon::None, false, index > 0, false, false, false });
+    items.push_back({ kCommandTabMoveRight, core::tr(L"Move tab right"),
+                      L"Ctrl+Shift+Page Down", Icon::None, false, has_right, false, false,
+                      false });
     items.push_back({ kCommandTabDuplicate, core::tr(L"Duplicate tab"), L"", Icon::Copy, false,
                       true, false, false, false });
     items.push_back({ kCommandTabSplit, core::tr(L"Open in split view"), L"", Icon::Split,
@@ -6249,6 +6256,16 @@ void MainWindow::handle_command(int command) {
     case kCommandTabReopen:
         reopen_closed_tab();
         break;
+    case kCommandTabMoveLeft:
+        if (tab_menu_index_ < tabs_.size() && tab_menu_index_ > 0) {
+            move_tab(tab_menu_index_, tab_menu_index_ - 1);
+        }
+        break;
+    case kCommandTabMoveRight:
+        if (tab_menu_index_ + 1 < tabs_.size()) {
+            move_tab(tab_menu_index_, tab_menu_index_ + 1);
+        }
+        break;
     case kCommandTabDuplicate:
         if (tab_menu_index_ < tabs_.size()) {
             open_in_new_tab(tabs_[tab_menu_index_].path);
@@ -7103,6 +7120,16 @@ void MainWindow::handle_key_down(UINT key, ui::Modifiers modifiers) {
     }
     if (modifiers.ctrl && key == 'W') {
         close_tab(active_tab_);
+        return;
+    }
+    if (modifiers.ctrl && modifiers.shift &&
+        (key == VK_PRIOR || key == VK_NEXT)) {
+        const int target =
+            static_cast<int>(active_tab_) + (key == VK_PRIOR ? -1 : 1);
+        if (!tabs_.empty() && target >= 0 &&
+            target < static_cast<int>(tabs_.size())) {
+            move_tab(active_tab_, static_cast<std::size_t>(target));
+        }
         return;
     }
     if (modifiers.ctrl && key == VK_TAB) {

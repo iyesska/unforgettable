@@ -2423,6 +2423,118 @@ int main(int argc, char** argv) {
                                     tab_restored ? "PASS" : "FAIL");
                         check(tab_restored,
                               "the closed tab returns as the active tab");
+                        if (tab_restored) {
+                            const auto open_menu =
+                                [&]() -> ComPtr<IUIAutomationElement> {
+                                PostMessageW(app_window, WM_KEYDOWN, VK_APPS, 0);
+                                PostMessageW(app_window, WM_KEYUP, VK_APPS, 0);
+                                ComPtr<IUIAutomationElement> opened;
+                                wait_for_app(
+                                    [&] {
+                                        ComPtr<IUIAutomationElement> current =
+                                            find_window(automation.Get(), process.id());
+                                        if (current == nullptr) {
+                                            return false;
+                                        }
+                                        opened = find_by_id(automation.Get(),
+                                                            current.Get(), L"menu");
+                                        return opened != nullptr;
+                                    },
+                                    kActionTimeoutMs, process);
+                                return opened;
+                            };
+                            const auto find_item =
+                                [&](IUIAutomationElement* menu,
+                                    std::wstring_view english,
+                                    std::wstring_view spanish)
+                                -> ComPtr<IUIAutomationElement> {
+                                if (menu == nullptr) {
+                                    return {};
+                                }
+                                for (const ComPtr<IUIAutomationElement>& item :
+                                     children(automation.Get(), menu)) {
+                                    const std::wstring name =
+                                        read_string(item.Get(), UIA_NamePropertyId);
+                                    if (name == english || name == spanish) {
+                                        return item;
+                                    }
+                                }
+                                return {};
+                            };
+
+                            ComPtr<IUIAutomationElement> menu = open_menu();
+                            ComPtr<IUIAutomationElement> move_left = find_item(
+                                menu.Get(), L"Move tab left",
+                                L"Mover pesta\u00F1a a la izquierda");
+                            ComPtr<IUIAutomationElement> move_right = find_item(
+                                menu.Get(), L"Move tab right",
+                                L"Mover pesta\u00F1a a la derecha");
+                            const bool left_enabled =
+                                move_left != nullptr &&
+                                read_bool(move_left.Get(), UIA_IsEnabledPropertyId);
+                            const bool right_disabled =
+                                move_right != nullptr &&
+                                !read_bool(move_right.Get(), UIA_IsEnabledPropertyId);
+                            std::printf(
+                                "[ %s ] the tab menu offers Move tab left and right\n",
+                                left_enabled && right_disabled ? "PASS" : "FAIL");
+                            check(left_enabled && right_disabled,
+                                  "the tab move items follow the strip edges");
+
+                            const bool moved_left =
+                                left_enabled && invoke(move_left.Get());
+                            const bool left_active = moved_left && wait_for_app(
+                                [&] {
+                                    ComPtr<IUIAutomationElement> current =
+                                        find_window(automation.Get(), process.id());
+                                    if (current == nullptr) {
+                                        return false;
+                                    }
+                                    ComPtr<IUIAutomationElement> moved =
+                                        find_by_id(automation.Get(), current.Get(),
+                                                   L"tab.1");
+                                    ComPtr<IUIAutomationElement> last =
+                                        find_by_id(automation.Get(), current.Get(),
+                                                   L"tab.2");
+                                    return moved != nullptr && selected(moved.Get()) &&
+                                           last != nullptr && !selected(last.Get());
+                                },
+                                kActionTimeoutMs, process);
+                            std::printf("[ %s ] Move tab left moves the active tab\n",
+                                        left_active ? "PASS" : "FAIL");
+                            check(left_active, "the active tab moves one position left");
+
+                            if (left_active) {
+                                menu = open_menu();
+                                move_right = find_item(
+                                    menu.Get(), L"Move tab right",
+                                    L"Mover pesta\u00F1a a la derecha");
+                                const bool moved_right =
+                                    move_right != nullptr &&
+                                    read_bool(move_right.Get(),
+                                              UIA_IsEnabledPropertyId) &&
+                                    invoke(move_right.Get());
+                                const bool right_active = moved_right && wait_for_app(
+                                    [&] {
+                                        ComPtr<IUIAutomationElement> current =
+                                            find_window(automation.Get(), process.id());
+                                        if (current == nullptr) {
+                                            return false;
+                                        }
+                                        ComPtr<IUIAutomationElement> restored =
+                                            find_by_id(automation.Get(), current.Get(),
+                                                       L"tab.2");
+                                        return restored != nullptr &&
+                                               selected(restored.Get());
+                                    },
+                                    kActionTimeoutMs, process);
+                                std::printf(
+                                    "[ %s ] Move tab right returns the active tab\n",
+                                    right_active ? "PASS" : "FAIL");
+                                check(right_active,
+                                      "the active tab moves one position right");
+                            }
+                        }
                     }
                 }
             }
