@@ -2288,6 +2288,31 @@ int main(int argc, char** argv) {
                         tab_menu_opened ? "PASS" : "FAIL");
             check(tab_menu_opened, "the Menu key opens a menu for the focused tab");
             if (tab_menu_opened) {
+                ComPtr<IUIAutomationElement> tab_menu =
+                    find_by_id(automation.Get(), window.Get(), L"menu");
+                bool reopen_item_found = false;
+                bool reopen_item_enabled = true;
+                if (tab_menu != nullptr) {
+                    for (const ComPtr<IUIAutomationElement>& item :
+                         children(automation.Get(), tab_menu.Get())) {
+                        const std::wstring name =
+                            read_string(item.Get(), UIA_NamePropertyId);
+                        if (name == L"Reopen closed tab" ||
+                            name == L"Reabrir pesta\u00F1a cerrada") {
+                            reopen_item_found = true;
+                            reopen_item_enabled =
+                                read_bool(item.Get(), UIA_IsEnabledPropertyId);
+                            break;
+                        }
+                    }
+                }
+                std::printf("[ %s ] the tab menu offers Reopen closed tab\n",
+                            reopen_item_found ? "PASS" : "FAIL");
+                check(reopen_item_found,
+                      "a tab menu exposes Reopen closed tab");
+                check(!reopen_item_enabled,
+                      "Reopen closed tab is disabled before any tab closes");
+
                 PostMessageW(app_window, WM_KEYDOWN, VK_ESCAPE, 0);
                 PostMessageW(app_window, WM_KEYUP, VK_ESCAPE, 0);
                 const bool tab_menu_closed = wait_for_app(
@@ -2299,6 +2324,107 @@ int main(int argc, char** argv) {
                     },
                     kActionTimeoutMs, process);
                 check(tab_menu_closed, "Escape closes the tab menu");
+
+                if (tab_menu_closed) {
+                    // Close the active tab through its menu, then bring it back.
+                    PostMessageW(app_window, WM_KEYDOWN, VK_APPS, 0);
+                    PostMessageW(app_window, WM_KEYUP, VK_APPS, 0);
+                    ComPtr<IUIAutomationElement> close_menu;
+                    const bool close_menu_opened = wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> current =
+                                find_window(automation.Get(), process.id());
+                            if (current == nullptr) {
+                                return false;
+                            }
+                            close_menu = find_by_id(automation.Get(), current.Get(),
+                                                    L"menu");
+                            return close_menu != nullptr;
+                        },
+                        kActionTimeoutMs, process);
+                    ComPtr<IUIAutomationElement> close_item;
+                    if (close_menu_opened) {
+                        for (const ComPtr<IUIAutomationElement>& item :
+                             children(automation.Get(), close_menu.Get())) {
+                            const std::wstring name =
+                                read_string(item.Get(), UIA_NamePropertyId);
+                            if (name == L"Close tab" ||
+                                name == L"Cerrar pesta\u00F1a") {
+                                close_item = item;
+                                break;
+                            }
+                        }
+                    }
+                    const bool tab_close_invoked =
+                        close_item != nullptr && invoke(close_item.Get());
+                    check(tab_close_invoked,
+                          "the tab menu closes the active tab");
+                    const bool tab_removed = tab_close_invoked && wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> current =
+                                find_window(automation.Get(), process.id());
+                            return current != nullptr &&
+                                   find_by_id(automation.Get(), current.Get(),
+                                              L"tab.2") == nullptr;
+                        },
+                        kActionTimeoutMs, process);
+                    std::printf("[ %s ] the tab menu closes the active tab\n",
+                                tab_removed ? "PASS" : "FAIL");
+                    check(tab_removed, "the closed tab leaves the strip");
+
+                    if (tab_removed) {
+                        PostMessageW(app_window, WM_KEYDOWN, VK_APPS, 0);
+                        PostMessageW(app_window, WM_KEYUP, VK_APPS, 0);
+                        ComPtr<IUIAutomationElement> reopen_menu;
+                        const bool reopen_menu_opened = wait_for_app(
+                            [&] {
+                                ComPtr<IUIAutomationElement> current =
+                                    find_window(automation.Get(), process.id());
+                                if (current == nullptr) {
+                                    return false;
+                                }
+                                reopen_menu = find_by_id(automation.Get(),
+                                                         current.Get(), L"menu");
+                                return reopen_menu != nullptr;
+                            },
+                            kActionTimeoutMs, process);
+                        ComPtr<IUIAutomationElement> reopen_item;
+                        if (reopen_menu_opened) {
+                            for (const ComPtr<IUIAutomationElement>& item :
+                                 children(automation.Get(), reopen_menu.Get())) {
+                                const std::wstring name =
+                                    read_string(item.Get(), UIA_NamePropertyId);
+                                if ((name == L"Reopen closed tab" ||
+                                     name == L"Reabrir pesta\u00F1a cerrada") &&
+                                    read_bool(item.Get(), UIA_IsEnabledPropertyId)) {
+                                    reopen_item = item;
+                                    break;
+                                }
+                            }
+                        }
+                        const bool reopen_invoked =
+                            reopen_item != nullptr && invoke(reopen_item.Get());
+                        check(reopen_invoked,
+                              "Reopen closed tab accepts an invoke request");
+                        const bool tab_restored = reopen_invoked && wait_for_app(
+                            [&] {
+                                ComPtr<IUIAutomationElement> current =
+                                    find_window(automation.Get(), process.id());
+                                if (current == nullptr) {
+                                    return false;
+                                }
+                                ComPtr<IUIAutomationElement> restored =
+                                    find_by_id(automation.Get(), current.Get(),
+                                               L"tab.2");
+                                return restored != nullptr && selected(restored.Get());
+                            },
+                            kActionTimeoutMs, process);
+                        std::printf("[ %s ] Reopen closed tab restores the tab\n",
+                                    tab_restored ? "PASS" : "FAIL");
+                        check(tab_restored,
+                              "the closed tab returns as the active tab");
+                    }
+                }
             }
         }
 

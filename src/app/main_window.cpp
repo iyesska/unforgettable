@@ -156,6 +156,7 @@ constexpr int kCommandTabCloseRight = 2303;
 constexpr int kCommandTabDuplicate = 2304;
 constexpr int kCommandTabNewWindow = 2305;
 constexpr int kCommandTabSplit = 2306;
+constexpr int kCommandTabReopen = 2307;
 
 constexpr int kCommandNetworkServerBase = 3000;
 constexpr int kCommandNetworkRefresh = 3900;
@@ -5243,6 +5244,8 @@ void MainWindow::show_tab_menu(std::size_t index, D2D1_POINT_2F anchor) {
     items.push_back({ kCommandTabCloseRight, core::tr(L"Close tabs to the right"), L"",
                       Icon::None, false, has_right, false, false, false });
     items.push_back({ 0, L"", L"", Icon::None, false, true, true, false, false });
+    items.push_back({ kCommandTabReopen, core::tr(L"Reopen closed tab"), L"Ctrl+Shift+T",
+                      Icon::Refresh, false, !closed_tabs_.empty(), false, false, false });
     items.push_back({ kCommandTabDuplicate, core::tr(L"Duplicate tab"), L"", Icon::Copy, false,
                       true, false, false, false });
     items.push_back({ kCommandTabSplit, core::tr(L"Open in split view"), L"", Icon::Split,
@@ -6243,6 +6246,9 @@ void MainWindow::handle_command(int command) {
         }
         break;
     }
+    case kCommandTabReopen:
+        reopen_closed_tab();
+        break;
     case kCommandTabDuplicate:
         if (tab_menu_index_ < tabs_.size()) {
             open_in_new_tab(tabs_[tab_menu_index_].path);

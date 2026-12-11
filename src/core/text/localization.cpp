@@ -233,6 +233,7 @@ const std::unordered_map<std::wstring_view, const wchar_t*> kSpanish{
     { L"Close tab", L"Cerrar pesta\u00F1a" },
     { L"Close other tabs", L"Cerrar las dem\u00E1s pesta\u00F1as" },
     { L"Close tabs to the right", L"Cerrar las pesta\u00F1as de la derecha" },
+    { L"Reopen closed tab", L"Reabrir pesta\u00F1a cerrada" },
     { L"Duplicate tab", L"Duplicar pesta\u00F1a" },
     { L"New folder", L"Nueva carpeta" },
     { L"New folder ({})", L"Nueva carpeta ({})" },
