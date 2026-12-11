@@ -4351,6 +4351,11 @@ void MainWindow::rename_entry(Pane pane, const core::FileEntry& entry,
                                             TRUE) == CSTR_EQUAL;
             };
             for (const core::FileEntry& other : *listing->entries) {
+                // The entry being renamed is not a collision, including when
+                // only its letter case changes.
+                if (core::paths_equal(entry_full_path(folder, other), old_path)) {
+                    continue;
+                }
                 if (same_name(other.name, new_name)) {
                     platform::show_operation_error(
                         window_, core::tr(L"The item could not be renamed."),

@@ -4445,6 +4445,160 @@ int main(int argc, char** argv) {
             check(undone, "the previous spelling returns after Undo rename");
         }
 
+        // The same case-only rename must work for an entry inside a ZIP, where
+        // the entry's own name must not be treated as an existing collision.
+        {
+            ComPtr<IUIAutomationElement> zip_row;
+            const bool zip_ready = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> list =
+                        find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                    if (list == nullptr) {
+                        return false;
+                    }
+                    for (const ComPtr<IUIAutomationElement>& row :
+                         children(automation.Get(), list.Get())) {
+                        if (read_string(row.Get(), UIA_NamePropertyId) == L"fixture.zip") {
+                            zip_row = row;
+                            return true;
+                        }
+                    }
+                    return false;
+                },
+                kActionTimeoutMs, process);
+            check(zip_ready, "the fixture root exposes fixture.zip for the archive rename");
+
+            bool archive_opened = false;
+            if (zip_ready && select(zip_row.Get())) {
+                PostMessageW(app_window, WM_KEYDOWN, VK_RETURN, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_RETURN, 0);
+                archive_opened = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> list =
+                            find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                        return list != nullptr &&
+                               same_text(read_string(list.Get(), UIA_NamePropertyId),
+                                         folder + L"\\fixture.zip");
+                    },
+                    kActionTimeoutMs, process);
+            }
+            std::printf("[ %s ] Enter opens the ZIP archive in place\n",
+                        archive_opened ? "PASS" : "FAIL");
+            check(archive_opened, "the fixture archive opens as a folder");
+
+            ComPtr<IUIAutomationElement> note_row;
+            bool note_ready = false;
+            if (archive_opened) {
+                note_ready = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> list =
+                            find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                        if (list == nullptr) {
+                            return false;
+                        }
+                        for (const ComPtr<IUIAutomationElement>& row :
+                             children(automation.Get(), list.Get())) {
+                            if (read_string(row.Get(), UIA_NamePropertyId) == L"note.txt") {
+                                note_row = row;
+                                return true;
+                            }
+                        }
+                        return false;
+                    },
+                    kActionTimeoutMs, process);
+            }
+            check(note_ready, "the archive exposes note.txt");
+
+            bool note_renamed = false;
+            if (note_ready) {
+                check(select(note_row.Get()),
+                      "note.txt accepts a selection inside the archive");
+                PostMessageW(app_window, WM_KEYDOWN, VK_F2, 0);
+                PostMessageW(app_window, WM_KEYUP, VK_F2, 0);
+                ComPtr<IUIAutomationElement> archive_editor;
+                const bool archive_editor_ready = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        archive_editor =
+                            find_by_id(automation.Get(), current.Get(), L"rename.editor");
+                        return archive_editor != nullptr;
+                    },
+                    kActionTimeoutMs, process);
+                check(archive_editor_ready,
+                      "F2 opens the rename editor inside the archive");
+                if (archive_editor_ready) {
+                    check(set_value(archive_editor.Get(), L"NOTE.TXT"),
+                          "the archive rename editor accepts a case-only name");
+                    PostMessageW(app_window, WM_KEYDOWN, VK_RETURN, 0);
+                    PostMessageW(app_window, WM_KEYUP, VK_RETURN, 0);
+                    note_renamed = wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> current =
+                                find_window(automation.Get(), process.id());
+                            if (current == nullptr) {
+                                return false;
+                            }
+                            ComPtr<IUIAutomationElement> list =
+                                find_by_id(automation.Get(), current.Get(),
+                                           L"pane.primary.list");
+                            if (list == nullptr) {
+                                return false;
+                            }
+                            for (const ComPtr<IUIAutomationElement>& row :
+                                 children(automation.Get(), list.Get())) {
+                                if (read_string(row.Get(), UIA_NamePropertyId) ==
+                                    L"NOTE.TXT") {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        },
+                        kActionTimeoutMs, process);
+                }
+            }
+            std::printf("[ %s ] a case-only rename works inside a ZIP\n",
+                        note_renamed ? "PASS" : "FAIL");
+            check(note_renamed, "the archive entry keeps the new spelling");
+
+            ComPtr<IUIAutomationElement> archive_path =
+                find_by_id(automation.Get(), window.Get(), L"toolbar.path");
+            check(set_value(archive_path.Get(), folder),
+                  "the address bar leaves the archive");
+            const bool root_restored = wait_for_app(
+                [&] {
+                    ComPtr<IUIAutomationElement> current =
+                        find_window(automation.Get(), process.id());
+                    if (current == nullptr) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> list =
+                        find_by_id(automation.Get(), current.Get(), L"pane.primary.list");
+                    return list != nullptr &&
+                           same_text(read_string(list.Get(), UIA_NamePropertyId), folder);
+                },
+                kActionTimeoutMs, process);
+            check(root_restored, "the fixture root returns after the archive rename");
+        }
+
         // Relative address input resolves against the current folder instead of
         // the process working directory.
         ComPtr<IUIAutomationElement> relative_path =
