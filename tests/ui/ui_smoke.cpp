@@ -5424,6 +5424,162 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // Renaming a folder in one window must follow it in another window that
+    // has that folder open, even though each window is its own process.
+    if (native_window != nullptr) {
+        const std::filesystem::path cross_source =
+            std::filesystem::path(folder) / L"cross-window";
+        const std::filesystem::path cross_target =
+            std::filesystem::path(folder) / L"cross-window-renamed";
+        std::error_code cross_cleanup;
+        std::filesystem::remove_all(cross_target, cross_cleanup);
+        std::filesystem::remove_all(cross_source, cross_cleanup);
+        std::filesystem::create_directories(cross_source, cross_cleanup);
+        {
+            std::ofstream file(cross_source / L"inside.txt", std::ios::binary);
+            file << "inside\n";
+        }
+
+        Process cross_process;
+        if (cross_process.launch(executable, L"--child \"" + cross_source.wstring() + L"\"")) {
+            ComPtr<IUIAutomationElement> cross_window;
+            const bool cross_ready = wait_for_app(
+                [&] {
+                    cross_window = find_window(automation.Get(), cross_process.id());
+                    if (cross_window == nullptr) {
+                        return false;
+                    }
+                    ComPtr<IUIAutomationElement> cross_list =
+                        find_by_id(automation.Get(), cross_window.Get(),
+                                   L"pane.primary.list");
+                    return cross_list != nullptr &&
+                           same_text(read_string(cross_list.Get(), UIA_NamePropertyId),
+                                     cross_source.wstring());
+                },
+                kStartTimeoutMs, cross_process);
+            check(cross_ready, "a second window opens the folder for the rename");
+
+            if (cross_ready) {
+                ComPtr<IUIAutomationElement> first =
+                    find_window(automation.Get(), process.id());
+                ComPtr<IUIAutomationElement> first_path =
+                    first != nullptr
+                        ? find_by_id(automation.Get(), first.Get(), L"toolbar.path")
+                        : nullptr;
+                check(set_value(first_path.Get(), folder),
+                      "the first window returns to the fixture root");
+
+                ComPtr<IUIAutomationElement> cross_row;
+                const bool row_ready = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> primary_list =
+                            find_by_id(automation.Get(), current.Get(),
+                                       L"pane.primary.list");
+                        if (primary_list == nullptr ||
+                            !same_text(read_string(primary_list.Get(),
+                                                   UIA_NamePropertyId),
+                                       folder)) {
+                            return false;
+                        }
+                        for (const ComPtr<IUIAutomationElement>& candidate :
+                             children(automation.Get(), primary_list.Get())) {
+                            if (same_text(read_string(candidate.Get(),
+                                                      UIA_NamePropertyId),
+                                          L"cross-window")) {
+                                cross_row = candidate;
+                                return true;
+                            }
+                        }
+                        return false;
+                    },
+                    kActionTimeoutMs, process);
+                check(row_ready, "the folder to rename appears in the first window");
+
+                if (row_ready && select(cross_row.Get())) {
+                    const HWND first_window = reinterpret_cast<HWND>(native_window);
+                    PostMessageW(first_window, WM_KEYDOWN, VK_F2, 0);
+                    PostMessageW(first_window, WM_KEYUP, VK_F2, 0);
+                    ComPtr<IUIAutomationElement> cross_editor;
+                    const bool editor_ready = wait_for_app(
+                        [&] {
+                            ComPtr<IUIAutomationElement> current =
+                                find_window(automation.Get(), process.id());
+                            cross_editor =
+                                current != nullptr
+                                    ? find_by_id(automation.Get(), current.Get(),
+                                                 L"rename.editor")
+                                    : nullptr;
+                            return cross_editor != nullptr;
+                        },
+                        kActionTimeoutMs, process);
+                    check(editor_ready, "F2 opens the rename editor for the folder");
+                    if (editor_ready) {
+                        check(set_value(cross_editor.Get(), L"cross-window-renamed"),
+                              "the folder editor accepts the new name");
+                        PostMessageW(first_window, WM_KEYDOWN, VK_RETURN, 0);
+                        PostMessageW(first_window, WM_KEYUP, VK_RETURN, 0);
+                    }
+                }
+
+                const bool cross_renamed = wait_for_app(
+                    [&] {
+                        return std::filesystem::exists(cross_target / L"inside.txt");
+                    },
+                    kActionTimeoutMs, process);
+                check(cross_renamed, "the folder is renamed on disk");
+
+                const bool cross_followed = wait_for_app(
+                    [&] {
+                        ComPtr<IUIAutomationElement> current =
+                            find_window(automation.Get(), cross_process.id());
+                        if (current == nullptr) {
+                            return false;
+                        }
+                        ComPtr<IUIAutomationElement> cross_list =
+                            find_by_id(automation.Get(), current.Get(),
+                                       L"pane.primary.list");
+                        if (cross_list == nullptr ||
+                            !same_text(read_string(cross_list.Get(),
+                                                   UIA_NamePropertyId),
+                                       cross_target.wstring())) {
+                            return false;
+                        }
+                        for (const ComPtr<IUIAutomationElement>& candidate :
+                             children(automation.Get(), cross_list.Get())) {
+                            if (same_text(read_string(candidate.Get(),
+                                                      UIA_NamePropertyId),
+                                          L"inside.txt")) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    },
+                    kActionTimeoutMs, cross_process);
+                std::printf("[ %s ] a folder rename follows in another window\n",
+                            cross_followed ? "PASS" : "FAIL");
+                check(cross_followed,
+                      "the second window follows the folder's new path");
+            }
+
+            ComPtr<IUIAutomationElement> cross_close =
+                cross_window != nullptr
+                    ? find_by_id(automation.Get(), cross_window.Get(), L"title.close")
+                    : nullptr;
+            const bool cross_close_invoked = invoke(cross_close.Get());
+            const bool cross_exited =
+                cross_close_invoked && cross_process.wait_for_exit(kActionTimeoutMs);
+            check(cross_exited, "the cross-window test window closes cleanly");
+        }
+
+        std::filesystem::remove_all(cross_target, cross_cleanup);
+        std::filesystem::remove_all(cross_source, cross_cleanup);
+    }
+
     // A file named on the command line opens its folder with that file
     // selected, so launching the app for a specific file lands on it.
     {

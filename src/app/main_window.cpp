@@ -36,6 +36,9 @@ namespace uf::app {
 namespace {
 
 constexpr wchar_t kWindowClass[] = L"Unforgettable.Native.Window";
+// WM_COPYDATA id for a folder or file rename that other Unforgettable windows
+// should apply to their own tabs, histories, favorites and rename history.
+constexpr ULONG_PTR kPathRenameCopyData = 0x55465231; // "UFR1"
 constexpr UINT kCaretTimerId = 1;
 constexpr UINT kMetricsTimerId = 2;
 constexpr UINT kStatusTimerId = 3;
@@ -246,6 +249,81 @@ bool register_window_class(HINSTANCE instance, std::wstring& error) {
                          { platform::format_win32_error(GetLastError()) });
         return false;
     }
+    return true;
+}
+
+struct PathRenameBroadcast {
+    HWND sender = nullptr;
+    COPYDATASTRUCT* data = nullptr;
+    int sent = 0;
+};
+
+BOOL CALLBACK send_path_rename_proc(HWND window, LPARAM parameter) {
+    auto* broadcast = reinterpret_cast<PathRenameBroadcast*>(parameter);
+    if (window == broadcast->sender || IsWindowVisible(window) == FALSE) {
+        return TRUE;
+    }
+    wchar_t class_name[64]{};
+    if (GetClassNameW(window, class_name, 64) == 0 ||
+        wcscmp(class_name, kWindowClass) != 0) {
+        return TRUE;
+    }
+    DWORD_PTR result = 0;
+    SendMessageTimeoutW(window, WM_COPYDATA, reinterpret_cast<WPARAM>(broadcast->sender),
+                        reinterpret_cast<LPARAM>(broadcast->data),
+                        SMTO_ABORTIFHUNG | SMTO_BLOCK, 1000, &result);
+    ++broadcast->sent;
+    return broadcast->sent < 16;
+}
+
+/// Tells every other Unforgettable window that `old_path` became `new_path`.
+/// The payload is two null-terminated wide strings, copied by the system for
+/// each receiver, so the sender's buffer only has to live through the call.
+void notify_other_windows_of_rename(HWND sender, std::wstring_view old_path,
+                                    std::wstring_view new_path) {
+    if (sender == nullptr || old_path.empty() || new_path.empty()) {
+        return;
+    }
+    std::wstring payload;
+    payload.reserve(old_path.size() + new_path.size() + 2);
+    payload.append(old_path);
+    payload.push_back(L'\0');
+    payload.append(new_path);
+    payload.push_back(L'\0');
+
+    COPYDATASTRUCT data{};
+    data.dwData = kPathRenameCopyData;
+    data.cbData = static_cast<DWORD>(payload.size() * sizeof(wchar_t));
+    data.lpData = payload.data();
+
+    PathRenameBroadcast broadcast{ sender, &data, 0 };
+    EnumWindows(&send_path_rename_proc, reinterpret_cast<LPARAM>(&broadcast));
+}
+
+bool parse_path_rename_notice(const COPYDATASTRUCT& data, std::wstring& old_path,
+                              std::wstring& new_path) {
+    if (data.dwData != kPathRenameCopyData || data.lpData == nullptr ||
+        data.cbData < 4U * sizeof(wchar_t) || data.cbData % sizeof(wchar_t) != 0) {
+        return false;
+    }
+    const auto* text = static_cast<const wchar_t*>(data.lpData);
+    const std::size_t count = data.cbData / sizeof(wchar_t);
+    std::size_t separator = 0;
+    while (separator < count && text[separator] != L'\0') {
+        ++separator;
+    }
+    if (separator == 0 || separator + 2 >= count) {
+        return false;
+    }
+    std::size_t end = separator + 1;
+    while (end < count && text[end] != L'\0') {
+        ++end;
+    }
+    if (end == separator + 1 || end >= count) {
+        return false;
+    }
+    old_path.assign(text, separator);
+    new_path.assign(text + separator + 1, end - separator - 1);
     return true;
 }
 
@@ -4668,7 +4746,7 @@ void MainWindow::refresh_after_rename_record(const std::wstring& folder,
 }
 
 void MainWindow::remap_renamed_paths(
-    const std::vector<std::pair<std::wstring, std::wstring>>& renames) {
+    const std::vector<std::pair<std::wstring, std::wstring>>& renames, bool origin) {
     if (renames.empty()) {
         return;
     }
@@ -4722,6 +4800,7 @@ void MainWindow::remap_renamed_paths(
     for (std::size_t index = 0; index < tabs_.size(); ++index) {
         TabState& tab = tabs_[index];
         const bool path_changed = remap_value(tab.path);
+        remap_value(tab.search_root);
         remap_history(tab.history);
         if (index == active_tab_) {
             active_changed = active_changed || path_changed;
@@ -4767,6 +4846,12 @@ void MainWindow::remap_renamed_paths(
         remap_value(view.path);
     }
 
+    if (origin) {
+        for (const auto& [old_path, new_path] : renames) {
+            notify_other_windows_of_rename(window_, old_path, new_path);
+        }
+    }
+
     if (!changed) {
         return;
     }
@@ -4781,7 +4866,19 @@ void MainWindow::remap_renamed_paths(
                             !in_archive && !tabs_.empty() &&
                                 tabs_[active_tab_].search_active);
         }
-        start_load(false);
+        if (!tabs_.empty() && tabs_[active_tab_].search_active) {
+            // A search belongs to the renamed folder, so restart it at the
+            // new path instead of replacing the results with a folder
+            // listing. An empty query means the search box is still waiting
+            // for its first character; the watcher has already moved.
+            if (tabs_[active_tab_].search_query.empty()) {
+                update_toolbar();
+            } else {
+                start_search(tabs_[active_tab_].search_query);
+            }
+        } else {
+            start_load(false);
+        }
     }
     if (secondary_changed && split_visible_) {
         if (secondary_watcher_) {
@@ -4796,7 +4893,9 @@ void MainWindow::remap_renamed_paths(
     }
     update_tab_strip();
     update_toolbar();
-    save_settings();
+    if (origin) {
+        save_settings();
+    }
     invalidate_all();
 }
 
@@ -8185,6 +8284,25 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
     case platform::kArchiveEditSavedMessage:
         on_archive_edit_saved(wparam, lparam);
         return 0;
+
+    case WM_COPYDATA: {
+        const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+        std::wstring old_path;
+        std::wstring new_path;
+        if (data == nullptr || !parse_path_rename_notice(*data, old_path, new_path)) {
+            return FALSE;
+        }
+        if (core::paths_equal(old_path, new_path) ||
+            core::normalize_path(old_path) != old_path ||
+            core::normalize_path(new_path) != new_path) {
+            // A malformed or non-canonical notice must not rewrite local state.
+            return TRUE;
+        }
+        std::vector<std::pair<std::wstring, std::wstring>> renames;
+        renames.emplace_back(std::move(old_path), std::move(new_path));
+        remap_renamed_paths(renames, false);
+        return TRUE;
+    }
 
     case WM_QUERYENDSESSION:
         // Windows asks every top-level window before sign-out or shutdown. In

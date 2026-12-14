@@ -219,9 +219,12 @@ private:
     void refresh_after_rename_record(const std::wstring& folder, const std::wstring& select_name);
     /// Rewrites every place that remembers a folder path after a rename:
     /// open tabs, both histories, inactive tab snapshots, closed tabs, split
-    /// view, favorites and the rename undo history.
+    /// view, favorites and the rename undo history. When `origin` is true the
+    /// rename is also sent to every other Unforgettable window, which applies
+    /// the same remap without rebroadcasting it.
     void remap_renamed_paths(
-        const std::vector<std::pair<std::wstring, std::wstring>>& renames);
+        const std::vector<std::pair<std::wstring, std::wstring>>& renames,
+        bool origin = true);
     void on_file_operation_finished(WPARAM operation_id, LPARAM result);
     void on_archive_edit_opened(WPARAM edit_id, LPARAM result);
     void on_archive_edit_saved(WPARAM edit_id, LPARAM result);
