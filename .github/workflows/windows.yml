@@ -45,7 +45,7 @@ jobs:
 
       - name: Upload ARM64 symbols
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unforgettable-arm64-symbols
           path: |
@@ -59,7 +59,7 @@ jobs:
         run: ./scripts/package.ps1 -Configuration Release -Architecture arm64 -SkipBuild
 
       - name: Upload ARM64 portable package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unforgettable-arm64
           path: dist/*portable.zip
@@ -104,7 +104,7 @@ jobs:
           }
 
       - name: Upload x64 packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unforgettable-x64
           path: |
