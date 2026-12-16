@@ -1,0 +1,23 @@
+* text=auto
+
+*.cpp text eol=crlf
+*.h text eol=crlf
+*.rc text eol=crlf
+*.rc.in text eol=crlf
+*.manifest text eol=crlf
+*.cmake text eol=crlf
+*.txt text eol=crlf
+*.md text eol=crlf
+*.yml text eol=crlf
+*.yaml text eol=crlf
+*.ps1 text eol=crlf
+*.iss text eol=crlf
+*.ini text eol=crlf
+*.json text eol=crlf
+
+*.png binary
+*.ico binary
+*.ttf binary
+*.otf binary
+*.zip binary
+*.exe binary

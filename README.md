@@ -4,14 +4,26 @@
 
 A premium, lightweight file manager for Windows, built as a native C++23 application with Win32, Direct2D and DirectWrite. No Electron, no Chromium, no JavaScript runtime.
 
-[![Windows](https://github.com/iyesska/unforgettable/actions/workflows/windows.yml/badge.svg)](https://github.com/iyesska/unforgettable/actions/workflows/windows.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Windows CI](https://github.com/iyesska/unforgettable/actions/workflows/windows.yml/badge.svg)](https://github.com/iyesska/unforgettable/actions/workflows/windows.yml)
+[![Release](https://img.shields.io/github/v/release/iyesska/unforgettable?label=release)](https://github.com/iyesska/unforgettable/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64%20%7C%20ARM64-0078D4)](https://github.com/iyesska/unforgettable/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+<p>
+  <a href="https://github.com/iyesska/unforgettable/releases/latest"><strong>Download latest release</strong></a>
+  &middot;
+  <a href="#build">Build from source</a>
+  &middot;
+  <a href="CHANGELOG.md">Changelog</a>
+  &middot;
+  <a href="#contributing">Contributing</a>
+</p>
 
 ![Unforgettable, dark theme](screenshots/unforgettable-dark.png)
 
 ## Status
 
-Version **0.2.0** is a complete desktop file manager for daily use: it browses real folders and performs the everyday file operations — copy, cut, paste, rename, delete, new folder, drag and drop, tabs and split view — through the Windows shell engine. It never ships fabricated or placeholder data.
+Version **0.2.0** is a complete desktop file manager for daily use: it browses real folders and performs the everyday file operations - copy, cut, paste, rename, delete, new folder, drag and drop, tabs and split view - through the Windows shell engine. It never ships fabricated or placeholder data.
 
 The interface ships in English and Spanish, follows the Windows display language by default and can be switched from the appearance menu. Light and dark themes are complete, as is a system theme that follows the Windows app theme. Windows high-contrast mode replaces the palette with the current system colors, including selected-row text.
 
@@ -33,9 +45,9 @@ Prebuilt packages are published on the [releases page](https://github.com/iyessk
 - **Tabs** for keeping several folders open in one window. Each tab owns its history, listing, selection and scroll position, so switching away and back restores exactly where you were. Returning to a tab re-enumerates its folder on the tab's worker, so changes made while it was inactive appear without losing the selection or scroll position. Tabs persist across restarts. Create a tab with `+`, `Ctrl`+`T` or a double-click on empty tab-strip space; close it with the tab button, a middle-click or `Ctrl`+`W`. `Ctrl`+`Shift`+`T` or "Reopen closed tab" in the tab menu brings back the most recently closed tab. Drag a tab to reorder it, or move the active tab with `Ctrl`+`Shift`+`Page Up`/`Page Down` or "Move tab left"/"Move tab right" in its menu; right-click it to close it, close the others, close everything to its right, duplicate it in the folder it is showing, reopen the last closed tab, open it in split view or open it in a new window, and drop files on it to move or copy them into that tab's folder and bring it to the front. Renaming a folder from any tab updates every other tab, history entry, closed tab and favorite that pointed inside it, so a folder can be renamed without breaking the places already open. When tabs outgrow the strip the `+` button stays pinned and clickable, wheel or the visible arrow buttons scroll the row, and the active tab is always brought into view.
 - **Multiple windows** with `Ctrl`+`N` or "Open in new window". Each window is an independent process with its own tabs, split view, history and background operations, so a slow folder or a file dialog never freezes the others, and files can be dragged between windows with the same OLE drag and drop used everywhere else. A folder renamed in one window is followed by every other window that has it open, including its tabs, histories, split pane and search root. Secondary windows open at the current folder, never write the settings file and leave the primary session untouched.
 - **Split view** with two independent panes. Toggle it from the toolbar button, the folder menu or `Ctrl`+`Shift`+`E`; press `F6` to move focus between panes. A sidebar place or another tab can also open directly in the second pane from its context menu, without moving the first pane. Each pane keeps its own folder, history, filter, selection and column widths, and every file action applies to the focused pane. The sort order is shared by the window, so sorting from either pane reorders both and the column header state always matches what both panes show. Drag the divider to resize the panes; its position and whether split view was open, with the second pane's folder, are remembered for the next window.
-- **File management** through Windows `IFileOperation`: copy, cut, paste, rename inline and delete with native progress and error reporting. Paste can target the current folder, any folder row or a sidebar place directly, without opening it first; **Copy to…** and **Move to…** send the selection to a folder chosen in the native picker. Deletions go to the Recycle Bin by default; permanent deletion requires an explicit confirmation. Copying into the same folder generates Explorer-style `- Copy` names.
+- **File management** through Windows `IFileOperation`: copy, cut, paste, rename inline and delete with native progress and error reporting. Paste can target the current folder, any folder row or a sidebar place directly, without opening it first; **Copy to...** and **Move to...** send the selection to a folder chosen in the native picker. Deletions go to the Recycle Bin by default; permanent deletion requires an explicit confirmation. Copying into the same folder generates Explorer-style `- Copy` names.
 - **Batch rename**: select several items, press `F2` and type a base name. Items become `Base (1).ext`, `Base (2).ext` and so on in list order, each keeping its own extension. Existing names are skipped and every generated name is validated before the first rename runs.
-- **ZIP archives**: double-click a `.zip` to browse it in place, including a ZIP stored inside another ZIP. Folders, names, sizes and dates come from a built-in ZIP reader, so navigation, sorting, filtering, tabs, split view, multiple windows, recursive search, Quick Look and thumbnails work on the virtual path and on archives nested at any depth. Select entries and choose "Extract next to archive" to copy only those items into the archive's real folder, or choose "Extract all" in the background menu to unpack the current folder — or the whole archive at its root — into a new sibling folder. "Extract to…" opens a native folder picker when another destination is wanted. Extraction runs on a background thread with the native progress UI, and nested archives are extracted directly from the reader. Pasting files or folders copies them into the open archive; a name that already exists is rejected instead of overwritten. "Compress to ZIP" builds a new archive next to the selection and copies the selected files and folders into it; inside an archive it adds the new ZIP to the same folder. New folder and New text file create real entries in the open archive folder, including nested folders. Double-clicking a file inside an archive extracts a private temporary copy, opens it with its default application and writes every saved change back into the archive, including nested archives, while Unforgettable is running; editors that replace the file when saving are supported and transient archive locks are retried. `F2` renames a file or folder at any depth, and `Delete` removes the selection, including every entry below a folder; both operations rewrite the archive through a verified temporary copy and work on standard and ZIP64 archives, including entries stored in nested archives. Archives have no Recycle Bin, so archive deletions are permanent.
+- **ZIP archives**: double-click a `.zip` to browse it in place, including a ZIP stored inside another ZIP. Folders, names, sizes and dates come from a built-in ZIP reader, so navigation, sorting, filtering, tabs, split view, multiple windows, recursive search, Quick Look and thumbnails work on the virtual path and on archives nested at any depth. Select entries and choose "Extract next to archive" to copy only those items into the archive's real folder, or choose "Extract all" in the background menu to unpack the current folder (or the whole archive at its root) into a new sibling folder. "Extract to..." opens a native folder picker when another destination is wanted. Extraction runs on a background thread with the native progress UI, and nested archives are extracted directly from the reader. Pasting files or folders copies them into the open archive; a name that already exists is rejected instead of overwritten. "Compress to ZIP" builds a new archive next to the selection and copies the selected files and folders into it; inside an archive it adds the new ZIP to the same folder. New folder and New text file create real entries in the open archive folder, including nested folders. Double-clicking a file inside an archive extracts a private temporary copy, opens it with its default application and writes every saved change back into the archive, including nested archives, while Unforgettable is running; editors that replace the file when saving are supported and transient archive locks are retried. `F2` renames a file or folder at any depth, and `Delete` removes the selection, including every entry below a folder; both operations rewrite the archive through a verified temporary copy and work on standard and ZIP64 archives, including entries stored in nested archives. Archives have no Recycle Bin, so archive deletions are permanent.
 - **Undo and redo for renames**: `Ctrl+Z` reverts the last rename or batch rename and `Ctrl+Y` (or `Ctrl+Shift+Z`) applies it again. The folder menu lists "Undo rename" and "Redo rename" with the same state, so the history is reachable without the keyboard, and a rename that only changes letter case can be undone as well. Every step is checked for missing sources and name collisions before anything is touched, and starting a copy, move or delete clears the rename history so it can never act on stale paths.
 - **Drag and drop** between Unforgettable and Explorer or any other shell application. Drop onto empty list space, a folder row, a sidebar place or a tab; hold `Ctrl` to copy and `Shift` to move. A `Ctrl`-drag back onto the item's own folder creates an Explorer-style `- Copy` duplicate instead of doing nothing. Internal drags highlight the exact destination, hovering a folder during a drag opens it after a moment, and external drags show the native Windows drag image. Entries dragged out of a ZIP are extracted to a temporary folder for the target and cleaned up when the drag ends; files dropped on an open ZIP are copied into it, so archive drops always copy.
 - **Places and favorites sidebar** for Home, Desktop, Downloads, Documents, Pictures, Music, Videos and OneDrive when available, plus a FAVORITES section and every local or mapped network drive with its actual free space. A NETWORK section shows servers discovered by the Windows network providers; open a server root such as `\\SERVER` to list its disk shares, or type any UNC path in the path bar. Right-click a place for open, open in split view, new tab, new window, paste, favorites, Explorer, copy path and Properties. Favorites keep their order and can be moved up or down from the same menu. Drag the sidebar's right edge to resize it, or hide it with `Ctrl`+`B` or the "Show sidebar" toggle so the list uses the full window width; the chosen width and visibility persist, and keyboard focus skips the sidebar while it is hidden.
@@ -71,7 +83,7 @@ Prebuilt packages are published on the [releases page](https://github.com/iyessk
 | `Left` / `Right` (tabs focused) | Previous / next tab |
 | `Up` / `Down` (address editor) | Choose a matching subfolder; `Enter` opens it and `Tab` completes its name |
 | `Up` / `Down` (sidebar focused) | Move the place cursor; `Enter` opens it |
-| `F2` | Rename the selected item inline, or a multi-selection as `Name (1)`, `Name (2)`… |
+| `F2` | Rename the selected item inline, or a multi-selection as `Name (1)`, `Name (2)`... |
 | `Ctrl`+`Z` | Undo the last rename or batch rename |
 | `Ctrl`+`Y` / `Ctrl`+`Shift`+`Z` | Redo the last undone rename |
 | `Delete` | Move the selection to the Recycle Bin |
@@ -90,7 +102,7 @@ Prebuilt packages are published on the [releases page](https://github.com/iyessk
 | `F6` | Move focus between split panes |
 | `Ctrl`+`Tab` / `Ctrl`+`Shift`+`Tab` | Next / previous tab |
 | `Ctrl`+`Shift`+`Page Up` / `Page Down` | Move the active tab left / right |
-| `Ctrl`+`1` … `Ctrl`+`8` | Select that tab |
+| `Ctrl`+`1` ... `Ctrl`+`8` | Select that tab |
 | `Ctrl`+`9` | Select the last tab |
 | `Up` / `Down` | Move the selection |
 | `Page Up` / `Page Down` | Move one screen |
@@ -159,12 +171,14 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Configuration Rele
 
 The script rebuilds unless `-SkipBuild` is passed, stages the executable with the documentation and font license, and writes to `dist\`:
 
-- `Unforgettable-0.2.0-win-x64-portable.zip`, ready to extract and run.
-- `Unforgettable-0.2.0-win-x64-setup.exe` when Inno Setup 6 is installed. The installer is per user (`%LOCALAPPDATA%\Programs\Unforgettable`), requests no elevation, registers an uninstaller and adds Start Menu and optional desktop shortcuts.
+- `Unforgettable-<version>-win-x64-portable.zip`, ready to extract and run.
+- `Unforgettable-<version>-win-x64-setup.exe` when Inno Setup 6 is installed. The installer is per user (`%LOCALAPPDATA%\Programs\Unforgettable`), requests no elevation, registers an uninstaller and adds Start Menu and optional desktop shortcuts.
 
-Pass `-Sign` with either `-CertificateThumbprint <SHA1>` (or `UNFORGETTABLE_CERT_THUMBPRINT`) for a certificate already in the Windows store, or `-CertificatePath <file.pfx>` (or `UNFORGETTABLE_CERT_PATH`) plus `UNFORGETTABLE_CERT_PASSWORD` for a PFX. The script signs the executable and installer with SHA-256, adds an RFC 3161 timestamp from `-TimestampServer` (DigiCert by default), and verifies every signature with `signtool verify /pa`. Without a certificate the packages are produced unsigned. CI signs the x64 artifacts when the `UNFORGETTABLE_CERT_BASE64` and `UNFORGETTABLE_CERT_PASSWORD` repository secrets are configured, and builds both x64 packages and the ARM64 portable archive either way.
+Pass `-Sign` with either `-CertificateThumbprint <SHA1>` (or `UNFORGETTABLE_CERT_THUMBPRINT`) for a certificate already in the Windows store, or `-CertificatePath <file.pfx>` (or `UNFORGETTABLE_CERT_PATH`) plus `UNFORGETTABLE_CERT_PASSWORD` for a PFX. The script signs the executable and installer with SHA-256, adds an RFC 3161 timestamp from `-TimestampServer` (DigiCert by default), and verifies every signature with `signtool verify /pa`. Without a certificate the packages are produced unsigned.
 
-The appearance menu links to the GitHub releases page. The app does not download or install updates by itself: releases stay explicit, signed artifacts, and the browser handles any GitHub sign-in.
+CI builds both x64 packages and the ARM64 portable archive on every push/PR. When the `UNFORGETTABLE_CERT_BASE64` and `UNFORGETTABLE_CERT_PASSWORD` repository secrets are configured, CI also signs the x64 release artifacts. Until a code-signing certificate is configured, published packages may be unsigned and Windows SmartScreen can show a warning.
+
+The appearance menu links to the GitHub releases page. The app does not download or install updates by itself; releases stay as explicit, user-initiated downloads.
 
 ## Architecture
 
@@ -208,10 +222,10 @@ Measured on Windows 11, 16 logical processors, Release build, warm filesystem ca
 
 | Metric | Result |
 | --- | --- |
-| Start to first window | 216–317 ms (3 runs) |
-| Enumerate `C:\Windows\System32` (4,997 entries) | 1.7–2.1 ms core work (5 runs) |
-| Working set / private memory after 3 s idle | ≈ 54 MB / ≈ 70 MB |
-| Idle CPU, sampled by the app | 0.1–0.4 % |
+| Start to first window | 216-317 ms (3 runs) |
+| Enumerate `C:\Windows\System32` (4,997 entries) | 1.7-2.1 ms core work (5 runs) |
+| Working set / private memory after 3 s idle | ~54 MB / ~70 MB |
+| Idle CPU, sampled by the app | 0.1-0.4 % |
 | Executable size | 1.50 MB |
 
 These are measurements, not budgets. Enumeration and sorting stay off the UI thread, and the list is virtualized, so only visible rows are painted.
@@ -240,7 +254,7 @@ A second CTest target named `ui` runs an end-to-end UI Automation smoke test: it
 
 ## Scope and limitations
 
-Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of every Explorer feature:
+Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of every Explorer feature. For the current download/signing status and known CI notes, see the [latest release notes](https://github.com/iyesska/unforgettable/releases/latest).
 
 - Drag and drop moves or copies files and can create shortcuts from the context menu, but does not reorder rows.
 - Copy, move and delete are delegated to the Windows shell engine, so conflict, elevation and long-operation prompts are the native Windows ones. In-app undo and redo cover renames only; deleted items are restored from the Recycle Bin.
@@ -253,8 +267,12 @@ Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of e
 - x64 Debug and Release and ARM64 Release are built and tested on GitHub Actions, including the unit suite on a native Windows 11 ARM64 runner.
 - A very long path is passed to Win32 with the `\\?\` prefix internally; behavior still depends on what the filesystem and Windows components accept.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Please report security issues privately via [SECURITY.md](SECURITY.md).
+
 ## License
 
-Unforgettable is released under the [MIT License](LICENSE). Copyright © 2026 iyesska.
+Unforgettable is released under the [MIT License](LICENSE). Copyright (c) 2026 iyesska.
 
 Manrope is Copyright 2018 The Manrope Project Authors and is licensed under the SIL Open Font License 1.1; see [assets/fonts/OFL.txt](assets/fonts/OFL.txt). The Unforgettable name, logo and mark are brand assets of iyesska and are not covered by the MIT License.
