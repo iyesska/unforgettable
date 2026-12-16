@@ -4,6 +4,9 @@
 
 A premium, lightweight file manager for Windows, built as a native C++23 application with Win32, Direct2D and DirectWrite. No Electron, no Chromium, no JavaScript runtime.
 
+[![Windows](https://github.com/iyesska/unforgettable/actions/workflows/windows.yml/badge.svg)](https://github.com/iyesska/unforgettable/actions/workflows/windows.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 ![Unforgettable, dark theme](screenshots/unforgettable-dark.png)
 
 ## Status
@@ -15,6 +18,10 @@ The interface ships in English and Spanish, follows the Windows display language
 <p align="center">
   <img src="screenshots/unforgettable-light.png" alt="Unforgettable, light theme" width="100%">
 </p>
+
+## Download
+
+Prebuilt packages are published on the [releases page](https://github.com/iyesska/unforgettable/releases) when a version is released: a portable ZIP and a per-user installer for x64, plus a portable ZIP for ARM64. Neither package requires administrator rights.
 
 ## What works
 
@@ -105,7 +112,6 @@ Drag files with the left mouse button. The default effect is a move inside one v
 ### Requirements
 
 - Windows 10 or Windows 11, x64 or ARM64
-- A portable ZIP or the per-user installer; neither requires administrator rights
 - Visual Studio 2022 Build Tools with the **Desktop development with C++** workload (MSVC 19.38 or newer)
 - CMake 3.25 or newer and Ninja. `scripts/build.ps1` locates the copies bundled with Visual Studio.
 - PowerShell 5.1 or newer
@@ -158,7 +164,7 @@ The script rebuilds unless `-SkipBuild` is passed, stages the executable with th
 
 Pass `-Sign` with either `-CertificateThumbprint <SHA1>` (or `UNFORGETTABLE_CERT_THUMBPRINT`) for a certificate already in the Windows store, or `-CertificatePath <file.pfx>` (or `UNFORGETTABLE_CERT_PATH`) plus `UNFORGETTABLE_CERT_PASSWORD` for a PFX. The script signs the executable and installer with SHA-256, adds an RFC 3161 timestamp from `-TimestampServer` (DigiCert by default), and verifies every signature with `signtool verify /pa`. Without a certificate the packages are produced unsigned. CI signs the x64 artifacts when the `UNFORGETTABLE_CERT_BASE64` and `UNFORGETTABLE_CERT_PASSWORD` repository secrets are configured, and builds both x64 packages and the ARM64 portable archive either way.
 
-The appearance menu links to the GitHub releases page. The app does not download or install updates by itself: releases stay explicit, signed artifacts, and the browser handles any GitHub sign-in for the private repository.
+The appearance menu links to the GitHub releases page. The app does not download or install updates by itself: releases stay explicit, signed artifacts, and the browser handles any GitHub sign-in.
 
 ## Architecture
 
@@ -241,7 +247,7 @@ Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of e
 - Search matches names and relative paths under the current folder or open ZIP archive, including nested archives, and can optionally stream the contents of common text files of any size, including files inside the open ZIP archive and nested archives. Name terms are case-insensitive substrings unless they contain `*` or `?`, which turn the term into a whole-name wildcard; content search still looks for literal terms. There is no persistent content index and drive-wide search is limited to the current root. Batch rename, paste and new-item actions are disabled while search results are shown.
 - ZIP archives are browsable, previewable and extractable, selections can be compressed into a new ZIP, archives accept pasted or dropped files and folders, new folders and text files can be created, entries can be renamed or deleted at any depth, and a file opened from an archive is written back when its external editor saves over the temporary copy. Unforgettable has no built-in document editor, and the write-back only happens while the app is running. Archives nested inside other archives can be browsed, searched, previewed, thumbnailed, extracted, renamed, deleted, pasted into and edited; a stored nested archive opens in place at any size, a deflated one is decompressed to a temporary file and opened at any size, and extraction streams both stored and deflated files of any size. Dragging an entry out extracts it to a temporary folder that is removed when the drag data object is released. Temporary edit, drag and nested-archive files left behind by a crashed or killed process are removed at the next start. Archive drops always copy; moving into an archive is not offered. Rename, delete and content updates rewrite standard and ZIP64 ZIP files; multi-disk archives and encrypted entries are rejected.
 - Network shares and cloud placeholders go through the same Windows filesystem APIs as local folders: mapped drives appear in the sidebar, UNC paths work in the path bar, and opening a server root lists its disk shares. Server discovery uses the Windows network providers and runs off the UI thread; on a workgroup with the computer browser unavailable it can stay empty or take a while, which is why direct UNC paths remain the reliable route. Credential and provider prompts are the Windows ones. The sidebar follows drive arrival and removal as Windows reports device changes; a folder that disappears while open shows the usual Windows error when refreshed.
-- Updates are explicit signed packages from the releases page; there is no silent download or self-install path. The private repository has no public update feed, and the app never stores a GitHub token.
+- Updates are explicit signed packages from the releases page; there is no silent download or self-install path. The app never checks for updates on its own and never stores a GitHub token.
 - English and Spanish are included; other Windows display languages fall back to English. Windows error codes are mapped to stable in-app text rather than `FormatMessage` output.
 - Windows open as independent processes with tabs. Settings are per user and shared between windows; secondary windows never replace the primary session or write the settings file. The primary window restores its size, position and maximized state at launch, keeping a saved position on a monitor only while that monitor is still available, and the split-view divider position is kept too. The session is written on a normal exit and also on Windows sign-out or shutdown, which can end the process without a close message. When split view was open, it reopens with its last second-pane folder if that folder still exists. The app never requests elevation.
 - x64 Debug and Release and ARM64 Release are built and tested on GitHub Actions, including the unit suite on a native Windows 11 ARM64 runner.
@@ -249,6 +255,6 @@ Unforgettable 0.2.0 is a focused, complete file manager rather than a clone of e
 
 ## License
 
-**Proprietary, all rights reserved.** Copyright © 2026 iyesska. A release license has not been chosen yet; the source is available for evaluation and development with the author's permission only. See [LICENSE](LICENSE).
+Unforgettable is released under the [MIT License](LICENSE). Copyright © 2026 iyesska.
 
-Manrope is Copyright 2018 The Manrope Project Authors and is licensed under the SIL Open Font License 1.1; see [assets/fonts/OFL.txt](assets/fonts/OFL.txt). The Unforgettable name, logo and mark are brand assets of iyesska.
+Manrope is Copyright 2018 The Manrope Project Authors and is licensed under the SIL Open Font License 1.1; see [assets/fonts/OFL.txt](assets/fonts/OFL.txt). The Unforgettable name, logo and mark are brand assets of iyesska and are not covered by the MIT License.
